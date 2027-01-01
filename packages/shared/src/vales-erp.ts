@@ -308,7 +308,10 @@ export const ALERTA_BAIXA_INTERNA_MISTURADA = 'BAIXA_INTERNA_MISTURADA';
  * (a forma sem conta corrente ou sem plano, o plano inativo, a "Caixa – loja" ausente, a recusa do núcleo; as
  * pendências em `dados.pendencias`). Um por venda (`financeiro_pendente:<venda_id>`, `entidade = 'vendas'`), com o link
  * à venda no Dashboard; fecha sozinho quando o reprocessamento gera o financeiro dela (F4-B19). Sem "Ciente": o que
- * resolve é corrigir o cadastro e gerar as contas.
+ * resolve é corrigir o cadastro e gerar as contas. Desde o F4-B16, também o do caixa, na sessão (`entidade =
+ * 'sessoes_caixa'`, o link à conferência dela): um para a consolidação (`financeiro_pendente_sessao:<sessão>`) e um por
+ * movimento da gaveta (`financeiro_pendente_movimento:<movimento>`, a abertura, a sangria, o reforço), que fecham quando
+ * uma aplicação seguinte gera (a venda atrasada da sessão, o retroativo).
  */
 export const ALERTA_FINANCEIRO_PENDENTE = 'FINANCEIRO_PENDENTE';
 
@@ -358,7 +361,7 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES]: 'Orçamento convertido em duas vendas',
   [ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO]: 'Orçamento cancelado ou excluído convertido no caixa',
   [ALERTA_ORCAMENTO_DESCONHECIDO]: 'Venda com orçamento desconhecido',
-  [ALERTA_FINANCEIRO_PENDENTE]: 'Financeiro da venda pendente',
+  [ALERTA_FINANCEIRO_PENDENTE]: 'Financeiro pendente (venda ou caixa)',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

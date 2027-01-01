@@ -3689,23 +3689,42 @@ decisão 241). O financeiro desta seção é da Fase 4 (roadmap). Relevância `c
 ### 10.3 `caixa.fechado` e a consolidação por sessão
 
 1. Grava `fechamentos_caixa` + formas; `sessoes_caixa.status = 'fechada'`, `fechada_em`; `sangria_fechamento`.
-2. Com `por_sessao`: para cada forma `lanca_quitada` com movimento na sessão, uma `contas_financeiras`
-   (`origem = 'sessao_caixa'`, `origem_id` = sessão, `pessoa_id` nulo) com valor = Σ `pagamentos_venda.valor`
-   aprovados das vendas **finalizadas e não canceladas** da sessão já aplicadas, uma parcela quitada e a baixa na conta
-   da forma.
-3. A ordem por terminal garante que todas as vendas da sessão chegaram antes do fechamento. Vendas da sessão que
-   estavam `erro`/`retido` e forem aplicadas depois do fechamento geram uma **conta complementar** da mesma sessão
-   (`descricao` "Complemento sessão L01-C02 29/10"), e cancelamentos posteriores à consolidação geram baixa de estorno
-   parcial na conta consolidada.
-4. Diferença (`total_digitado − total_calculado`) com `financeiro.lanca_quebra_automatica = true` → conta de quebra
-   (despesa) ou sobra (receita) (ERP 14.9).
+2. Com `por_sessao`: para cada forma `lanca_quitada` com movimento na sessão (menos a baixa interna e o vale), uma
+   `contas_financeiras` (`origem = 'sessao_caixa'`, `origem_id` = sessão, `origem_item` = `<forma>:<sequência>`,
+   `pessoa_id` nulo, `documento` `L01-C02 aaaa-mm-dd`) com valor = Σ `pagamentos_venda.valor` (já sem troco) das
+   vendas **finalizadas da sessão, canceladas ou não** (o cancelamento é sempre o `estorno_venda` à parte, 10.4 e
+   F4-B17, então a conta não depende da ordem de chegada; o pagamento que outra venda refez fica de fora), uma parcela
+   quitada no dia operacional e a baixa (origem `fechamento`) na conta corrente da forma (o dinheiro na "Caixa – loja").
+   A gorjeta vai numa segunda conta da forma (`gorjeta:<forma>:<n>`); o troco dado em dinheiro por outra forma, numa
+   conta a pagar quitada na "Caixa – loja" (`troco:<forma>:<n>`), e a conta da forma quitada que deu o troco leva o
+   recebido (`valor` + troco, o que entrou na conta dela; o plano fica com a venda). O mesmo no fechamento pela nuvem
+   (`fechamento_forcado`: revogação, substituição, abertura forçada).
+3. Vendas da sessão aplicadas depois do fechamento (o evento atrasado, o reprocessado do erro) geram a **conta
+   complementar** da mesma sessão pelo que falta (Σ das vendas − Σ das contas gravadas, por forma; a sequência seguinte,
+   "… (complemento 2)"); o fechamento reenviado não gera nada. O gravado acima das vendas não se desfaz (fica anotado
+   para a conferência). A linha da sessão é travada antes de ler as vendas: o fechamento e a venda atrasada se
+   enfileiram.
+4. A sangria e a `sangria_fechamento` (e o `caixa.sangria`, o `caixa.reforco` e a abertura do `caixa.aberto`), com a
+   `financeiro.conta_destino_sangria` da loja: a transferência "Caixa – loja" ↔ destino (a abertura pelo fundo menos o
+   que o turno anterior do mesmo caixa deixou, só a diferença positiva), `origem_id` = o movimento, e o
+   `movimentos_caixa.movimento_conta_corrente_id`; sem o destino, nada. O `caixa.movimento_cancelado` estorna a
+   transferência.
+5. Tudo só com `financeiro.integracao_ligada`, no savepoint próprio (`financeiro_sessao`, `financeiro_movimento`): o
+   cadastro que falta ou a recusa do núcleo abre o `FINANCEIRO_PENDENTE` (crítico) na sessão
+   (`financeiro_pendente_sessao:<sessão>` e `financeiro_pendente_movimento:<movimento>`), que fecha sozinho quando
+   uma aplicação seguinte gera: o da sessão com a venda dela que chega depois do fechamento ou o reprocessamento
+   (F4-B19); o do movimento só com o reprocessamento ou o cancelamento do movimento (nenhuma venda relança a abertura,
+   a sangria ou o reforço). O fechamento e o movimento ficam gravados. O resultado do evento leva
+   `financeiro: {movimentos?, sessao?}` (README da API › decisão 324).
+6. Diferença (`total_digitado − total_calculado`) com `financeiro.lanca_quebra_automatica = true` → conta de quebra
+   (despesa) ou sobra (receita) (ERP 14.9; F4-B18).
 
 ### 10.4 `venda.cancelada` (A)
 
 | Efeito | Regra |
 |---|---|
 | Estoque | Para cada movimento `VENDA_PDV`/`BAIXA_INSUMO`/`BAIXA_INTERNA` da venda: movimento inverso `CANC_VENDA_PDV`/`ESTORNO_BAIXA_INSUMO`/`ESTORNO_BAIXA_INTERNA` com `estorno_de_id`, mesma quantidade com sinal oposto, no mesmo estoque, tipo, lote e item, entrada ao **custo da saída original** (com saldo positivo recalcula o custo médio como entrada, o mesmo que a venda não ter acontecido; com saldo zero ou negativo mantém o custo médio vigente, 15.4, T20); `data_movimento = vendas.cancelada_em`. O casco cobrado (`VASILHAME_VENDIDO`, no lugar do `VENDA_PDV` do item de casco) volta como `CANC_VENDA_PDV`. Os vazios trazidos (`VASILHAME_DEVOLVIDO` do bloco `vasilhames`) seguem `pdv.cancelamento_devolve_vazios` da loja do terminal, lida na aplicação — **ligada por padrão (decisão do dono, D29)**, o caixa devolve os cascos ao cliente e a entrada dos vazios volta como `ESTORNO_VASILHAME_DEVOLVIDO` (saída do `vasilhame_vazio`, `estorno_de_id`, ao custo médio da linha, como toda saída); desligada, os vazios ficam na loja (a T24 original). A escolha vai na auditoria do cancelamento (`devolve_vazios`). A `BAIXA_INTERNA` (v3) volta sempre, pelo caixa e pelo ERP, e o cancelamento fecha o `BAIXA_INTERNA_MISTURADA` aberto da venda (F3-B51, D233). Os cascos emprestados (`VASILHAME_EMPRESTADO`) voltam **sempre**, como `ESTORNO_VASILHAME_EMPRESTADO` no tipo de estoque de onde saíram, e o saldo do cliente é abatido por `movimentos_comodato` (`estorno_emprestimo`), também para o casco que não controla estoque (D85, D203, F3-B39); a chave dos vazios não os alcança. No item com troca, volta só o vendido menos o devolvido, e os complementos dele seguem a mesma proporção (F3-B44). Estorno anterior à contagem de um "Definir" efetivado ganha o `ACERTO_COMPENSACAO` (15.3) |
-| Financeiro | Parcelas em aberto da venda → `situacao = 'cancelada'`; baixas de parcelas quitadas → baixa de estorno (`estorno_de_id`); consolidação por sessão já feita → estorno parcial (10.3); `saldos_credito_pessoas` recalculado. **Exceção (O22):** o pagamento com `estorno = 'devolvido_em_dinheiro'` mantém a conta a receber da forma original (a credenciadora/PSP ainda deposita) e a conciliação TEF/PIX; o valor devolvido sai pelo `estorno_venda` na forma Dinheiro, que entra no esperado do fechamento e na consolidação da sessão do cancelamento |
+| Financeiro | Parcelas em aberto da venda → `situacao = 'cancelada'`; baixas de parcelas quitadas → baixa de estorno (`estorno_de_id`); venda consolidada na sessão → o documento próprio `estorno_venda` por venda × forma, sem tocar na conta da sessão (10.3, F4-B17); `saldos_credito_pessoas` recalculado. **Exceção (O22):** o pagamento com `estorno = 'devolvido_em_dinheiro'` mantém a conta a receber da forma original (a credenciadora/PSP ainda deposita) e a conciliação TEF/PIX; o valor devolvido sai pelo `estorno_venda` na forma Dinheiro, que entra no esperado do fechamento e na consolidação da sessão do cancelamento |
 | Vale | `movimentos_vale` `estorno_utilizacao` (+valor) para cada pagamento com vale (PDV 13.3 "saldo restituído"). No caixa, o pagamento em vale só aceita `vale_restituido` (ou `transferido`); no ERP, a forma de devolução (D113) vale só para o total menos os pagamentos em vale (D215). **Na nuvem desde o F3-B42** (README da API › decisão 268): um estorno por pagamento que baixou o vale, pelo `uq_movimentos_vale_pagamento` (o reenvio, o cancelamento pelo ERP e o `CANCELAMENTO_DUPLO` nunca devolvem duas vezes), antes do estoque e com o vale travado; a utilização ainda pendente (vale desconhecido) não lança nada e o `VALE_DESCONHECIDO` dela fecha; o `transferido` não devolve (a venda refeita estorna a utilização antiga e lança a sua); `vale_restituido` fora da forma vale e o vale da venda v3 (a forma vale, com ou sem o `vale_id`) devolvido de outro jeito são `PAYLOAD_INVALIDO` |
 | Venda com troca | Aplica (fato consumado) e abre `CANCELAMENTO_DE_VENDA_COM_TROCA` (crítico) com o valor devolvido pelo caixa, a troca e o vale; só na forma A. O caixa novo (D228) e o ERP não cancelam a venda já trocada (D216). **Na nuvem desde o F3-B44** (README da API › decisão 270): um alerta por venda, com o total, o que o caixa devolveu (a gaveta, só pelas linhas `estorno_venda` da forma Dinheiro; as das outras formas, o estorno no meio original, em `estornos_por_forma`; e o vale), as trocas (resolução, valor, vale e código), os itens trocados e o `valor_em_dobro`; o estoque estorna só o vendido menos o devolvido, e os complementos do item trocado na mesma proporção (`quantidadesDevolvidas` traz o id de cada complemento com o vendido e o devolvido do item pai) |
 | Troca que chega depois do cancelamento | O `troca.registrada` de venda já cancelada (pelo ERP ou pelo caixa) aplica só a parte financeira, sem a entrada da quantidade que o estorno já devolveu, e abre `TROCA_DE_VENDA_CANCELADA` (aviso; 9.16). Na nuvem desde o F3-B44: o devolvido do item é gravado também na venda cancelada, e só o que passa do vendido entra no estoque (D283). O estorno devolveu ao tipo da saída (o vendável): a linha com destino `avaria` coberta por ele fica no vendável, com o `destino` nas linhas sem entrada do alerta e o pedido de mudança de tipo no ERP |

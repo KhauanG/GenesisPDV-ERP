@@ -5,6 +5,7 @@
  */
 import { sql } from 'drizzle-orm';
 import type { MOTIVOS_FECHAMENTO_FORCADO } from '../database/empresa/schema/caixa.js';
+import { aplicarFinanceiroDaSessao } from '../financeiro/integracao/aplicar-caixa.js';
 import { alertas } from '../database/empresa/schema/index.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 
@@ -80,8 +81,10 @@ export async function alertarSessaoFechada(
 /**
  * MD 3.12.1: na ativação de um substituto ou na revogação, a sessão aberta do terminal que sai fecha na mesma
  * transação (`fechamento_forcado`, sem `fechamentos_caixa`), com o alerta para a conferência. `terminais.sessao_caixa_id`
- * só é limpo onde ainda for a sessão fechada (T12). Idempotente: sem sessão aberta, nada muda. Devolve as sessões
- * fechadas.
+ * só é limpo onde ainda for a sessão fechada (T12). Com `financeiro.integracao_ligada`, a sessão fechada consolida na
+ * mesma transação (F4-B16; `aplicarFinanceiroDaSessao`, no savepoint dele: a pendência abre o `FINANCEIRO_PENDENTE` da
+ * sessão e não impede o fechamento), e a venda dela que chegar depois gera a complementar. Idempotente: sem sessão
+ * aberta, nada muda. Devolve as sessões fechadas.
  */
 export async function fecharSessoesDoTerminal(
   tx: DbEmpresa,
@@ -101,6 +104,7 @@ export async function fecharSessoesDoTerminal(
       { id: s.id, lojaId: s.loja_id, numeroCaixa: Number(s.numero_caixa) },
       motivo,
     );
+    await aplicarFinanceiroDaSessao(tx, s.id, { origem: { origem: 'sistema', lojaId: s.loja_id } });
   }
   return fechadas.rows.map((s) => s.id);
 }

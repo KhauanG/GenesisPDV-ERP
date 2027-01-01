@@ -3107,6 +3107,17 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      - Testes: `Vendas.test.tsx` (o alerta sem "Ciente" e as contas com o link; sem contas, sem o bloco) e
        `FormasPagamento.test.tsx` (as marcas desabilitadas na forma usada e editáveis na nunca usada).
 
+150. **O `FINANCEIRO_PENDENTE` da sessão de caixa no Dashboard** (Fase 4, F4-B16; ERP 14.10; README da API › decisão
+     324). O alerta crítico "Financeiro pendente" agora nasce também na sessão de caixa (a consolidação do fechamento,
+     a abertura, a sangria ou o reforço sem o cadastro para lançar), e o painel do Dashboard o leva à conferência da
+     sessão (`/financeiro/fechamentos-caixa/:id`) pelo `sessaoId` que a API manda (`destinoAlertaCritico`, depois do
+     vale e da venda); o nome do tipo passa a "Financeiro pendente (venda ou caixa)". Vem só nos críticos de Vendas
+     (com `vendas.ver`), não nos alertas dos terminais, e o `sessaoId` só vem para quem tem `fechamentos_caixa.ver` (a
+     rota da conferência): sem ele, e sem `terminais.ver` para cair na tela dos terminais, o título aparece como texto,
+     sem link. Como o da venda, não tem "Ciente": fecha sozinho quando o financeiro é gerado (o da sessão também quando
+     uma venda atrasada da sessão o completa; o do movimento, pelo reprocessamento). Testes: `Importacao.test.tsx` (os
+     críticos de Vendas, com o link à sessão e o alerta de movimento sem link).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

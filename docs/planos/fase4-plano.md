@@ -1285,6 +1285,30 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   mesmo tempo.
 - **Pronto:** o extrato da "Caixa – loja" mostra, por turno, a abertura que veio do cofre, o dinheiro do caixa, as sangrias e os reforços.
 - **Depende de:** F4-B15b.
+- **Feito (01/01/2027, PR-35; README da API › decisão 324, do ERP › decisão 150; sem migração, sem mudança no PDV nem no
+  `Esquema.g.cs`).** Os geradores puros `financeiroDaSessao` (`sessao.ts`) e `financeiroDoMovimentoCaixa`
+  (`movimentos-caixa.ts`), e a aplicação em `apps/api/src/financeiro/integracao/aplicar-caixa.ts`
+  (`aplicarFinanceiroDaSessao`, `aplicarFinanceiroDoMovimento`), no padrão do `aplicarFinanceiroDaVenda` (a chave, o
+  savepoint próprio, a pendência `nucleo_recusou` e o `FINANCEIRO_PENDENTE` que fecha sozinho), chamados pelos handlers
+  do caixa (abertura, sangria, reforço, cancelamento do movimento e fechamento), pelo `fecharSessoesDoTerminal`
+  (`sync/sessoes-caixa.ts`, onde a revogação, a substituição e o heartbeat fecham a sessão; a abertura forçada também) e
+  pela venda atrasada (a complementar). O estorno da transferência é o `estornarTransferencia` do núcleo
+  (`contas-correntes.ts`). **Além do texto:** o troco dado em dinheiro por outra forma (a anotação do F4-B15) sai da
+  "Caixa – loja" como conta a pagar quitada no plano da forma (com `por_venda` na venda, com `por_sessao` na sessão;
+  **padrão até a confirmação do dono**, D312); a forma quitada que dá troco (o cheque) lança a conta dela pelo
+  recebido (o cheque de 100 numa venda de 70 é uma conta de 100 no banco, e os 30 saem da "Caixa – loja"), para o
+  troco não ser descontado duas vezes, e o "Cancelar e refazer" religa também a conta do troco da original (o troco
+  sai uma vez só); a gorjeta da sessão numa segunda conta da forma; o alerta da sessão e dos movimentos fica na sessão
+  (`entidade = 'sessoes_caixa'`), só nos críticos de Vendas do Dashboard (não nos alertas dos terminais), com o link à
+  conferência só para quem tem `fechamentos_caixa.ver`; o "deixado" da
+  abertura é o `valor_caixa` do fechamento da sessão anterior do mesmo caixa (ou o `valor_recebido_anterior`, ou o fundo,
+  na troca de turno). **Não entrou (de outros blocos):** o estorno da venda cancelada (F4-B17), a quebra e a sobra do
+  fechamento (F4-B18) e o retroativo, com a comparação pelos totais (F4-B19). Os limites conhecidos (a abertura de um
+  terminal novo antes do fechamento atrasado do anterior; o "Cancelar e refazer" entre duas sessões já consolidadas)
+  estão na decisão 324. A matriz de compatibilidade roda com as duas consolidações (`E2E_CONSOLIDACAO`, alternada pelas
+  tags no `compatibilidade.sh`, e um "Cofre" como destino da sangria de cada loja), e o `conferir-compatibilidade.ts`
+  aceita a venda com a conta na sessão fechada, recusa o `FINANCEIRO_PENDENTE` aberto das vendas, sessões e movimentos
+  e, com `por_sessao`, pede a conta de alguma sessão fechada.
 
 #### F4-B17 – Cancelamentos, devoluções e trocas com estorno (ERP 14.10; SYNC 10.4; D113, D115, D248)
 - **Tamanho:** G · **Rigor:** completo (estorno de documento, dinheiro)

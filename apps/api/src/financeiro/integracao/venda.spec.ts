@@ -536,10 +536,72 @@ describe('financeiroDaVenda: o troco, o vale e a venda inconsistente', () => {
     const formas = cadastro(forma(FORMAS.va, 'vale_alimentacao', { diasRecebimento: 15 }));
     const pg = pagamento(FORMAS.va, '40.00', { troco: '2.00' });
     const r = lancado(gerar([pg], { formas }));
-    expect(contas(r)[0]!.conta.parcelas[0]!.valor).toBe('40.00');
+    const daForma = contas(r).find((c) => c.conta.origemItem === pg.id)!;
+    expect(daForma.conta.parcelas[0]!.valor).toBe('40.00');
     expect(r.anotacoes).toEqual([
       expect.objectContaining({ tipo: 'troco_outra_forma', pagamentoVendaId: pg.id }),
     ]);
+  });
+
+  it('por venda, o troco de outra forma sai da "Caixa – loja" numa conta a pagar quitada (F4-B16)', () => {
+    const formas = cadastro(forma(FORMAS.va, 'vale_alimentacao', { diasRecebimento: 15 }));
+    const pg = pagamento(FORMAS.va, '40.00', { troco: '2.00' });
+    const troco = contas(lancado(gerar([pg], { formas }))).find(
+      (c) => c.conta.origemItem === `${pg.id}:troco`,
+    )!;
+    expect(troco.vinculaPagamento).toBe(false);
+    expect(troco.conta).toMatchObject({
+      tipo: 'pagar',
+      origem: 'venda',
+      planoContasId: PLANO_VENDAS,
+      contaCorrentePrevistaId: CAIXA_LOJA,
+    });
+    expect(troco.conta.parcelas.map((p) => p.valor)).toEqual(['2.00']);
+    expect(troco.baixas).toEqual([
+      {
+        parcela: 0,
+        baixa: expect.objectContaining({ contaCorrenteId: CAIXA_LOJA, valorPago: '2.00', origem: 'venda' }),
+      },
+    ]);
+  });
+
+  it('por venda, a forma quitada que dá troco (o cheque): a conta pelo recebido, e o plano fica com a venda (D312)', () => {
+    // A venda de 70,00 paga com um cheque de 100,00 e 30,00 de troco em dinheiro: o banco recebe os 100,00, a "Caixa –
+    // loja" perde os 30,00, e o plano da forma fica com 100,00 − 30,00 = 70,00.
+    const pg = pagamento(FORMAS.cheque, '70.00', { troco: '30.00', lancaQuitada: true });
+    const cs = contas(lancado(gerar([pg])));
+    expect(
+      cs.map((c) => [
+        c.conta.origemItem,
+        c.conta.tipo,
+        c.conta.parcelas[0]!.valor,
+        c.baixas[0]!.baixa.contaCorrenteId,
+        c.conta.planoContasId,
+      ]),
+    ).toEqual([
+      [`${pg.id}:troco`, 'pagar', '30.00', CAIXA_LOJA, PLANO_VENDAS],
+      [pg.id, 'receber', '100.00', CAIXA_INTERNO, PLANO_VENDAS],
+    ]);
+    // A forma em aberto com troco (o VA) continua com o `valor`: o emissor paga o resto como acréscimo na baixa.
+    const va = pagamento(FORMAS.va, '40.00', { troco: '2.00' });
+    const daForma = contas(lancado(gerar([va]))).find((c) => c.conta.origemItem === va.id)!;
+    expect(daForma.conta.parcelas[0]!.valor).toBe('40.00');
+  });
+
+  it('por sessão, o troco de outra forma fica para a sessão (só a anotação)', () => {
+    const formas = cadastro(forma(FORMAS.va, 'vale_alimentacao', { diasRecebimento: 15 }));
+    const pg = pagamento(FORMAS.va, '40.00', { troco: '2.00' });
+    const r = lancado(gerar([pg], { formas, contexto: { consolidarVendasQuitadas: 'por_sessao' } }));
+    expect(contas(r).some((c) => c.conta.origemItem?.endsWith(':troco'))).toBe(false);
+    expect(r.anotacoes.map((a) => a.tipo)).toContain('troco_outra_forma');
+  });
+
+  it('por venda, sem a "Caixa – loja", o troco de outra forma deixa a venda pendente', () => {
+    const formas = cadastro(forma(FORMAS.va, 'vale_alimentacao', { diasRecebimento: 15 }));
+    const pg = pagamento(FORMAS.va, '40.00', { troco: '2.00' });
+    expect(pendencias(gerar([pg], { formas, contexto: { caixaLoja: null } }))[0]!.motivo).toBe(
+      'conta_corrente_ausente',
+    );
   });
 
   it('o vale-compra não gera conta (F4-Q9), pelo snapshot ou pelo cadastro', () => {
@@ -733,6 +795,84 @@ describe('financeiroDaVenda: o "Cancelar e refazer" (transferido_de_id)', () => 
       contexto: { contasDosOriginais: new Map([[original, [principal, estranha]]]) },
     });
     expect(pendencias(comEstranha)[0]!.motivo).toBe('transferido_divergente');
+  });
+
+  it('por venda, religa também a conta do troco do original, e o refeito não tira o troco da "Caixa – loja" de novo', () => {
+    const pg = pagamento(FORMAS.va, '70.00', { troco: '30.00', transferidoDeId: original });
+    const principal = { id: id(903), origemItem: original, valorTotal: '70.00', parcelaIds: [id(904)] };
+    const doTroco = {
+      id: id(905),
+      origemItem: `${original}:troco`,
+      valorTotal: '30.00',
+      parcelaIds: [id(906)],
+    };
+    const r = lancado(
+      gerar([pg], { contexto: { contasDosOriginais: new Map([[original, [principal, doTroco]]]) } }),
+    );
+    expect(r.lancamentos.map((l) => l.tipo === 'religar' && [l.contaId, l.vinculaPagamento])).toEqual([
+      [id(903), true],
+      [id(905), false],
+    ]);
+    // O original sem a conta do troco (gerado com outra consolidação), ou com outro troco: não é deste pagamento.
+    const semTroco = gerar([pg], { contexto: { contasDosOriginais: new Map([[original, [principal]]]) } });
+    expect(pendencias(semTroco)[0]!.motivo).toBe('transferido_divergente');
+    const outroTroco = gerar([pg], {
+      contexto: {
+        contasDosOriginais: new Map([[original, [principal, { ...doTroco, valorTotal: '20.00' }]]]),
+      },
+    });
+    expect(pendencias(outroTroco)[0]!.motivo).toBe('transferido_divergente');
+    // Por sessão o troco é da sessão: o original com a conta do troco da venda também diverge.
+    const naSessao = gerar([pg], {
+      contexto: {
+        consolidarVendasQuitadas: 'por_sessao',
+        contasDosOriginais: new Map([[original, [principal, doTroco]]]),
+      },
+    });
+    expect(pendencias(naSessao)[0]!.motivo).toBe('transferido_divergente');
+  });
+
+  it('por venda, o cheque quitado com troco refeito: as duas ordens tiram o troco uma vez só', () => {
+    // A venda A (70,00 num cheque de 100,00, troco de 30,00) refeita como a venda B (P2 com transferido_de_id = P1).
+    const vendaB = id(951);
+    const p1 = pagamento(FORMAS.cheque, '70.00', { troco: '30.00', lancaQuitada: true });
+    const p2 = pagamento(FORMAS.cheque, '70.00', {
+      troco: '30.00',
+      lancaQuitada: true,
+      transferidoDeId: p1.id,
+    });
+    const doP1 = (ks: ContaEsperada[]) =>
+      new Map([
+        [
+          p1.id,
+          ks.map((k, i) => ({
+            id: id(980 + i),
+            origemItem: k.conta.origemItem ?? '',
+            valorTotal: soma(k.conta.parcelas.map((p) => p.valor)),
+            parcelaIds: [id(990 + i)],
+          })),
+        ],
+      ]);
+    const trocos = (ks: ContaEsperada[]) => ks.filter((k) => k.conta.tipo === 'pagar').length;
+
+    // 1) A aplicada antes (finalizada): a conta do cheque e a do troco; B religa as duas e não cria nada.
+    const aPrimeiro = contas(gerar([p1]));
+    expect(trocos(aPrimeiro)).toBe(1);
+    const bDepois = lancado(
+      gerar([p2], { venda: { id: vendaB }, contexto: { contasDosOriginais: doP1(aPrimeiro) } }),
+    );
+    expect(bDepois.lancamentos.map((l) => l.tipo)).toEqual(['religar', 'religar']);
+
+    // 2) B antes (sem a conta de A): B gera as duas, e A, refeita por B, não gera nada.
+    const bPrimeiro = contas(gerar([p2], { venda: { id: vendaB } }));
+    expect(trocos(bPrimeiro)).toBe(1);
+    const aDepois = lancado(
+      gerar([{ ...p1, status: 'estornado' }], {
+        venda: { status: 'cancelada' },
+        contexto: { pagamentosTransferidos: new Set([p1.id]) },
+      }),
+    );
+    expect(contas(aDepois)).toEqual([]);
   });
 
   it('o pagamento original que outra venda refez não gera conta na venda cancelada (o retroativo)', () => {

@@ -10,7 +10,7 @@
  *   loja; a venda do ERP sempre `por_venda`), a "Caixa – loja" da loja (`chave_sistema = caixa_loja:<loja>`), o plano
  *   `gorjetas_a_repassar`, os aliases das pessoas citadas, as **contas dos pagamentos originais** dos
  *   `transferido_de_id` desta venda (`contasDosOriginais`, pela chave de origem `venda`/`<venda original>`/
- *   `<pagamento original>[:gorjeta]`) e os **pagamentos desta venda que outra venda refez** (`pagamentosTransferidos`:
+ *   `<pagamento original>[:gorjeta|:troco]`) e os **pagamentos desta venda que outra venda refez** (`pagamentosTransferidos`:
  *   os ids, em minúsculas, citados pelo `transferido_de_id` de um pagamento de outra venda). As duas leituras fazem o
  *   "Cancelar e refazer" dar uma conta só nas duas ordens.
  * - **O savepoint** (`financeiro_venda`): a recusa do núcleo no meio (uma conta que já existe com outro conteúdo, a
@@ -26,7 +26,7 @@
  * - **O crédito do cliente** (a prazo, crédito do funcionário, boleto): o núcleo trava a pessoa e recalcula a projeção
  *   (`refazerCredito`), que desce ao caixa no fluxo `pessoas`; exige a 7300001 já presa (o push e o ERP a pegam antes).
  */
-import { ALERTA_FINANCEIRO_PENDENTE, CHAVE_INTEGRACAO_LIGADA } from '@genesis/shared';
+import { ALERTA_FINANCEIRO_PENDENTE, CHAVE_INTEGRACAO_LIGADA, dec } from '@genesis/shared';
 import { sql } from 'drizzle-orm';
 import { AuditoriaService, type OrigemAcao } from '../../auditoria/auditoria.service.js';
 import { ErroApi } from '../../comum/erros.js';
@@ -37,16 +37,25 @@ import { baixarParcela } from '../baixas.js';
 import { INTEGRACAO_FINANCEIRA, type DepsFinanceiro } from '../comum.js';
 import { criarConta } from '../lancamentos.js';
 import {
+  aplicarFinanceiroDaSessao,
+  resumoFinanceiroDaSessao,
+  travarSessaoDoFinanceiro,
+  type ResultadoFinanceiroSessao,
+} from './aplicar-caixa.js';
+import {
   financeiroDaVenda,
   SUFIXO_ORIGEM_GORJETA,
+  SUFIXO_ORIGEM_TROCO,
   type AnotacaoVenda,
   type ConsolidacaoVendasQuitadas,
+  type ContaCorrenteDoFinanceiro,
   type ContaDoOriginal,
   type ContextoFinanceiroVenda,
   type FormaDoFinanceiro,
   type PagamentoDoFinanceiro,
   type ParcelaVendaDoFinanceiro,
   type PendenciaVenda,
+  type PlanoDoFinanceiro,
   type VendaDoFinanceiro,
 } from './venda.js';
 
@@ -87,6 +96,8 @@ export type ResultadoFinanceiroVenda =
       anotacoes: AnotacaoVenda[];
       /** O `FINANCEIRO_PENDENTE` aberto que esta geração fechou. */
       pendenteFechado: boolean;
+      /** A conta complementar da sessão já fechada (F4-B16), na venda do caixa que chegou depois do fechamento. */
+      sessao?: ResultadoFinanceiroSessao;
     }
   | {
       situacao: 'pendente';
@@ -94,6 +105,7 @@ export type ResultadoFinanceiroVenda =
       anotacoes: AnotacaoVenda[];
       /** O `FINANCEIRO_PENDENTE` é novo (o aberto com a mesma chave fica). */
       alertaNovo: boolean;
+      sessao?: ResultadoFinanceiroSessao;
     };
 
 /** A pendência do gerador ou a recusa do núcleo no meio da gravação (`nucleo_recusou`). */
@@ -114,8 +126,8 @@ export const chaveFinanceiroPendente = (vendaId: string) => `financeiro_pendente
 /** A resolução automática do `FINANCEIRO_PENDENTE` quando o financeiro da venda foi gerado. */
 const RESOLUCAO_FINANCEIRO_GERADO = 'O financeiro da venda foi gerado.';
 
-/** A recusa do núcleo que vira pendência (desfeita no savepoint); o resto propaga. */
-function recusaDeDado(e: unknown): { codigo: string; mensagem: string } | null {
+/** A recusa do núcleo que vira pendência (desfeita no savepoint); o resto propaga. Também a da sessão (F4-B16). */
+export function recusaDeDado(e: unknown): { codigo: string; mensagem: string } | null {
   // O código estável da regra fica em `detalhes.codigo` (`FINANCEIRO_DIVERGENTE`, `CONTA_CORRENTE_INATIVA`…); o
   // `codigo` do envelope (`CONFLITO`, `REGRA_NEGOCIO`) só quando a recusa não traz um.
   if (e instanceof ErroApi) {
@@ -145,6 +157,28 @@ export async function aplicarFinanceiroDaVenda(
     return { situacao: 'desligada' };
   const id = minusculo(vendaId);
   const lido = await lerVendaDoFinanceiro(tx, id, opcoes);
+  const r = await aplicarLido(tx, id, lido, opcoes);
+  // F4-B16: a venda do caixa que chega com a sessão dela já fechada (o evento atrasado, o reprocessado do erro) gera a
+  // conta complementar da sessão pelo que falta; com a sessão aberta, a consolidação do fechamento a inclui. A trava da
+  // sessão enfileira esta venda com o fechamento forçado do mesmo turno (`aplicarFinanceiroDaSessao`).
+  const daSessao =
+    opcoes.canal === 'pdv' &&
+    lido.sessaoCaixaId !== null &&
+    lido.contexto.consolidarVendasQuitadas === 'por_sessao' &&
+    lido.pagamentos.some((p) => p.lancaQuitada || (dec(p.troco || 0).gt(0) && p.tipoForma !== 'dinheiro'));
+  if (!daSessao) return r;
+  const sessao = await travarSessaoDoFinanceiro(tx, lido.sessaoCaixaId!);
+  if (sessao?.status !== 'fechada') return r;
+  return { ...r, sessao: await aplicarFinanceiroDaSessao(tx, sessao.id, { origem: opcoes.origem }) };
+}
+
+/** O financeiro da própria venda (o gerador e o núcleo, no savepoint). */
+async function aplicarLido(
+  tx: DbEmpresa,
+  id: string,
+  lido: VendaLida,
+  opcoes: OpcoesFinanceiroVenda,
+): Promise<Exclude<ResultadoFinanceiroVenda, { situacao: 'desligada' }>> {
   const resultado = financeiroDaVenda(lido.venda, lido.pagamentos, lido.parcelas, lido.formas, lido.contexto);
   if (resultado.situacao === 'pendente')
     return pendente(tx, lido.venda, resultado.pendencias, resultado, opcoes);
@@ -210,8 +244,15 @@ export function resumoFinanceiroDaVenda(r: ResultadoFinanceiroVenda): {
   financeiro?: Record<string, unknown>;
 } {
   if (r.situacao === 'desligada') return {};
+  const sessao = r.sessao ? resumoFinanceiroDaSessao(r.sessao) : undefined;
   if (r.situacao === 'pendente')
-    return { financeiro: { pendente: true, motivos: [...new Set(r.pendencias.map((p) => p.motivo))] } };
+    return {
+      financeiro: {
+        pendente: true,
+        motivos: [...new Set(r.pendencias.map((p) => p.motivo))],
+        ...(sessao ? { sessao } : {}),
+      },
+    };
   return {
     financeiro: {
       contas: r.contas.map((c) => c.id),
@@ -219,6 +260,7 @@ export function resumoFinanceiroDaVenda(r: ResultadoFinanceiroVenda): {
       ...(r.baixas ? { baixas: r.baixas } : {}),
       ...(r.religadas ? { religadas: r.religadas } : {}),
       ...(r.pendenteFechado ? { pendente_fechado: true } : {}),
+      ...(sessao ? { sessao } : {}),
     },
   };
 }
@@ -237,7 +279,7 @@ async function pendente(
   pendencias: PendenciaFinanceiroVenda[],
   resultado: { anotacoes: AnotacaoVenda[] },
   opcoes: OpcoesFinanceiroVenda,
-): Promise<ResultadoFinanceiroVenda> {
+): Promise<Extract<ResultadoFinanceiroVenda, { situacao: 'pendente' }>> {
   let alertaNovo = false;
   if (opcoes.alertar) {
     const motivos = [...new Set(pendencias.map((p) => p.mensagem))];
@@ -281,6 +323,8 @@ export async function fecharFinanceiroPendente(tx: DbEmpresa, vendaId: string): 
 
 interface VendaLida {
   venda: VendaDoFinanceiro;
+  /** A sessão de caixa da venda do caixa (`null` na do ERP). */
+  sessaoCaixaId: string | null;
   pagamentos: PagamentoDoFinanceiro[];
   parcelas: ParcelaVendaDoFinanceiro[];
   formas: Map<string, FormaDoFinanceiro>;
@@ -302,10 +346,11 @@ async function lerVendaDoFinanceiro(
     canal: string;
     cliente_id: string | null;
     custo_total: string | null;
+    sessao_caixa_id: string | null;
     inconsistente: boolean;
   }>(sql`
     select v.id, v.numero_exibicao, v.loja_id, v.dia_operacional::text as dia_operacional, v.status, v.canal,
-           v.cliente_id, v.custo_total::text as custo_total,
+           v.cliente_id, v.custo_total::text as custo_total, v.sessao_caixa_id,
            exists (select 1 from alertas a
                     where a.tipo = 'VENDA_INCONSISTENTE' and a.chave_deduplicacao = 'venda_inconsistente:' || v.id::text
                       and a.excluido_em is null) as inconsistente
@@ -383,11 +428,14 @@ async function lerVendaDoFinanceiro(
     pagamentos.map((p) => p.formaPagamentoId),
   );
   const contexto = await lerContexto(tx, venda, v.canal, pagamentos, opcoes);
-  return { venda, pagamentos, parcelas, formas, contexto };
+  return { venda, sessaoCaixaId: v.sessao_caixa_id, pagamentos, parcelas, formas, contexto };
 }
 
 /** O cadastro atual das formas dos pagamentos, com a conta corrente e o plano (os excluídos não vêm). */
-async function lerFormas(tx: DbEmpresa, ids: readonly string[]): Promise<Map<string, FormaDoFinanceiro>> {
+export async function lerFormas(
+  tx: DbEmpresa,
+  ids: readonly string[],
+): Promise<Map<string, FormaDoFinanceiro>> {
   const formas = new Map<string, FormaDoFinanceiro>();
   if (!ids.length) return formas;
   const { rows } = await tx.execute<{
@@ -444,12 +492,8 @@ async function lerContexto(
           venda.lojaId,
         )) ?? 'por_sessao');
 
-  const { rows: caixas } = await tx.execute<{ id: string; ativa: boolean }>(sql`
-    select id, ativa from contas_correntes
-     where chave_sistema = ${`caixa_loja:${minusculo(venda.lojaId)}`} and excluido_em is null`);
-  const { rows: planos } = await tx.execute<{ id: string; ativo: boolean; natureza: string }>(sql`
-    select id, ativo, natureza from planos_contas
-     where chave_sistema = 'gorjetas_a_repassar' and excluido_em is null`);
+  const caixaLoja = await lerCaixaLoja(tx, venda.lojaId);
+  const planoGorjetas = await lerPlanoGorjetas(tx);
 
   const pessoas = [
     ...pagamentos.flatMap((p) => (p.pessoaId ? [p.pessoaId] : [])),
@@ -467,7 +511,7 @@ async function lerContexto(
   const originais = pagamentos.flatMap((p) => (p.transferidoDeId ? [minusculo(p.transferidoDeId)] : []));
   const contasDosOriginais = new Map<string, ContaDoOriginal[]>();
   if (originais.length) {
-    const itens = originais.flatMap((o) => [o, `${o}${SUFIXO_ORIGEM_GORJETA}`]);
+    const itens = originais.flatMap((o) => [o, `${o}${SUFIXO_ORIGEM_GORJETA}`, `${o}${SUFIXO_ORIGEM_TROCO}`]);
     const { rows } = await tx.execute<{
       id: string;
       origem_item: string;
@@ -508,16 +552,30 @@ async function lerContexto(
     for (const r of rows) pagamentosTransferidos.add(minusculo(r.transferido_de_id));
   }
 
-  const caixa = caixas[0];
-  const plano = planos[0];
   return {
     consolidarVendasQuitadas,
-    caixaLoja: caixa ? { id: caixa.id, ativa: caixa.ativa } : null,
-    planoGorjetas: plano
-      ? { id: plano.id, ativo: plano.ativo, analitica: plano.natureza === 'analitica' }
-      : null,
+    caixaLoja,
+    planoGorjetas,
     aliasesPessoas,
     contasDosOriginais,
     pagamentosTransferidos,
   };
+}
+
+/** A "Caixa – loja" da loja (`chave_sistema = caixa_loja:<loja>`), onde entra o dinheiro; `null` = a loja não tem. */
+export async function lerCaixaLoja(tx: DbEmpresa, lojaId: string): Promise<ContaCorrenteDoFinanceiro | null> {
+  const { rows } = await tx.execute<{ id: string; ativa: boolean }>(sql`
+    select id, ativa from contas_correntes
+     where chave_sistema = ${`caixa_loja:${minusculo(lojaId)}`} and excluido_em is null`);
+  const caixa = rows[0];
+  return caixa ? { id: caixa.id, ativa: caixa.ativa } : null;
+}
+
+/** O plano `gorjetas_a_repassar` (passivo); `null` = excluído. */
+export async function lerPlanoGorjetas(tx: DbEmpresa): Promise<PlanoDoFinanceiro | null> {
+  const { rows } = await tx.execute<{ id: string; ativo: boolean; natureza: string }>(sql`
+    select id, ativo, natureza from planos_contas
+     where chave_sistema = 'gorjetas_a_repassar' and excluido_em is null`);
+  const plano = rows[0];
+  return plano ? { id: plano.id, ativo: plano.ativo, analitica: plano.natureza === 'analitica' } : null;
 }

@@ -1785,7 +1785,13 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     inconsistente: diferencas.length > 0,
     alertar: true,
   });
-  if (financeiro.situacao === 'pendente' && financeiro.alertaNovo)
+  // F4-B16: a venda que chegou com a sessão já fechada gera a complementar da sessão (o alerta dela, se pendente).
+  if (
+    (financeiro.situacao === 'pendente' && financeiro.alertaNovo) ||
+    (financeiro.situacao !== 'desligada' &&
+      financeiro.sessao?.situacao === 'pendente' &&
+      financeiro.sessao.alertaNovo)
+  )
     alertasGerados.push(ALERTA_FINANCEIRO_PENDENTE);
 
   const relevancia =

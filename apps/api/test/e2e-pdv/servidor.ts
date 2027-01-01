@@ -781,12 +781,20 @@ type Chamar = <T>(metodo: string, rota: string, corpo?: unknown, token?: string)
  * dono confere antes de ligar: a "Caixa – loja" das duas lojas (o `criarLoja` entra direto no banco, sem a pós-migração
  * que a cria, F4-B5), o plano "Vendas no PDV" nas formas sem plano (a "Avarias" já vem com o dela do seed) e uma conta
  * corrente nas que não têm (a adquirente no cartão e no vale-alimentação, a conta do banco nas outras; a forma `vale`
- * e a baixa interna não lançam com conta). A consolidação das quitadas `por_venda` (antes de ligar: depois ela congela)
- * faz também o dinheiro gerar a conta quitada na "Caixa – loja" a cada venda, e o PDV das tags mais antigas, que só
- * vende em dinheiro, exercita o financeiro. As duas chaves pela rota do ERP, como o dono faria; a ligada desce ao caixa
- * (o PDV instalado ignora a chave que não conhece). Com o cadastro completo, nenhuma venda do e2e fica pendente.
+ * e a baixa interna não lançam com conta). A consolidação das quitadas vem de `E2E_CONSOLIDACAO` (`por_sessao`, o
+ * padrão do produto, ou `por_venda`; antes de ligar: depois ela congela): com `por_venda`, o dinheiro gera a conta
+ * quitada na "Caixa – loja" a cada venda; com `por_sessao` (F4-B16), o fechamento do caixa gera a conta da sessão por
+ * forma, e a revogação e a substituição do terminal, a da sessão que fecham. O `compatibilidade.sh` alterna as duas pelas
+ * tags, e o PDV das tags mais antigas, que só vende em dinheiro, exercita as duas. A conta de destino da sangria de cada
+ * loja (um "Cofre", F4-Q3 = D296) faz a abertura, a sangria, o reforço e a sangria do fechamento virarem transferências
+ * com a "Caixa – loja". As chaves da empresa pela rota do ERP, como o dono faria (a do destino, por loja, direto no
+ * banco: a rota a confere igual); a ligada desce ao caixa (o PDV instalado ignora a chave que não conhece). Com o
+ * cadastro completo, nenhuma venda, sessão ou movimento do e2e fica pendente.
  */
 async function ligarFinanceiro(chamar: Chamar, admin: string, banco: string, lojas: string[]): Promise<void> {
+  const consolidacao = process.env.E2E_CONSOLIDACAO || 'por_sessao';
+  if (consolidacao !== 'por_sessao' && consolidacao !== 'por_venda')
+    throw new Error(`E2E_CONSOLIDACAO inválida: ${consolidacao} (por_sessao ou por_venda)`);
   for (const [n, loja] of lojas.entries())
     await consultar(
       banco,
@@ -820,10 +828,24 @@ async function ligarFinanceiro(chamar: Chamar, admin: string, banco: string, loj
       where conta_corrente_id is null and excluido_em is null and tipo_forma not in ('vale', 'consumo_interno')`,
     [adquirente, bancoE2e],
   );
+  for (const [n, loja] of lojas.entries()) {
+    const [cofre] = (await consultar<{ id: string }>(
+      banco,
+      `insert into contas_correntes (descricao, tipo, loja_id, data_saldo)
+       values ($1, 'caixa', $2, '2020-01-01') returning id`,
+      [`Cofre da Loja ${n + 1}`, loja],
+    )) as [{ id: string }];
+    await consultar(
+      banco,
+      `insert into configuracoes (escopo, loja_id, chave, valor)
+       values ('loja', $1, 'financeiro.conta_destino_sangria', to_jsonb($2::text))`,
+      [loja, cofre.id],
+    );
+  }
   await chamar(
     'PUT',
     '/api/configuracoes',
-    { valores: { 'financeiro.consolidar_vendas_quitadas': 'por_venda' } },
+    { valores: { 'financeiro.consolidar_vendas_quitadas': consolidacao } },
     admin,
   );
   await chamar('PUT', '/api/configuracoes', { valores: { [CHAVE_INTEGRACAO_LIGADA]: true } }, admin);

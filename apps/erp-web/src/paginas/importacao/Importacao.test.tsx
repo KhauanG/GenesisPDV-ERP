@@ -591,48 +591,76 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
     );
   });
 
-  it('os críticos de Vendas (F3-B50; D231) levam ao vale e à venda; sem terminais.ver, sem o link dos PDVs', async () => {
-    simularApi(...rotasSessao({ permissoes: ['dashboard.ver', 'vendas.ver'], lojas: LOJAS }), ({ url }) =>
-      url.pathname === '/api/dashboard'
-        ? {
-            corpo: {
-              ...DASHBOARD,
-              alertasCriticos: {
-                total: 2,
-                porTipo: [
-                  { tipo: 'VALE_SALDO_NEGATIVO', quantidade: 1 },
-                  { tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA', quantidade: 1 },
-                ],
-                recentes: [
-                  {
-                    id: 'a1',
-                    tipo: 'VALE_SALDO_NEGATIVO',
-                    titulo: 'Vale VC010200000015 com saldo negativo',
-                    mensagem: null,
-                    lojaNome: 'Loja 1 - Ice Beer Hermes',
-                    terminalId: null,
-                    valeId: 'v1',
-                    vendaId: null,
-                    criadoEm: '2026-12-20T14:00:00.000Z',
-                  },
-                  {
-                    id: 'a2',
-                    tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA',
-                    titulo: 'Venda L01-C02-000123 trocada e cancelada no caixa',
-                    mensagem: null,
-                    lojaNome: 'Loja 1 - Ice Beer Hermes',
-                    terminalId: null,
-                    valeId: null,
-                    vendaId: 'vd1',
-                    criadoEm: '2026-12-20T13:00:00.000Z',
-                  },
-                ],
-              },
-              sessoesAntigas: null,
-              caixasAbaixoDeRecurso: null,
-            } satisfies DadosDashboard,
-          }
-        : undefined,
+  it('os críticos de Vendas (F3-B50; D231) levam ao vale, à venda e à sessão (F4-B16); sem terminais.ver, sem o link dos PDVs', async () => {
+    simularApi(
+      ...rotasSessao({ permissoes: ['dashboard.ver', 'vendas.ver', 'fechamentos_caixa.ver'], lojas: LOJAS }),
+      ({ url }) =>
+        url.pathname === '/api/dashboard'
+          ? {
+              corpo: {
+                ...DASHBOARD,
+                alertasCriticos: {
+                  total: 4,
+                  porTipo: [
+                    { tipo: 'VALE_SALDO_NEGATIVO', quantidade: 1 },
+                    { tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA', quantidade: 1 },
+                    { tipo: 'FINANCEIRO_PENDENTE', quantidade: 2 },
+                  ],
+                  recentes: [
+                    {
+                      id: 'a1',
+                      tipo: 'VALE_SALDO_NEGATIVO',
+                      titulo: 'Vale VC010200000015 com saldo negativo',
+                      mensagem: null,
+                      lojaNome: 'Loja 1 - Ice Beer Hermes',
+                      terminalId: null,
+                      valeId: 'v1',
+                      vendaId: null,
+                      criadoEm: '2026-12-20T14:00:00.000Z',
+                    },
+                    {
+                      id: 'a2',
+                      tipo: 'CANCELAMENTO_DE_VENDA_COM_TROCA',
+                      titulo: 'Venda L01-C02-000123 trocada e cancelada no caixa',
+                      mensagem: null,
+                      lojaNome: 'Loja 1 - Ice Beer Hermes',
+                      terminalId: null,
+                      valeId: null,
+                      vendaId: 'vd1',
+                      criadoEm: '2026-12-20T13:00:00.000Z',
+                    },
+                    {
+                      id: 'a3',
+                      tipo: 'FINANCEIRO_PENDENTE',
+                      titulo: 'Caixa 02 de 2026-12-20: as contas da sessão não foram geradas',
+                      mensagem: null,
+                      lojaNome: 'Loja 1 - Ice Beer Hermes',
+                      terminalId: null,
+                      valeId: null,
+                      vendaId: null,
+                      sessaoId: 'ss1',
+                      criadoEm: '2026-12-20T12:00:00.000Z',
+                    },
+                    {
+                      // O de uma sessão que a API manda sem o link (quem não tem `fechamentos_caixa.ver`).
+                      id: 'a4',
+                      tipo: 'FINANCEIRO_PENDENTE',
+                      titulo: 'Caixa 03 de 2026-12-20: a sangria não entrou na conta corrente',
+                      mensagem: null,
+                      lojaNome: 'Loja 1 - Ice Beer Hermes',
+                      terminalId: null,
+                      valeId: null,
+                      vendaId: null,
+                      sessaoId: null,
+                      criadoEm: '2026-12-20T11:00:00.000Z',
+                    },
+                  ],
+                },
+                sessoesAntigas: null,
+                caixasAbaixoDeRecurso: null,
+              } satisfies DadosDashboard,
+            }
+          : undefined,
     );
     renderizarComSessao(<Dashboard />, '/');
     const alertas = await screen.findByRole('table', { name: 'Alertas críticos' });
@@ -644,6 +672,21 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
     expect(
       within(alertas).getByRole('link', { name: 'Venda L01-C02-000123 trocada e cancelada no caixa' }),
     ).toHaveAttribute('href', '/vendas/vd1');
+    // F4-B16: o financeiro pendente do caixa leva à conferência da sessão.
+    expect(
+      within(alertas).getByRole('link', {
+        name: 'Caixa 02 de 2026-12-20: as contas da sessão não foram geradas',
+      }),
+    ).toHaveAttribute('href', '/financeiro/fechamentos-caixa/ss1');
+    // Sem destino próprio e sem `terminais.ver`: só o título, sem o link à listagem dos terminais.
+    expect(
+      within(alertas).getByText('Caixa 03 de 2026-12-20: a sangria não entrou na conta corrente'),
+    ).toBeInTheDocument();
+    expect(
+      within(alertas).queryByRole('link', {
+        name: 'Caixa 03 de 2026-12-20: a sangria não entrou na conta corrente',
+      }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Vales' })).toHaveAttribute('href', '/vendas/vales');
     expect(screen.queryByRole('link', { name: 'PDVs / Terminais' })).not.toBeInTheDocument();
   });

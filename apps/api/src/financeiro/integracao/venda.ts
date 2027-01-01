@@ -36,9 +36,14 @@
  *   (a gorjeta de poucos centavos em muitas parcelas, o pagamento que é só gorjeta) não entra nela.
  * - **Troco**: o `valor` do pagamento já vem **sem o troco** (MD 3.11.4, PDV 16.4: `valor = recebido − troco`, e Σ
  *   `valor` dos aprovados = total da venda), então a base de tudo é o `valor`. O troco dado numa forma que não é o
- *   dinheiro (o vale de papel com "Dá troco") saiu da gaveta em dinheiro: o resultado o anota (`troco_outra_forma`),
- *   para o dinheiro da loja (F4-B16) o tirar da "Caixa – loja"; a conta da forma fica com o `valor`, e o que o emissor
- *   pagar a mais entra na baixa como acréscimo.
+ *   dinheiro (o vale de papel com "Dá troco") saiu da gaveta em dinheiro: o resultado o anota (`troco_outra_forma`) e,
+ *   com `por_venda`, o tira da "Caixa – loja" numa conta a **pagar** quitada (`origem_item` = `<pagamento>:troco`, no
+ *   plano da forma; F4-B16); com `por_sessao`, a sessão junta os trocos da forma no fechamento (`financeiroDaSessao`).
+ *   Na conta da forma **em aberto** (o VA/VR) a conta fica com o `valor`, e o que o emissor pagar a mais entra na baixa
+ *   como acréscimo; na forma **quitada** (o cheque ou "outros" com "Dá troco" e "Lança quitada") não há baixa depois,
+ *   então a conta da forma nasce pelo **recebido** (`valor` + troco, o que entrou na conta corrente dela) e a conta a
+ *   pagar do troco tira da "Caixa – loja" o que voltou em dinheiro: o plano da forma fica com o `valor` (padrão até a
+ *   confirmação do dono, D312; README da API › decisão 324).
  * - **Vale** (F4-Q9 = D302): a parte paga com vale não gera conta (o dinheiro entrou na venda original).
  * - **Cancelar e refazer** (`transferido_de_id`, PDV 18.3; SYNC 10.4): com a conta do pagamento original já gravada
  *   (`contasDosOriginais`), o pagamento novo **não cria conta**: religa a que existe (o `conta_financeira_id` do novo
@@ -47,8 +52,10 @@
  *   (`pagamentosTransferidos`: o `pagamentos_venda` não guarda o tipo do estorno, e o `transferido` fica igual a um
  *   estornado comum) **não gera conta** quando a venda dele passa pelo gerador depois (o retroativo da venda cancelada,
  *   F4-B19): só a anotação `transferido_para_outra_venda`, e o dinheiro fica na conta do pagamento novo. Assim as duas
- *   ordens dão uma conta só, e o estorno da original não tem o que desfazer (F4-B17, "sem estorno financeiro"). A
- *   original com valor diferente do novo é pendência (não religa uma conta que não é a deste pagamento).
+ *   ordens dão uma conta só, e o estorno da original não tem o que desfazer (F4-B17, "sem estorno financeiro"). A conta
+ *   do troco do original (`<original>:troco`, por venda) é religada junto, e o pagamento novo não gera outra: o troco sai
+ *   da "Caixa – loja" uma vez só. A original com valor diferente do novo (na principal, na gorjeta ou no troco) é
+ *   pendência (não religa uma conta que não é a deste pagamento).
  * - **Baixa interna** (D236; a condição única `classificarBaixaInterna`): nenhuma conta a receber; uma **despesa
  *   quitada** de `vendas.custo_total` no plano da forma `consumo_interno`, sem movimento de dinheiro (a baixa sem conta
  *   corrente), origem `baixa_interna`, uma por venda (`origem_item = ''`). Sem custo (nulo ou zero), pendência. A
@@ -156,7 +163,7 @@ export interface FormaDoFinanceiro {
 /** Uma conta que já existe do pagamento original de um "Cancelar e refazer" (pela chave de origem dele). */
 export interface ContaDoOriginal {
   id: string;
-  /** `<pagamento original>` (a principal) ou `<pagamento original>:gorjeta`. */
+  /** `<pagamento original>` (a principal), `<pagamento original>:gorjeta` ou `<pagamento original>:troco`. */
   origemItem: string;
   valorTotal: string;
   /** As parcelas vivas, na ordem do número. */
@@ -267,6 +274,20 @@ const ehFormaDeCredito = (f: FormaDoFinanceiro) => f.aPrazo || f.creditoFunciona
 const ehCartao = (tipoForma: string) => tipoForma === 'cartao_credito' || tipoForma === 'cartao_debito';
 /** A forma cuja parcela nasce com a taxa no desconto (o cartão e o vale-alimentação e refeição; o `tipo_forma` do snapshot). */
 const temTaxaAdquirente = (tipoForma: string) => TIPOS_FORMA_COM_TAXA_ADQUIRENTE.has(tipoForma);
+
+/** O troco que a forma que não é o dinheiro deu em dinheiro da gaveta (o vale de papel com "Dá troco"); 0 no dinheiro. */
+const trocoEmDinheiro = (pg: PagamentoDoFinanceiro): Dec =>
+  pg.tipoForma !== 'dinheiro' && dec(pg.troco || 0).gt(0) ? dec(pg.troco) : dec(0);
+
+/**
+ * O principal da conta da forma: `valor − gorjeta` e, na quitada que deu troco em dinheiro, mais o troco (a conta
+ * nasce pelo recebido, que entrou na conta corrente da forma; a conta a pagar do troco tira o que voltou da "Caixa –
+ * loja", e o plano da forma fica com o `valor`; D312).
+ */
+const principalDoPagamento = (pg: PagamentoDoFinanceiro): Dec =>
+  dec(pg.valor)
+    .minus(dec(pg.valorTaxaServico || 0))
+    .plus(pg.lancaQuitada ? trocoEmDinheiro(pg) : dec(0));
 
 /** Junta as pendências e os lançamentos de cada pagamento. */
 class Coleta {
@@ -523,7 +544,7 @@ function contasDoPagamento(
       pg,
     );
 
-  const principal = base.minus(gorjeta);
+  const principal = principalDoPagamento(pg);
   const problema = principal.gt(0) ? problemaPlano(forma.plano) : null;
   if (problema)
     c.pendente(
@@ -590,19 +611,104 @@ function contasDoPagamento(
   return contas;
 }
 
+/** O sufixo do `origem_item` da conta do troco dado em dinheiro por outra forma (F4-B16, por venda). */
+export const SUFIXO_ORIGEM_TROCO = ':troco';
+
+/**
+ * O troco de outra forma (o vale de papel com "Dá troco") saiu da gaveta em dinheiro (F4-B16, por venda): uma conta a
+ * **pagar** quitada na "Caixa – loja", no plano da forma que deu o troco (na conta em aberto, o que o emissor pagar a
+ * mais entra na baixa dela como acréscimo e compensa; na quitada, a conta da forma já nasce pelo recebido,
+ * `principalDoPagamento`; padrão até a confirmação do dono, README da API › decisão 324).
+ */
+function contaDoTroco(
+  c: Coleta,
+  venda: VendaDoFinanceiro,
+  pg: PagamentoDoFinanceiro,
+  forma: FormaDoFinanceiro,
+  ctx: ContextoFinanceiroVenda,
+): void {
+  const antes = c.pendencias.length;
+  const problema = problemaPlano(forma.plano);
+  if (problema)
+    c.pendente(
+      problema,
+      problema === 'plano_ausente'
+        ? `A forma ${pg.descricaoForma} não tem plano de contas: o troco dado em dinheiro não tem onde cair.`
+        : `O plano de contas da forma ${pg.descricaoForma} está inativo ou não é analítico.`,
+      pg,
+    );
+  if (!ctx.caixaLoja)
+    c.pendente(
+      'conta_corrente_ausente',
+      'A loja da venda não tem a conta "Caixa – loja", de onde saiu o troco em dinheiro.',
+      pg,
+    );
+  else if (!ctx.caixaLoja.ativa)
+    c.pendente('conta_corrente_inativa', 'A conta "Caixa – loja" da loja da venda está inativa.', pg);
+  if (c.pendencias.length > antes) return;
+  const pagamentoId = minusculo(pg.id);
+  const formaId = minusculo(forma.id);
+  const caixa = minusculo(ctx.caixaLoja!.id);
+  const valor = d2(dec(pg.troco));
+  c.lancamentos.push({
+    tipo: 'conta',
+    pagamentoVendaId: pagamentoId,
+    vinculaPagamento: false,
+    conta: {
+      tipo: 'pagar',
+      origem: 'venda',
+      origemId: minusculo(venda.id),
+      origemItem: `${pagamentoId}${SUFIXO_ORIGEM_TROCO}`,
+      pessoaId: null,
+      descricao: cortar(`Troco em dinheiro da venda ${venda.numeroExibicao} – ${pg.descricaoForma}`, 150),
+      documento: cortar(venda.numeroExibicao, 40),
+      lojaId: minusculo(venda.lojaId),
+      planoContasId: minusculo(forma.plano!.id),
+      dataLancamento: venda.diaOperacional,
+      competencia: competenciaDe(venda.diaOperacional),
+      formaPagamentoId: formaId,
+      contaCorrentePrevistaId: caixa,
+      vendaId: minusculo(venda.id),
+      parcelas: [
+        { vencimento: venda.diaOperacional, valor, formaPagamentoId: formaId, pagamentoVendaId: pagamentoId },
+      ],
+    },
+    baixas: [
+      {
+        parcela: 0,
+        baixa: {
+          dataPagamento: venda.diaOperacional,
+          valorPago: valor,
+          juros: ZERO,
+          multa: ZERO,
+          desconto: ZERO,
+          contaCorrenteId: caixa,
+          formaPagamentoId: formaId,
+          origem: 'venda',
+        },
+      },
+    ],
+  });
+}
+
 /**
  * O "Cancelar e refazer": religa as contas do pagamento original ao novo quando elas existem e são deste dinheiro (o
- * total da principal e o da gorjeta iguais aos do pagamento novo). Devolve `false` quando não há original (o novo gera
- * como um comum).
+ * total da principal, o da gorjeta e o do troco iguais aos do pagamento novo; o troco só quando a venda o lança,
+ * `trocoNaVenda`). Devolve `false` quando não há original (o novo gera como um comum, com o troco dele).
  */
-function religarTransferido(c: Coleta, pg: PagamentoDoFinanceiro, ctx: ContextoFinanceiroVenda): boolean {
+function religarTransferido(
+  c: Coleta,
+  pg: PagamentoDoFinanceiro,
+  ctx: ContextoFinanceiroVenda,
+  trocoNaVenda: boolean,
+): boolean {
   const original = minusculo(pg.transferidoDeId!);
   const contas = ctx.contasDosOriginais.get(original) ?? [];
   if (!contas.length) return false;
-  const gorjeta = dec(pg.valorTaxaServico || 0);
   const esperado = new Map<string, Dec>([
-    [original, dec(pg.valor).minus(gorjeta)],
-    [`${original}${SUFIXO_ORIGEM_GORJETA}`, gorjeta],
+    [original, principalDoPagamento(pg)],
+    [`${original}${SUFIXO_ORIGEM_GORJETA}`, dec(pg.valorTaxaServico || 0)],
+    [`${original}${SUFIXO_ORIGEM_TROCO}`, trocoNaVenda ? trocoEmDinheiro(pg) : dec(0)],
   ]);
   const existentes = new Map(contas.map((k) => [minusculo(k.origemItem), k]));
   const confere = [...esperado].every(([item, valor]) => {
@@ -612,14 +718,16 @@ function religarTransferido(c: Coleta, pg: PagamentoDoFinanceiro, ctx: ContextoF
   if (!confere || existentes.size !== [...esperado.values()].filter((v) => v.gt(0)).length) {
     c.pendente(
       'transferido_divergente',
-      `O pagamento em ${pg.descricaoForma} refaz o pagamento ${original} com outro valor: a conta dele não é deste pagamento.`,
+      `O pagamento em ${pg.descricaoForma} refaz o pagamento ${original} com outro valor (ou outro troco): a conta dele não é deste pagamento.`,
       pg,
     );
     return true;
   }
   const principal = existentes.get(original);
   const daGorjeta = existentes.get(`${original}${SUFIXO_ORIGEM_GORJETA}`);
-  for (const k of [principal, daGorjeta]) {
+  // A do troco vai junto (o troco já saiu da "Caixa – loja" na venda original; não sai de novo), sem vincular.
+  const doTroco = existentes.get(`${original}${SUFIXO_ORIGEM_TROCO}`);
+  for (const k of [principal, daGorjeta, doTroco]) {
     if (!k) continue;
     c.lancamentos.push({
       tipo: 'religar',
@@ -778,13 +886,19 @@ export function financeiroDaVenda(
       c.anota('vale', `A parte paga com vale (${pg.descricaoForma}) não gera conta a receber.`, pg.id);
       continue;
     }
-    if (dec(pg.troco || 0).gt(0) && pg.tipoForma !== 'dinheiro')
+    const naSessao = contexto.consolidarVendasQuitadas === 'por_sessao';
+    // F4-B16: por venda, o troco de outra forma sai da "Caixa – loja" numa conta a pagar quitada da própria venda (a do
+    // original, no "Cancelar e refazer", religada e não gerada de novo); por sessão, a sessão junta os trocos da forma
+    // no fechamento (`financeiroDaSessao`).
+    const trocoNaVenda = !naSessao && trocoEmDinheiro(pg).gt(0);
+    if (trocoEmDinheiro(pg).gt(0))
       c.anota(
         'troco_outra_forma',
-        `O troco de ${d2(dec(pg.troco))} do pagamento em ${pg.descricaoForma} saiu da gaveta em dinheiro.`,
+        `O troco de ${d2(dec(pg.troco))} do pagamento em ${pg.descricaoForma} saiu da gaveta em dinheiro` +
+          (naSessao ? ': sai da "Caixa – loja" na conta da sessão de caixa.' : '.'),
         pg.id,
       );
-    if (pg.lancaQuitada && contexto.consolidarVendasQuitadas === 'por_sessao') {
+    if (pg.lancaQuitada && naSessao) {
       c.anota(
         'quitada_na_sessao',
         `O pagamento em ${pg.descricaoForma} entra na conta da sessão de caixa, no fechamento.`,
@@ -793,13 +907,14 @@ export function financeiroDaVenda(
       continue;
     }
     if (pg.transferidoDeId) {
-      if (religarTransferido(c, pg, contexto)) continue;
+      if (religarTransferido(c, pg, contexto, trocoNaVenda)) continue;
       c.anota(
         'transferido_sem_original',
         `O pagamento em ${pg.descricaoForma} refaz um pagamento que ainda não tem conta: gera a conta dele.`,
         pg.id,
       );
     }
+    if (trocoNaVenda) contaDoTroco(c, venda, pg, forma, contexto);
     c.lancamentos.push(
       ...contasDoPagamento(c, venda, pg, forma, parcelasPorPagamento.get(minusculo(pg.id)) ?? [], contexto),
     );

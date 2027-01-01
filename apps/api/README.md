@@ -13070,6 +13070,98 @@ pela recomendação, aval do dono de 24/12/2026).
        venda dos terminais dela gerou conta ou em que alguma ficou com o `FINANCEIRO_PENDENTE` aberto (com o cadastro
        completo, a pendência é defeito, e o motivo sai na mensagem).
 
+324. **O financeiro da sessão de caixa e da gaveta: a consolidação, a conta complementar, a abertura, a sangria e o
+     reforço** (Fase 4, F4-B16; ERP 14.10; SYNC 10.3; F4-Q1 = D8, F4-Q3 = D296; plano da Fase 4 › F4-B16). Sem
+     migração e sem mudança no PDV nem no `Esquema.g.cs`.
+     - **Os geradores puros** (`financeiro/integracao/sessao.ts` e `movimentos-caixa.ts`, sem banco): o
+       `financeiroDaSessao` devolve, com `por_sessao`, **uma conta a receber por sessão × forma `lanca_quitada`**
+       quitada no dia operacional na conta corrente da forma (o dinheiro na "Caixa – loja"), pelo Σ `valor` dos
+       pagamentos (já sem troco) de **todas as vendas finalizadas da sessão, canceladas ou não** (o cancelamento é o
+       `estorno_venda` à parte do F4-B17); ficam de fora a baixa interna, o vale e o pagamento que outra venda refez. A
+       gorjeta vai numa segunda conta da forma (`gorjeta:<forma>:<n>`, passivo `gorjetas_a_repassar`), como na venda. A
+       chave de cada conta é (`sessao_caixa`, sessão, `[<parte>:]<forma>:<sequência>`), o documento `L01-C02 aaaa-mm-dd`
+       e a baixa de origem `fechamento`. O `financeiroDoMovimentoCaixa` devolve a transferência, o estorno, nada (com o
+       motivo) ou a pendência de um `movimentos_caixa`.
+     - **A conta complementar**: as contas já gravadas da sessão entram no gerador, que gera só o que falta por forma e
+       parte (Σ das vendas − Σ das contas), com a sequência seguinte e " (complemento n)" na descrição; chamar de novo
+       sem venda nova não gera nada. O gravado acima das vendas (um pagamento refeito depois, a forma que virou vale)
+       não se desfaz: fica a anotação `sessao_acima_das_vendas` no resultado, para a conferência.
+     - **Onde roda** (`financeiro/integracao/aplicar-caixa.ts`, `aplicarFinanceiroDaSessao`): no `caixa.fechado`
+       (`aplicarFechamento`, depois do fechamento gravado), no fechamento pela nuvem (`fecharSessoesDoTerminal`:
+       revogação, substituição do terminal e heartbeat revogado, com a origem `sistema`; e a abertura forçada do
+       `caixa.aberto`) e na **venda que chega depois do fechamento** (`aplicarFinanceiroDaVenda`, no canal `pdv`, com
+       `por_sessao`, a sessão fechada e algum pagamento `lanca_quitada` ou troco de outra forma: a complementar; o
+       resultado da venda leva `sessao`). O reenvio (`ja_existia`) não passa por nada disso, como na venda.
+     - **O troco dado em dinheiro por outra forma** (a forma com "Dá troco" que não é o dinheiro, como o vale de papel):
+       o dinheiro saiu da gaveta, então sai da "Caixa – loja" como uma conta a **pagar** quitada no **plano da forma
+       que deu o troco** (com `por_venda`, uma por pagamento, `<pagamento>:troco`, na própria venda; com `por_sessao`,
+       uma por forma na sessão, `troco:<forma>:<n>`). **Padrão até a confirmação do dono** (roadmap §16, D312): o
+       plano da forma abate a receita dela pelo que voltou em dinheiro; a alternativa seria um plano próprio de
+       "Troco", que pediria um `chave_sistema` novo no seed (migração) e fica para quando o dono preferir. Para o
+       troco não sair duas vezes, a conta da forma leva o que entrou na conta corrente dela: na forma **em aberto**
+       (o VA/VR), a conta fica com o `valor` e o emissor paga o resto como acréscimo na baixa; na forma **quitada**
+       que dá troco (o cheque ou "outros" com "Dá troco" e "Lança quitada"), que não tem baixa depois, a conta nasce
+       pelo **recebido** (`valor` + troco; o cheque de 100,00 numa venda de 70,00 com 30,00 de troco: a conta de
+       100,00 no banco e a de 30,00 a pagar na "Caixa – loja", e o plano da forma com os 70,00 da venda), nos dois
+       modos. No "Cancelar e refazer" por venda, a conta do troco do original (`<original>:troco`) é religada junto
+       com a principal e a da gorjeta, e o pagamento novo não gera outra (o troco sai da "Caixa – loja" uma vez, nas
+       duas ordens de chegada); o original sem ela, ou com outro troco, é a pendência `transferido_divergente`.
+     - **A abertura, a sangria e o reforço** (`aplicarFinanceiroDoMovimento`, com a
+       `financeiro.conta_destino_sangria` da loja; F4-Q3): a sangria e a `sangria_fechamento` viram a transferência
+       "Caixa – loja" → destino; o reforço, destino → "Caixa – loja"; a abertura, destino → "Caixa – loja" pelo valor
+       **menos o que o turno anterior do mesmo caixa deixou na gaveta**, só a diferença positiva. O deixado: com
+       `sessao_anterior_id` (a troca de turno), o `valor_caixa` do fechamento da anterior, ou o
+       `valor_recebido_anterior`, ou o fundo; sem ele, o `valor_caixa` do último fechamento do mesmo `caixa_id` (0 com
+       "Zera caixa", e nenhuma sessão anterior é 0). A transferência tem `origem` `abertura`/`sangria`/`reforco`,
+       `origem_id` = o movimento, e grava o `movimentos_caixa.movimento_conta_corrente_id` (o lado da "Caixa – loja").
+       Sem a conta de destino, nenhum lança (o motivo `sem_destino`). O `caixa.movimento_cancelado` **estorna** a
+       transferência (`estornarTransferencia`, no `contas-correntes.ts`: o inverso de cada lado, `origem = 'estorno'`,
+       `estorno_de_id`, na data do original, idempotente pelo `uq_movimentos_conta_corrente_estorno`), mesmo que a loja
+       tenha tirado o destino depois. As contas de destino inativa, ausente ou igual à "Caixa – loja" e a "Caixa – loja"
+       ausente ou inativa são pendências.
+     - **O padrão do F4-B15b**: a chave desligada não faz nada; savepoint próprio (`financeiro_sessao`,
+       `financeiro_movimento`), em que a recusa de dado vira a pendência `nucleo_recusou` e o fechamento, a sangria e
+       o reforço ficam gravados; a pendência abre o `FINANCEIRO_PENDENTE` crítico **na sessão** (`entidade =
+       'sessoes_caixa'`, `financeiro_pendente_sessao:<sessão>` para a consolidação e
+       `financeiro_pendente_movimento:<movimento>` para cada movimento, o id e o tipo nos `dados`), sem "Ciente", que
+       **fecha sozinho** quando uma aplicação seguinte gera ou não há mais o que lançar: o da consolidação com a venda
+       da sessão que chega depois do fechamento ou o retroativo do F4-B19; o do movimento **só** com o retroativo ou o
+       cancelamento do movimento (nenhuma venda relança a abertura, a sangria ou o reforço; até o F4-B19, a "Caixa –
+       loja" fica com a diferença). A mensagem de cada alerta diz o que o completa. O alerta fica só nos críticos de
+       Vendas do Dashboard (`vendas.ver`, como o da venda; quem vê só os terminais não o recebe, D231), e leva ao
+       detalhe da sessão (`sessaoId` no `AlertaCriticoDashboard`, opcional) só para quem tem `fechamentos_caixa.ver`,
+       a permissão da tela; sem ela, o alerta aparece sem o link (README do ERP › decisão 150). O resultado do evento de caixa leva `financeiro: {movimentos?, sessao?}` (as
+       contas e as transferências criadas, ou `pendente` com os motivos).
+     - **Travas**: a linha da sessão (`for no key update`) antes de ler as vendas (o fechamento e a venda atrasada do
+       mesmo turno se enfileiram); o movimento travado antes da transferência. Dois caixas da mesma loja fechando ao
+       mesmo tempo ficam em série pela 7300001, que todo caminho que consolida já tem presa (o push, a revogação, o
+       heartbeat revogado e a ativação do substituto); as contas correntes da sessão travadas juntas em ordem de id
+       antes das baixas são uma defesa a mais, para um caminho futuro sem a 7300001 (esperariam uma pela outra na
+       "Caixa – loja" em vez de se travarem), e o teste de concorrência confere só que as duas sessões consolidam.
+     - **Limites conhecidos**: o deixado depende da ordem de chegada quando um terminal novo do mesmo caixa abre antes
+       do fechamento atrasado do anterior (a abertura vê a sessão anterior ainda sem fechamento e transfere o fundo
+       inteiro; a conferência do F4-B19 acusa pelos totais). O "Cancelar e refazer" entre duas sessões: o pagamento
+       refeito sai da sessão em que foi consolidado só se ela ainda não consolidou (senão a anotação
+       `sessao_acima_das_vendas`). O estorno da venda cancelada é do F4-B17; a quebra e a sobra do fechamento, do F4-B18;
+       o retroativo, do F4-B19.
+     - **A matriz de compatibilidade com as duas consolidações**: o `servidor.ts` lê `E2E_CONSOLIDACAO` (`por_sessao`,
+       o padrão, ou `por_venda`) e cadastra um "Cofre" como destino da sangria de cada loja; o `compatibilidade.sh`
+       alterna as duas pelas tags; o `conferir-compatibilidade.ts` aceita a venda com conta própria ou na sessão fechada,
+       recusa o `FINANCEIRO_PENDENTE` aberto das vendas, das sessões e dos movimentos dos terminais da versão e, com
+       `por_sessao`, pede alguma sessão fechada com a conta da sessão.
+     - Testes: `sessao.spec.ts` e `movimentos-caixa.spec.ts` (os geradores; o cheque quitado com troco pelo recebido),
+       `venda.spec.ts` (o troco de outra forma nas duas consolidações, o cheque quitado com troco e o "Cancelar e
+       refazer" com troco nas duas ordens) e `test/integracao/financeiro-sessao.test.ts` (a sessão com dinheiro, PIX e
+       cartão: dinheiro e PIX consolidados, o cartão por venda, o fechamento reenviado, pelo mesmo evento e por um evento
+       novo (`ja_existia`), sem nada novo; a venda cancelada antes e depois do fechamento com a mesma conta e a
+       complementar da venda atrasada; o fechamento forçado; o zera caixa, a troca de turno (o deixado pelo
+       `valor_caixa`, não pelo recebido), a abertura maior que o deixado e a abertura sem `sessao_anterior_id` depois de
+       um fechamento que deixou dinheiro; sem destino nada lança, o reforço e o cancelamento do movimento estornando; a
+       loja sem "Caixa – loja" com o alerta na sessão, o link do Dashboard só com `fechamentos_caixa.ver`, nada para
+       quem vê só os terminais, e a venda atrasada completando; `por_venda` × `por_sessao` com os mesmos totais por
+       forma e o troco; o "Cancelar e refazer" com troco em `por_venda`, religando a conta do troco; dois caixas da mesma
+       loja fechando ao mesmo tempo, as duas sessões consolidando).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

@@ -4321,8 +4321,10 @@ forma, gravado no ERP), `vendas`, `pagamentos_venda`, `trocas`. **API**: `GET /a
 | Troco | abate do dinheiro da venda: o `pagamentos_venda.valor` já é o aplicado, sem o troco, e é a base da conta; o troco dado numa forma que não é o dinheiro sai da "Caixa – loja" (F4-B15, F4-B16) |
 | Gorjeta (taxa de serviço) | fora da receita: uma segunda conta do pagamento no passivo `gorjetas_a_repassar`, com os mesmos vencimentos; a taxa do cartão fica toda na conta principal (F4-B15) |
 | Cancelamento de venda | cancela as parcelas em aberto; parcelas quitadas recebem estorno de baixa |
-| Sangria | registro em `movimentos_caixa`; se a loja tiver `financeiro.conta_destino_sangria` (Lojas › Parâmetros), transferência da conta "Caixa – loja" para a conta de destino (cofre/banco) |
-| Reforço | registro em `movimentos_caixa`; sem lançamento automático (não há chave de conta de origem no catálogo, modelo 3.1.2) |
+| Sangria (e a sangria do fechamento) | registro em `movimentos_caixa`; se a loja tiver `financeiro.conta_destino_sangria` (Lojas › Parâmetros), transferência da conta "Caixa – loja" para a conta de destino (cofre/banco) (F4-B16) |
+| Reforço | registro em `movimentos_caixa`; com a conta de destino da loja, a transferência de volta, do destino para a "Caixa – loja" (F4-Q3 = D296, F4-B16); sem ela, nada |
+| Abertura do caixa | com a conta de destino da loja, transferência do destino para a "Caixa – loja" pelo fundo **menos o que o turno anterior do mesmo caixa deixou na gaveta** (todo o fundo depois de um "Zera caixa"; nada na troca de turno que deixou o fundo); só a diferença positiva (F4-B16) |
+| Cancelamento do movimento de caixa | estorna a transferência da sangria, do reforço ou da abertura (o inverso de cada lado, na data do original) (F4-B16) |
 | Diferença de fechamento | 14.9 |
 | Recebimento manual / NF-e com "Gerar financeiro" | conta a pagar (13.3, 13.4) |
 
@@ -4345,6 +4347,21 @@ pagamento, a forma já usada em venda não muda "Venda a prazo", "Crédito funci
 (422, os campos desabilitados; para outra regra, crie uma forma nova e inative a antiga), e o tipo fica coerente com as
 marcas: a prazo só em crediário, crédito do funcionário e boleto; crédito do funcionário só no tipo dele; boleto só no
 tipo boleto.
+
+**A sessão de caixa e a gaveta (F4-B16; README da API › decisão 324, do ERP › decisão 150).** Com `por_sessao`, o
+fechamento do caixa (o `caixa.fechado` e o fechamento pela nuvem, na revogação ou substituição do terminal) gera uma
+conta a receber por forma quitada da sessão ("Dinheiro – caixa 02", documento `L01-C02 aaaa-mm-dd`), já quitada no dia
+operacional na conta corrente da forma, com todas as vendas finalizadas da sessão, **canceladas ou não** (o estorno da
+cancelada é um documento à parte, F4-B17); a gorjeta numa segunda conta da forma, e o troco dado em dinheiro por outra
+forma numa conta a pagar quitada na "Caixa – loja", no plano da forma (padrão até a confirmação do dono, D312; com
+`por_venda`, a própria venda lança esse troco); a forma quitada que dá troco (o cheque de 100 numa venda de 70) lança a
+conta dela pelo recebido (100), e os 30 saem da "Caixa – loja". A venda da sessão que chega **depois** do fechamento gera a **conta
+complementar** pelo que falta ("… (complemento 2)"); o fechamento reenviado não gera nada. O cadastro que falta (a forma
+sem conta corrente ou plano, a loja sem "Caixa – loja", a conta de destino inativa) deixa a sessão ou o movimento com o
+alerta crítico "Financeiro pendente" na sessão (nos críticos de Vendas do Dashboard, com o link à conferência da sessão
+para quem tem `fechamentos_caixa.ver`), que fecha sozinho quando o financeiro é gerado (o da sessão também quando uma
+venda atrasada dela o completa; o do movimento, pelo reprocessamento do financeiro); o fechamento e o movimento ficam gravados. O extrato da "Caixa – loja" mostra, por turno, a
+abertura que veio do cofre, o dinheiro do caixa, as sangrias e os reforços.
 
 Chaves de configuração usadas aqui (aba Financeiro, 9.7): `financeiro.consolidar_vendas_quitadas` (enum
 `por_sessao`/`por_venda`, padrão `por_sessao`), `financeiro.lanca_quebra_automatica` (booleano, Não),

@@ -9,10 +9,13 @@
  * semeadura da R5 (a última do `servidor.ts`): desde a tag 0.15.0, o roteiro da própria tag cria promoção e vales
  * (`ReleaseR4E2ETests`) depois do último heartbeat do terminal que os criou, e essas linhas não são da semeadura. Desde
  * o F4-B15b (plano da Fase 4 › F4-B15b: "as tags vendem com a chave ligada e o financeiro nasce"), com a integração do
- * financeiro ligada pelo `servidor.ts` (`ligarFinanceiro`, o cadastro completo e as quitadas `por_venda`), confere
- * também as vendas dos terminais da versão: alguma com conta no financeiro (a gerada pela venda ou a religada a um
- * pagamento dela) e nenhuma com o `FINANCEIRO_PENDENTE` aberto (com o cadastro completo, a pendência é defeito: o
- * motivo sai na mensagem). Só imprime versões, cursores, contagens e motivos (dados inventados do e2e).
+ * financeiro ligada pelo `servidor.ts` (`ligarFinanceiro`, o cadastro completo e as quitadas de `E2E_CONSOLIDACAO`),
+ * confere também as vendas dos terminais da versão: alguma com conta no financeiro (a gerada pela venda, a religada a
+ * um pagamento dela ou, desde o F4-B16, a da sessão de caixa fechada em que ela entrou) e nenhum `FINANCEIRO_PENDENTE`
+ * aberto das vendas, das sessões ou dos movimentos de caixa dos terminais da versão (com o cadastro completo, a
+ * pendência é defeito: o motivo sai na mensagem). Com `por_sessao` (o padrão do `servidor.ts`), alguma sessão fechada
+ * da versão tem de ter a conta da sessão (a consolidação rodou no fechamento). Só imprime versões, cursores, contagens
+ * e motivos (dados inventados do e2e).
  *
  * Uso (pelo `compatibilidade.sh`, com a API ainda no ar): `tsx test/e2e-pdv/conferir-compatibilidade.ts <estado.json>
  * <versão do app>`; sai com 1 quando nenhum terminal da versão passou das linhas ou quando o financeiro das vendas
@@ -100,39 +103,71 @@ console.log(
     `(mínimos ${JSON.stringify(minimos)}; cursores ${JSON.stringify(daVersao.map((t) => t.cursor_pull))})`,
 );
 
-/** O financeiro das vendas que os terminais da versão mandaram (finalizadas ou canceladas depois). */
+/** O financeiro das vendas, das sessões e dos movimentos de caixa que os terminais da versão mandaram. */
 const [fin] = await consultar<{
   vendas: number;
   com_conta: number;
+  sessoes_fechadas: number;
+  com_conta_sessao: number;
   pendentes: number;
   motivos: string[] | null;
 }>(
   nomeBanco,
   `with da_versao as (
-     select v.id from vendas v join terminais t on t.id = v.terminal_id
+     select v.id, v.sessao_caixa_id from vendas v join terminais t on t.id = v.terminal_id
       where split_part(t.versao_app, '+', 1) = $1 and v.status in ('finalizada', 'cancelada') and v.excluido_em is null
+   ), sessoes as (
+     select s.id, s.status from sessoes_caixa s join terminais t on t.id = s.terminal_id
+      where split_part(t.versao_app, '+', 1) = $1
+   ), movimentos as (
+     select m.id from movimentos_caixa m join sessoes s on s.id = m.sessao_caixa_id
+   ), chaves as (
+     select 'financeiro_pendente:' || id::text as chave from da_versao
+     union all select 'financeiro_pendente_sessao:' || id::text from sessoes
+     union all select 'financeiro_pendente_movimento:' || id::text from movimentos
    ), pendentes as (
-     select a.dados from alertas a join da_versao d on a.chave_deduplicacao = 'financeiro_pendente:' || d.id::text
+     select a.dados from alertas a join chaves c on a.chave_deduplicacao = c.chave
       where a.tipo = $2 and a.resolvido_em is null and a.excluido_em is null
+   ), conta_sessao as (
+     select s.id from sessoes s
+      where s.status = 'fechada'
+        and exists (select 1 from contas_financeiras c
+                     where c.origem = 'sessao_caixa' and c.origem_id = s.id and c.excluido_em is null)
    )
    select (select count(*) from da_versao)::int as vendas,
           (select count(*) from da_versao d
             where exists (select 1 from contas_financeiras c
                            where c.origem in ('venda', 'baixa_interna') and c.origem_id = d.id and c.excluido_em is null)
                or exists (select 1 from pagamentos_venda pg
-                           where pg.venda_id = d.id and pg.conta_financeira_id is not null))::int as com_conta,
+                           where pg.venda_id = d.id and pg.conta_financeira_id is not null)
+               or d.sessao_caixa_id in (select id from conta_sessao))::int as com_conta,
+          (select count(*) from sessoes where status = 'fechada')::int as sessoes_fechadas,
+          (select count(*) from conta_sessao)::int as com_conta_sessao,
           (select count(*) from pendentes)::int as pendentes,
           (select array_agg(distinct p->>'motivo') from pendentes, jsonb_array_elements(dados->'pendencias') p) as motivos`,
   [versao, ALERTA_FINANCEIRO_PENDENTE],
 );
-console.log(
-  `compatibilidade: PDV ${versao}: financeiro de ${fin?.vendas ?? 0} venda(s): ${fin?.com_conta ?? 0} com conta, ` +
-    `${fin?.pendentes ?? 0} com o FINANCEIRO_PENDENTE aberto${fin?.motivos?.length ? ` (${fin.motivos.join(', ')})` : ''}`,
+const [{ consolidacao } = { consolidacao: 'por_sessao' }] = await consultar<{ consolidacao: string }>(
+  nomeBanco,
+  `select coalesce((select valor #>> '{}' from configuracoes
+                     where escopo = 'empresa' and chave = 'financeiro.consolidar_vendas_quitadas'), 'por_sessao')
+            as consolidacao`,
 );
-const financeiroOk = !!fin && fin.com_conta > 0 && fin.pendentes === 0;
+console.log(
+  `compatibilidade: PDV ${versao}: financeiro (${consolidacao}) de ${fin?.vendas ?? 0} venda(s): ` +
+    `${fin?.com_conta ?? 0} com conta; ${fin?.com_conta_sessao ?? 0} de ${fin?.sessoes_fechadas ?? 0} sessão(ões) ` +
+    `fechada(s) com a conta da sessão; ${fin?.pendentes ?? 0} FINANCEIRO_PENDENTE aberto(s)` +
+    `${fin?.motivos?.length ? ` (${fin.motivos.join(', ')})` : ''}`,
+);
+const financeiroOk =
+  !!fin &&
+  fin.com_conta > 0 &&
+  fin.pendentes === 0 &&
+  (consolidacao !== 'por_sessao' || fin.com_conta_sessao > 0);
 if (!financeiroOk)
   console.error(
     'compatibilidade: com a integração do financeiro ligada (servidor.ts › ligarFinanceiro), as vendas da versão têm ' +
-      'de gerar conta e nenhuma pode ficar com o FINANCEIRO_PENDENTE',
+      'de gerar conta (na venda ou na sessão fechada), com por_sessao alguma sessão fechada tem a conta da sessão, e ' +
+      'nenhuma venda, sessão ou movimento de caixa pode ficar com o FINANCEIRO_PENDENTE',
   );
 process.exit(passaram.length > 0 && financeiroOk ? 0 : 1);
