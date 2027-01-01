@@ -1173,6 +1173,24 @@ chave ligada pelo dono; o retroativo rodado e conferido. Ordem: F4-B14b → F4-B
   conta original, cada motivo de pendência).
 - **Pronto:** os vetores do gerador cobrindo todas as formas, sem banco.
 - **Depende de:** F4-B2, F4-B3.
+- **Feito (01/01/2027, PR-35; README da API › decisão 322; sem migração, sem rota, sem mudança no PDV).** O 5º
+  argumento virou o `ContextoFinanceiroVenda` (a consolidação, a "Caixa – loja", o plano das gorjetas, os aliases e as
+  contas dos originais), e o resultado é `{situacao: 'lancar', lancamentos, anotacoes}` (contas com as baixas, ou a
+  religação do transferido) ou `{situacao: 'pendente', pendencias, anotacoes}` com todas as pendências da venda. **Diferente
+  do texto do plano:** a base é o `valor` do pagamento, não `valor − troco`: o `valor` já vem sem o troco (MD 3.11.4,
+  PDV 16.4), e tirar de novo deixaria cada venda em dinheiro com troco menor no financeiro; o troco de outra forma só é
+  anotado (`troco_outra_forma`, para o F4-B16). **Além do texto:** a gorjeta é uma segunda conta do pagamento
+  (`origem_item = <pagamento>:gorjeta`) e a taxa do cartão fica toda na principal; a taxa no cartão e no VA e VR (como
+  o texto acima; a `classificacaoDescontoParcela` passou a pôr o desconto do VA e do VR em `taxas_cartao`), nenhuma
+  nas outras não quitadas; a forma de crédito exige a pessoa e dispensa a conta corrente; o cartão não leva pessoa; o
+  transferido cuja conta original tem outro total é pendência. **As duas ordens de chegada do transferido:** o
+  `ContextoFinanceiroVenda.pagamentosTransferidos` (os pagamentos da venda citados por um `transferido_de_id` de outra;
+  quem chama lê) faz o pagamento original refeito não gerar conta (anotação `transferido_para_outra_venda`): sem ele, a
+  venda original que passasse depois pelo retroativo (F4-B19), já cancelada, geraria a conta do original além da do
+  novo (a conta do cartão em dobro do quadro de riscos). **Para o F4-B15b e o F4-B19:** ler esse conjunto antes de
+  chamar o gerador. **Para o F4-B15b:** a despesa da baixa interna sai com a baixa sem conta
+  corrente (`contaCorrenteId: null`), que o `baixarParcela` hoje só aceita na compensação e na importação: o handler
+  libera a da origem `baixa_interna`. O shared passou a exportar o `financeiro/datas.ts`.
 
 #### F4-B15b – O financeiro da venda: handler, venda do ERP, trava das marcas e a chave (SYNC 10.1, 10.2)
 - **Tamanho:** M/G · **Rigor:** completo (protocolo com o PDV, grava documento)

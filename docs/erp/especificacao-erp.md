@@ -4317,13 +4317,22 @@ forma, gravado no ERP), `vendas`, `pagamentos_venda`, `trocas`. **API**: `GET /a
 | Fato | Lançamento financeiro |
 |---|---|
 | Venda finalizada (PDV ou ERP) — pagamento em forma **Lança Quitada** | conta a receber (origem `venda` ou `sessao_caixa`) já quitada, com baixa na conta corrente da forma na data da venda. Consolidação conforme `financeiro.consolidar_vendas_quitadas`: `por_sessao` (padrão: uma conta por sessão × forma, criada no fechamento) ou `por_venda` |
-| Pagamento em forma **não quitada** (cartão a receber da adquirente, caderneta, crédito funcionário, boleto) | uma conta a receber **por venda**, com as parcelas da forma (ex.: crédito 3×: 3 parcelas, vencimentos a cada `dias_recebimento`), taxa da forma em `taxa_valor` |
-| Troco | abate do dinheiro da venda |
+| Pagamento em forma **não quitada** (cartão a receber da adquirente, vale-alimentação e refeição, caderneta, crédito funcionário, boleto, cheque) | uma conta a receber **por pagamento**, com as parcelas do pagamento (as `parcelas_venda`, ou as da forma: crédito 3× = 3 parcelas, vencimentos a cada `dias_recebimento`); no cartão e no vale-alimentação e refeição, a taxa pela `taxa_pct` do snapshot do pagamento, repartida como o desconto das parcelas (o líquido previsto; em Taxas de cartão na DRE); nas outras, sem taxa. No cartão, sem pessoa (quem deve é a adquirente); na caderneta, no crédito do funcionário e no boleto, a pessoa do pagamento |
+| Troco | abate do dinheiro da venda: o `pagamentos_venda.valor` já é o aplicado, sem o troco, e é a base da conta; o troco dado numa forma que não é o dinheiro sai da "Caixa – loja" (F4-B15, F4-B16) |
+| Gorjeta (taxa de serviço) | fora da receita: uma segunda conta do pagamento no passivo `gorjetas_a_repassar`, com os mesmos vencimentos; a taxa do cartão fica toda na conta principal (F4-B15) |
 | Cancelamento de venda | cancela as parcelas em aberto; parcelas quitadas recebem estorno de baixa |
 | Sangria | registro em `movimentos_caixa`; se a loja tiver `financeiro.conta_destino_sangria` (Lojas › Parâmetros), transferência da conta "Caixa – loja" para a conta de destino (cofre/banco) |
 | Reforço | registro em `movimentos_caixa`; sem lançamento automático (não há chave de conta de origem no catálogo, modelo 3.1.2) |
 | Diferença de fechamento | 14.9 |
 | Recebimento manual / NF-e com "Gerar financeiro" | conta a pagar (13.3, 13.4) |
+
+O que cada venda gera sai de um **gerador puro** (`financeiroDaVenda`, `apps/api/src/financeiro/integracao/venda.ts`;
+README da API › decisão 322), o mesmo do push do caixa, da venda do ERP e do reprocessamento retroativo, pelas regras
+da tabela acima: nada para o vale (a parte paga com vale-compra), a despesa quitada do custo na baixa interna e, no
+"Cancelar e refazer", a conta do pagamento original religada ao novo (o pagamento original refeito não gera conta
+própria, qualquer que seja a ordem em que as duas vendas chegam). O cadastro que falta (a forma
+sem conta corrente ou sem plano, o plano inativo, a loja sem "Caixa – loja", o pagamento a prazo sem a pessoa, a baixa
+interna sem custo) deixa o financeiro da venda **pendente** com o motivo, sem recusar a venda.
 
 Chaves de configuração usadas aqui (aba Financeiro, 9.7): `financeiro.consolidar_vendas_quitadas` (enum
 `por_sessao`/`por_venda`, padrão `por_sessao`), `financeiro.lanca_quebra_automatica` (booleano, Não),

@@ -12885,6 +12885,110 @@ pela recomendação, aval do dono de 24/12/2026).
        `ler` do armazenamento confere o `pg_locks`) e o armazenamento fora do ar (o detalhe com `faturaLida: false`, o
        Movimentar 503 sem movimento nem conta); as recusas da gravação, com a marcada sem parcela; o razão conferido),
        `xml/parser.spec.ts` (a fatura) e `notas-entrada.spec.ts` do shared (a referência, a conferência e os contratos).
+322. **O financeiro da venda: o gerador puro** (Fase 4, F4-B15; ERP 14.10; SYNC 10.1, 10.2; PDV 16.14; D236; F4-Q1 =
+     D8, F4-Q3 = D296, F4-Q5 = D298, F4-Q9 = D302; plano da Fase 4 › F4-B15). `financeiroDaVenda(venda, pagamentos,
+     parcelasVenda, formas, contexto)` em `financeiro/integracao/venda.ts`: **não lê nem grava o banco** e devolve as
+     contas (`NovaConta` do núcleo, F4-B3), as baixas das parcelas que nascem pagas (`NovaBaixa`, pela posição da
+     parcela) e as religações do "Cancelar e refazer", com as chaves de origem (`origem = venda`, `origem_id` = a venda,
+     `origem_item` = o pagamento), ou as **pendências**. Sem migração, sem rota, sem mudança no PDV nem no
+     `Esquema.g.cs`: o handler, a venda do ERP, a chave `financeiro.integracao_ligada` e o alerta são do F4-B15b, e o
+     retroativo, do F4-B19. O 5º argumento do plano (as "chaves") virou o `ContextoFinanceiroVenda`: a consolidação
+     (`por_sessao`/`por_venda`), a "Caixa – loja" da loja, o plano `gorjetas_a_repassar`, os `pessoas_aliases` e as contas
+     vivas dos pagamentos originais e, no sentido inverso, os pagamentos desta venda que outra venda refez
+     (`pagamentosTransferidos`); quem chama lê tudo antes. O shared passou a exportar o `financeiro/datas.ts`
+     (`somarDias` & cia.) pelo índice do financeiro.
+     - **Quais pagamentos**: o aprovado (o `status` ausente é aprovado) e o estornado da venda cancelada (a venda que
+       chega ao retroativo já cancelada), a mesma regra dos relatórios; na ordem da `sequencia`. O pagamento que outra
+       venda refez (`pagamentosTransferidos`) não gera conta (ver o "Cancelar e refazer").
+     - **Quitada** (o `lanca_quitada` do snapshot): `por_sessao` não gera nada aqui (a anotação `quitada_na_sessao`;
+       F4-B16); `por_venda`, uma conta com uma parcela no dia operacional e a baixa dela (juros, multa e desconto zero,
+       origem `venda`) na conta corrente da forma, ou na "Caixa – loja" no dinheiro; a pessoa é a do pagamento, senão o
+       cliente da venda (SYNC 10.2). Sem taxa nem prazo no snapshot da conta.
+     - **Não quitada**: uma conta por pagamento; as `parcelas_venda` do pagamento (na ordem do `numero`; a soma diferente
+       do `valor`, ou mais de 120, é pendência `parcelas_divergentes`) ou, sem elas, `parcelas` parcelas pelo
+       `dividirEmParcelas` com o vencimento `somarDias(dia_operacional, dias_recebimento × i)`. A **taxa** no cartão e no
+       vale-alimentação e refeição (o `tipo_forma` `cartao_credito`, `cartao_debito`, `vale_alimentacao` ou
+       `vale_refeicao` do snapshot; o conjunto `TIPOS_FORMA_COM_TAXA_ADQUIRENTE` da `classificacao.ts`, o mesmo da
+       `classificacaoDescontoParcela`, que passou a pôr o desconto do VA e do VR em `taxas_cartao` como o do cartão):
+       `taxaAdquirente(valor, taxa_pct do pagamento)` repartida com a sobra na primeira e gravada no `desconto` de cada
+       parcela, como manda o plano (as formas não quitadas "cartão, vale-alimentação e refeição" com a `taxa_valor`); o
+       emissor do vale paga o líquido como a adquirente, e o contas a receber mostra o que vai entrar. A taxa que passa do
+       valor de uma parcela (ou o pagamento que é só gorjeta numa forma com taxa) é pendência `taxa_maior_que_parcela`.
+       As outras não quitadas (caderneta, crédito do funcionário, boleto, cheque, outros) não têm taxa: o dinheiro vem do
+       cliente, e a `taxa_pct` do snapshot da conta fica nula (ela diria uma taxa que a parcela não desconta). A diferença
+       entre o líquido previsto e o pago entra na baixa (plano › Padrões). O snapshot na conta: a conta corrente prevista
+       e o prazo da forma **atual** (`FormaDoFinanceiro`), a taxa do **pagamento** (`decTexto` com 4 casas; só na forma
+       com taxa) e o plano da forma.
+     - **A pessoa e a conta corrente**: a forma de crédito (`a_prazo`, `credito_funcionario`, `e_boleto`) exige a pessoa
+       do pagamento (pendência `pessoa_ausente`) e dispensa a conta corrente; as outras não quitadas exigem a conta
+       corrente da forma (o dinheiro da adquirente tem de ter onde cair; a inativa passa, só não recebe baixa) e levam a
+       pessoa do pagamento quando ela veio (o cheque de quem se identificou); no cartão, **nenhuma**, mesmo com a pessoa
+       no pagamento (a forma de cartão com `exige_pessoa`, que a venda do ERP preenche com o cliente): quem deve é a
+       adquirente, e a conta não pode aparecer nas contas em aberto do cliente. A pessoa é sempre a canônica
+       (`aliasesPessoas`).
+     - **Gorjeta** (`valor_taxa_servico`, dentro do `valor`): **uma segunda conta** do mesmo pagamento, no plano
+       `gorjetas_a_repassar`, com `origem_item = <pagamento>:gorjeta` (`SUFIXO_ORIGEM_GORJETA`; a coluna tem 60), os
+       mesmos vencimentos, a mesma pessoa e, na quitada, a mesma baixa; a gorjeta repartida pelas parcelas pelo
+       `dividirEmParcelas` e tirada de cada parcela da principal (a parcela que ficaria negativa é pendência
+       `valor_invalido`; a que fica zerada não entra). A taxa do cartão é sobre o pagamento inteiro e fica **toda na
+       principal**: a adquirente cobra sobre o que passou na maquininha, e a gorjeta a repassar é a cheia. O
+       `pagamentos_venda.conta_financeira_id` aponta a principal (`vinculaPagamento`), ou a da gorjeta quando o pagamento
+       é só gorjeta. Sem o plano das gorjetas (excluído ou inativo), pendência `plano_gorjeta_ausente`.
+     - **O troco, diferente do texto do plano** ("a base é `valor − troco`"): o `pagamentos_venda.valor` **já é o
+       aplicado, sem o troco** (MD 3.11.4; PDV 16.4, `valor = recebido − troco`; o `conferirSomasVenda` confere Σ `valor`
+       dos aprovados = total), e tirar o troco de novo deixaria cada venda em dinheiro com troco menor no financeiro do
+       que no caixa. A base é o `valor`; o troco dado numa forma que não é o dinheiro (o vale de papel com "Dá troco")
+       saiu da gaveta em dinheiro e vira a anotação `troco_outra_forma`, para o dinheiro da loja (F4-B16) o tirar da
+       "Caixa – loja".
+     - **Vale** (F4-Q9): o `tipo_forma` `vale` do snapshot ou do cadastro não gera conta (anotação `vale`).
+     - **Cancelar e refazer** (`transferido_de_id`): com as contas do original em `contasDosOriginais` (pelo id do
+       original; `origem_item` = o original e `<original>:gorjeta`), o resultado é `{tipo: 'religar', contaId,
+       parcelaIds, pagamentoVendaId}` de cada uma, sem conta nova (o F4-B15b grava o `conta_financeira_id` do novo e o
+       `pagamento_venda_id` das parcelas). A conta do original com outro total (a principal ou a da gorjeta) é pendência
+       `transferido_divergente` (e também a conta da gorjeta do original que o novo não tem, ou uma chave que não é a
+       principal nem a da gorjeta). Sem conta do original, gera como um comum e anota `transferido_sem_original`. O
+       outro lado fecha a conta: o `pagamentos_venda` não guarda o tipo do estorno (o `venda.cancelada` grava
+       `estornado` em todos os pagamentos, o `transferido` incluído), então o gerador recebe em `pagamentosTransferidos`
+       os pagamentos desta venda citados pelo `transferido_de_id` de outra (quem chama lê pelos ids dos pagamentos), e
+       eles **não geram conta** (anotação `transferido_para_outra_venda`). Sem isso, a venda original que passasse depois
+       pelo retroativo (F4-B19), já cancelada, geraria a conta do pagamento original além da do novo (chaves de origem
+       diferentes, o índice único não barra, e o estorno do `transferido` não desfaz nada): a conta do cartão em dobro
+       do quadro de riscos do plano. Com o conjunto, as duas ordens dão uma conta só: a original antes (B religa a conta
+       dela) ou depois (B tem a conta, e a original não gera); o estorno da original não desfaz nada (F4-B17). A baixa
+       interna não passa por aqui (a despesa é da venda, não do pagamento).
+     - **Baixa interna** (D236, a condição única `classificarBaixaInterna` sobre os pagamentos que contam): uma conta
+       `pagar` de origem `baixa_interna`, `origem_item = ''`, sem pessoa, no plano da forma `consumo_interno` (as formas
+       de planos diferentes na mesma venda são pendência `baixa_interna_planos_diferentes`), de `vendas.custo_total`, com
+       a baixa no dia operacional **sem conta corrente** (`contaCorrenteId: null`, origem `venda`: sem movimento de
+       dinheiro); o custo nulo ou zero é pendência `baixa_interna_sem_custo`. **Para o F4-B15b:** o `baixarParcela` hoje
+       só aceita a baixa sem conta corrente na `compensacao` e na `importacao`; o handler tem de liberar a da conta de
+       origem `baixa_interna` (o banco já aceita: o `ck_baixas_financeiras_conta` só pede a conta quando há movimento). A
+       **misturada** (D233) gera as outras formas como venda comum, sem os pagamentos que tocam o `consumo_interno`
+       (pelo snapshot ou pelo cadastro), e anota `baixa_interna_misturada`.
+     - **Venda inconsistente** (`VendaDoFinanceiro.inconsistente`, o `VENDA_INCONSISTENTE` do push): gera pelos valores
+       dos pagamentos e anota `venda_inconsistente`.
+     - **Nunca lança erro de regra**: todas as pendências da venda voltam juntas (`{situacao: 'pendente', pendencias,
+       anotacoes}`, cada uma com o `motivo`, a mensagem do alerta, o pagamento e a forma) e nenhum lançamento; os motivos:
+       `forma_desconhecida`, `conta_corrente_ausente`, `conta_corrente_inativa` (a da baixa da quitada),
+       `plano_ausente`, `plano_inativo` (inativo ou sintético), `plano_gorjeta_ausente`, `pessoa_ausente`,
+       `valor_invalido` (o valor ≤ 0 ou a gorjeta maior que ele), `parcelas_divergentes`, `taxa_maior_que_parcela`,
+       `transferido_divergente`, `baixa_interna_sem_custo` e `baixa_interna_planos_diferentes`. A descrição da conta é
+       "Venda L01-C02-000123 – <forma>" ("Gorjeta da venda …", "Baixa interna da venda …"), o documento é o número de
+       exibição, a data de lançamento é o dia operacional e a competência, o mês dele.
+     - Sem pergunta nova ao dono: F4-Q1, F4-Q3, F4-Q5 e F4-Q9 já estavam decididas (A); a taxa do VA e do VR segue o
+       texto do plano.
+     - Testes: `financeiro/integracao/venda.spec.ts` (48 vetores, sem banco: o dinheiro e o PIX quitados, `por_sessao`,
+       a "Caixa – loja" ausente e inativa, o PIX com a conta da forma ausente e inativa, o débito, o crédito parcelado
+       com a taxa repartida somando o total, as `parcelas_venda` fora de ordem, as que não somam e as 121 linhas, o VA e
+       o VR com a taxa no desconto, as outras não quitadas sem taxa, o cartão sem pessoa, a conta prevista inativa que
+       passa, a caderneta pelo alias e sem pessoa, o crédito do funcionário e o boleto, o cheque, a taxa maior que a
+       parcela e a do cartão só de gorjeta, as 121 parcelas, a gorjeta no cartão
+       parcelado e na quitada, a de poucos centavos, o pagamento só de gorjeta, sem o plano das gorjetas, a gorjeta maior
+       que a parcela, o troco em outra forma, o vale, a venda inconsistente, os status, a ordem, a baixa interna com e sem
+       custo, sem plano e de planos diferentes, a misturada, o transferido com a conta do original, com a da gorjeta, sem
+       ela, com outro valor e com a gorjeta divergente ou sobrando, o original refeito que não gera conta na venda
+       cancelada e as duas ordens de chegada dando uma conta só, a forma fora do cadastro, os planos, o valor zero, as pendências juntas e o gerador que não
+       lança).
 
 ## O que ainda não foi feito (Fase 0)
 

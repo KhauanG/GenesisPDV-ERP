@@ -6,6 +6,7 @@ export * from './contas.js';
 export * from './contas-correntes.js';
 export * from './contratos.js';
 export * from './credito.js';
+export * from './datas.js';
 export * from './juros.js';
 export * from './parcelas.js';
 export * from './planos-contas.js';
