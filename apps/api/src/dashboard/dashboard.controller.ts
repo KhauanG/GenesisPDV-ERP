@@ -15,7 +15,9 @@ import {
   mesOperacionalEm,
   rotuloMes,
   statusConexao,
+  type ContasVencendoHojeTipo,
   type Dashboard,
+  type TipoContaFinanceira,
 } from '@genesis/shared';
 import { inArray, sql, type SQL } from 'drizzle-orm';
 import type { SessaoErp } from '../auth/auth.service.js';
@@ -27,6 +29,12 @@ import { SERVICOS } from '../comum/tokens-nest.js';
 import { validar } from '../comum/zod.js';
 import { terminaisAbaixoDeRecursoLigado } from '../configuracoes/versao-pdv.js';
 import { estoqueVisivel } from '../estoques/permitidos.js';
+import {
+  ABERTAS,
+  HOJE_NA_LOJA_DA_CONTA,
+  SALDO_LINHA,
+  SITUACAO_EXIBIDA,
+} from '../financeiro/contas-listagem.js';
 import { ncmVigente } from '../produtos/ncm.js';
 import type { Servicos } from '../servicos.js';
 import { terminalDoAlerta } from '../terminais/fila-decisao.js';
@@ -65,6 +73,42 @@ const TIPOS_ALERTA_PAINEL = [
 const TIPOS_ALERTA_PAINEL_VENDAS: readonly string[] = ALERTAS_PAINEL_VENDAS;
 const TIPOS_ALERTA_PAINEL_TERMINAIS: readonly string[] = TIPOS_ALERTA_PAINEL;
 
+/** As parcelas de um tipo no painel "Contas vencendo hoje" (o total e o saldo vêm na própria linha, da janela). */
+function painelVencendoHoje(
+  linhas: ReadonlyArray<{
+    tipo: TipoContaFinanceira;
+    parcela_id: string;
+    conta_id: string;
+    conta_codigo: number;
+    pessoa_nome: string | null;
+    descricao: string;
+    numero: number;
+    quantidade_parcelas: number;
+    saldo: string;
+    loja_nome: string;
+    total: number;
+    saldo_tipo: string;
+  }>,
+  tipo: TipoContaFinanceira,
+): ContasVencendoHojeTipo {
+  const doTipo = linhas.filter((l) => l.tipo === tipo);
+  return {
+    total: doTipo[0]?.total ?? 0,
+    saldo: doTipo[0]?.saldo_tipo ?? '0.00',
+    recentes: doTipo.map((l) => ({
+      parcelaId: l.parcela_id,
+      contaId: l.conta_id,
+      contaCodigo: l.conta_codigo,
+      pessoaNome: l.pessoa_nome,
+      descricao: l.descricao,
+      numero: l.numero,
+      quantidadeParcelas: l.quantidade_parcelas,
+      saldo: decTexto(l.saldo, 2),
+      lojaNome: l.loja_nome,
+    })),
+  };
+}
+
 const diasNoMes = (mes: string) => {
   const [a, m] = mes.split('-').map(Number);
   return new Date(Date.UTC(a!, m!, 0)).getUTCDate();
@@ -72,7 +116,7 @@ const diasNoMes = (mes: string) => {
 
 /**
  * Início – Dashboard (ERP 6): pessoas e produtos (com sem preço e NCM inválido), vendas do PDV (Fase 1C, C12) no mês,
- * por loja (dia e mês) e por dia, PDVs e estoque abaixo do mínimo; o financeiro vem com a Fase 4. As vendas contam
+ * por loja (dia e mês) e por dia, PDVs e estoque abaixo do mínimo; as contas do mês (F4-B12, abaixo). As vendas contam
  * pelo **dia operacional** (D7) que o caixa gravou: só as finalizadas, e a cancelada abate (sai do total). A loja de
  * treino (O10) fica de fora por padrão, salvo escolhida no filtro. Cache de 60 s por empresa × loja × mês × treino ×
  * o que o usuário enxerga (ERP 6 "Regras").
@@ -110,6 +154,14 @@ const diasNoMes = (mes: string) => {
  * no PDV), com `terminais.ver`: o caixa ativado antes da trava, ou depois com um instalador antigo, cobra diferente dos
  * atualizados. É calculado a cada leitura (o cache de 60 s vale), então some quando o caixa atualiza ou o recurso é
  * desligado.
+ *
+ * Desde o F4-B12 (README da API › decisão 319), as **contas do mês** (com `dashboard.ver_financeiro`): as parcelas com
+ * vencimento no mês, sem as canceladas e as renegociadas, das lojas filtradas (a de treino fora por padrão, a inativa
+ * junto, as mesmas condições da listagem de contas para onde o card leva). O total é o valor líquido; o recebido/pago,
+ * o já baixado; o em aberto, o saldo; e o **atrasado**, o saldo das vencidas antes de hoje no fuso da loja da conta
+ * (a mesma Atrasada derivada da listagem). E o painel **"Contas vencendo hoje"** (com `contas_receber.ver` /
+ * `contas_pagar.ver`, cada tipo pela sua): as parcelas com saldo que vencem hoje no fuso da loja da conta, de qualquer
+ * mês, com o total, o saldo e as 10 de maior saldo. A chave do cache leva as duas permissões.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -129,6 +181,8 @@ export class DashboardController {
     const verVendas = sessao.permissoes.has('vendas.ver');
     const verEstoque = sessao.permissoes.has('estoque_saldos.ver');
     const verSessoes = sessao.permissoes.has('fechamentos_caixa.ver');
+    const verReceber = sessao.permissoes.has('contas_receber.ver');
+    const verPagar = sessao.permissoes.has('contas_pagar.ver');
     const chave = [
       sessao.empresa.empresaId,
       q.lojaId ?? '*',
@@ -141,6 +195,8 @@ export class DashboardController {
       verVendas,
       verEstoque,
       verSessoes,
+      verReceber,
+      verPagar,
     ].join('|');
     const agora = Date.now();
     const emCache = this.cache.get(chave);
@@ -193,6 +249,17 @@ export class DashboardController {
       sql` and `,
     );
 
+    // As contas (F4-B12): as condições da listagem de contas (a loja do filtro, as permitidas e a de treino; a inativa
+    // junto), com a conta e a parcela não excluídas.
+    const ondeContas = sql.join(
+      [sql`p.excluido_em is null`, sql`c.excluido_em is null`, ...condicoesLoja(sessao, q)],
+      sql` and `,
+    );
+    const tiposHoje: TipoContaFinanceira[] = [
+      ...(verReceber ? (['receber'] as const) : []),
+      ...(verPagar ? (['pagar'] as const) : []),
+    ];
+
     const valor = await this.s.tenancy.cx().consulta(async (db) => {
       const [
         pessoas,
@@ -205,6 +272,8 @@ export class DashboardController {
         alertasRecentes,
         alertasPorTipo,
         sessoesAntigas,
+        contasMes,
+        vencendoHoje,
       ] = await Promise.all([
         db.execute<{ ativas: number; novas: number }>(sql`
           select count(*) filter (where ativa)::int as ativas,
@@ -352,6 +421,63 @@ export class DashboardController {
                order by s.aberta_em, s.id
                limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
           : null,
+        // F4-B12: as parcelas com vencimento no mês, por tipo (a Atrasada no fuso da loja da conta).
+        verFinanceiro
+          ? db.execute<{
+              tipo: TipoContaFinanceira;
+              total: string;
+              pago: string;
+              aberto: string;
+              atrasado: string;
+            }>(sql`
+              select c.tipo,
+                     coalesce(sum(p.valor_liquido), 0)::numeric(15, 2)::text as total,
+                     coalesce(sum(p.valor_pago), 0)::numeric(15, 2)::text as pago,
+                     coalesce(sum(${SALDO_LINHA}), 0)::numeric(15, 2)::text as aberto,
+                     coalesce(sum(${SALDO_LINHA}) filter (where ${SITUACAO_EXIBIDA} = 'atrasada'), 0)::numeric(15, 2)::text as atrasado
+                from parcelas_financeiras p
+                join contas_financeiras c on c.id = p.conta_id
+                join lojas l on l.id = c.loja_id
+                ${HOJE_NA_LOJA_DA_CONTA}
+               where ${ondeContas} and p.situacao not in ('cancelada', 'renegociada')
+                 and p.vencimento >= ${diaMes} and p.vencimento < (${diaMes} + interval '1 month')::date
+               group by c.tipo`)
+          : null,
+        // F4-B12: o painel "Contas vencendo hoje" (o hoje da loja da conta), as 10 de maior saldo de cada tipo.
+        tiposHoje.length
+          ? db.execute<{
+              tipo: TipoContaFinanceira;
+              parcela_id: string;
+              conta_id: string;
+              conta_codigo: number;
+              pessoa_nome: string | null;
+              descricao: string;
+              numero: number;
+              quantidade_parcelas: number;
+              saldo: string;
+              loja_nome: string;
+              total: number;
+              saldo_tipo: string;
+            }>(sql`
+              select * from (
+                select c.tipo, p.id as parcela_id, c.id as conta_id, c.codigo as conta_codigo, pe.nome as pessoa_nome,
+                       c.descricao, p.numero, p.quantidade_parcelas, (p.valor_liquido - p.valor_pago)::text as saldo,
+                       l.nome as loja_nome,
+                       count(*) over (partition by c.tipo)::int as total,
+                       (sum(p.valor_liquido - p.valor_pago) over (partition by c.tipo))::numeric(15, 2)::text as saldo_tipo,
+                       row_number() over (partition by c.tipo
+                                          order by p.valor_liquido - p.valor_pago desc, c.codigo, p.numero) as ordem
+                  from parcelas_financeiras p
+                  join contas_financeiras c on c.id = p.conta_id
+                  join lojas l on l.id = c.loja_id
+                  left join pessoas pe on pe.id = c.pessoa_id
+                  ${HOJE_NA_LOJA_DA_CONTA}
+                 where ${ondeContas} and c.tipo = any(${`{${tiposHoje.join(',')}}`}::text[])
+                   and p.situacao in ${ABERTAS} and p.valor_liquido > p.valor_pago and p.vencimento = h.hoje
+              ) x
+               where x.ordem <= ${MAXIMO_ITENS_PAINEL_DASHBOARD}
+               order by x.tipo, x.ordem`)
+          : null,
       ]);
       // F3-B52c (D239): os caixas ativos abaixo da versão de um recurso com trava já ligado, das lojas do filtro (ou das
       // permitidas), com a de treino junto como os PDVs. Calculado na hora: some quando o caixa atualiza.
@@ -400,10 +526,31 @@ export class DashboardController {
           total: dias.get(i + 1)?.total ?? zero,
           mesAnterior: dias.get(i + 1)?.anterior ?? zero,
         })),
-        financeiro: verFinanceiro
+        financeiro: contasMes
+          ? (() => {
+              const porTipo = new Map(contasMes.rows.map((r) => [r.tipo, r]));
+              const receber = porTipo.get('receber');
+              const pagar = porTipo.get('pagar');
+              return {
+                receber: {
+                  total: receber?.total ?? zero,
+                  recebido: receber?.pago ?? zero,
+                  emAberto: receber?.aberto ?? zero,
+                  atrasado: receber?.atrasado ?? zero,
+                },
+                pagar: {
+                  total: pagar?.total ?? zero,
+                  pago: pagar?.pago ?? zero,
+                  emAberto: pagar?.aberto ?? zero,
+                  atrasado: pagar?.atrasado ?? zero,
+                },
+              };
+            })()
+          : null,
+        contasVencendoHoje: vencendoHoje
           ? {
-              receber: { total: zero, recebido: zero, emAberto: zero, atrasado: zero },
-              pagar: { total: zero, pago: zero, emAberto: zero, atrasado: zero },
+              receber: verReceber ? painelVencendoHoje(vencendoHoje.rows, 'receber') : null,
+              pagar: verPagar ? painelVencendoHoje(vencendoHoje.rows, 'pagar') : null,
             }
           : null,
         pdvs: pdvs ? await this.contarPdvs(pdvs.rows) : null,

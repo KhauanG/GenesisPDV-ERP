@@ -773,6 +773,16 @@ ativos das lojas filtradas abaixo da versão de um recurso com trava **já ligad
 comodato ligados, ou a forma de baixa interna oferecida no PDV), com a versão do PDV, os recursos e a versão que pedem,
 e o link ao detalhe do terminal. É calculado a cada leitura: some quando o caixa atualiza ou o recurso é desligado.
 
+**Fase 4 (F4-B12; README da API › decisão 319, README do ERP › decisão 145; implementado)**: os cards **Contas a
+receber no mês** e **Contas a pagar no mês** (com `dashboard.ver_financeiro`) somam as parcelas com vencimento no mês,
+sem as canceladas e as renegociadas: o total, o recebido ou pago (o principal abatido), o em aberto e o **atrasado**
+(as Atrasadas no fuso da loja da conta), com as lojas da listagem de contas (a loja de treino fora por padrão, a
+inativa junto). O link "Listagem" (com `contas_receber.ver` / `contas_pagar.ver`) abre a listagem do tipo com o
+vencimento no mês, a mesma loja, `treino=incluir` quando marcado e as situações que o card soma. O painel **Contas
+vencendo hoje**, um por tipo que o usuário vê, lista as parcelas com saldo que vencem hoje no fuso da loja da conta (as
+10 de maior saldo, o total do dia e o link à conta), qualquer que seja o mês do filtro. O gráfico "Contas a pagar e
+receber" fica para a Fase 5.
+
 ---
 
 ## 7. Pessoas
@@ -869,6 +879,20 @@ XML/DANFE/boletos) **(Novo)**.
 
 Total comprado (vida toda e últimos 12 meses), quantidade de compras, ticket médio, data da primeira e da última
 compra, produto mais comprado, total devolvido, total em aberto, maior atraso em dias.
+
+**Fase 4 (F4-B12; README da API › decisão 319, README do ERP › decisão 145; implementado)**: as duas abas leem
+`GET /pessoas/:id/resumo-financeiro` e `GET /pessoas/:id/totais` (`pessoas.ver`), calculados na hora. Cada bloco segue a
+sua permissão: o Crédito e as Contas a receber com `contas_receber.ver`, as Contas a pagar com `contas_pagar.ver`, os
+Orçamentos com `orcamentos.ver`, os Recebimentos e NF-e com `recebimentos.ver` / `notas_entrada.ver`; o link da venda
+com `vendas.ver`. O **Crédito** é o das formas de crédito (a prazo, crédito de funcionário e boleto, como no caixa) em
+todas as lojas; o limite é o da pessoa, senão `financeiro.limite_credito_padrao`; o atraso de cada parcela conta pelo
+fuso da loja da conta, e o aviso de bloqueio segue `financeiro.dias_bloqueio_atraso`. As listas mostram as 20 mais
+antigas (contas) ou mais recentes (vendas, orçamentos, entradas) das lojas permitidas do usuário (as entradas, dos
+**estoques** permitidos, como as telas de Recebimentos e de NF-e de entrada), com a loja de treino fora por padrão
+("Incluir loja de treino"). Os **totais** contam as vendas dos relatórios (sem a cancelada e a baixa
+interna, D235); o produto mais comprado é pelo valor; o devolvido, pelas trocas registradas; os 12 meses vão até hoje
+pelo dia operacional. A **exclusão** da pessoa com conta a receber ou a pagar em aberto é recusada ("inative o
+cadastro").
 
 **Botões**: Novo, Gravar, Voltar, Excluir, Histórico.
 
@@ -3338,7 +3362,7 @@ os dois com a loja gravada entre as permitidas e o estoque entre os permitidos, 
 | Estornar | Só o movimentado, com o motivo obrigatório; avisa que o preço não volta |
 | Imprimir | O espelho do documento gravado (cabeçalho, itens, rateio, custo final, preço de venda, lote e totais) pela impressão do navegador, em aba nova (padrão do plano da Fase 2 em vez do template em PDF de 3.7) |
 | Remessa repetida | O aviso fica no topo do formulário, com o link para os outros recebimentos do fornecedor com o mesmo Cód. remessa |
-| Gerar financeiro | Escondido até a Fase 4 |
+| Gerar financeiro | Fase 4 (F4-B13; README da API › decisão 320; README do ERP › decisão 146). No rascunho, o bloco "Gerar financeiro?" (acima) é gravado com o documento; mexer nele pede `contas_pagar.criar` (sem ela, o bloco gravado aparece só para ler e vai como está). O plano vazio é "Compra de mercadorias"; a grade mostra vencimento, valor e código de barras/PIX (sem acréscimo, desconto e observação). O **Salvar e movimentar** só segue com a soma das parcelas igual ao total geral e gera a conta a pagar do fornecedor (origem `recebimento`) na mesma transação; o movimentado mostra a conta com o link. O plano é só de despesa (o passivo que o lançamento manual aceita fica de fora). O **Estornar** é recusado com parcela paga, mesmo em parte ("estorne a baixa antes"), ou renegociada e cancela as parcelas em aberto. O recebimento movimentado sem conta (os de antes da Fase 4, D300), ou com a conta toda cancelada à mão em Contas a pagar, tem o botão **Gerar financeiro** (`contas_pagar.criar`), que abre o mesmo bloco num modal com a parcela única do padrão; a conta cancelada é excluída e a nova toma o lugar dela. O resumo do movimentado e do estornado lista as parcelas lançadas pelo documento, com a marca "Cancelada" e o texto do estorno quando cabem |
 
 ### 13.4 Recebimento de NF-e (por XML e pela SEFAZ)
 
@@ -3406,7 +3430,8 @@ nova nasce com o nome, a fantasia, a IE, o telefone e o endereço do XML. O avis
 a nota não foi cancelada pelo emitente." aparece no upload e em toda nota. "Ignorar nota" (pendente ou pronta, com
 motivo; a chave continua ocupada) e "Reabrir" (volta a pendente) exigem `notas_entrada.importar`, como a troca do
 destino na aba Dados da nota. As abas desta fase são **Dados da nota**, **Duplicatas** (somente leitura) e **XML**
-(formatado e download do original); a coluna Manifestação e o DANFE em PDF ficam fora da Fase 2.
+(formatado e download do original); a coluna Manifestação e o DANFE em PDF ficam fora da Fase 2. Desde a Fase 4
+(F4-B14), a aba Duplicatas virou a **Financeiro** (abaixo).
 
 **Formulário da nota importada** (abas):
 
@@ -3415,10 +3440,10 @@ destino na aba Dados da nota. As abas desta fase são **Dados da nota**, **Dupli
 | Dados da nota | Emitente (vira/acha Fornecedor pelo CNPJ — cria pessoa Fornecedor automaticamente se não existir), número, série, chave, emissão, natureza da operação, totais (produtos, frete, seguro, desconto, outras, IPI, ICMS ST, FCP ST, total da nota), transportadora, volumes, informações complementares |
 | Itens e vinculação | uma linha por `det` (13.4.1) |
 | Conversão de CFOP | CFOP da nota → CFOP de entrada por item (regras de 9.8); itens sem regra ficam em vermelho com botão **Adicionar Conversão CFOP** |
-| Financeiro | Duplicatas (`cobr/dup`: número, vencimento, valor) → parcelas da conta a pagar (editáveis); checkbox **Gerar financeiro** (padrão Sim se houver duplicatas); plano de contas (padrão "Compra de mercadorias"); se não houver duplicatas, condição manual como em 13.3 |
+| Financeiro | Duplicatas (`cobr/dup`: número, vencimento, valor) → parcelas da conta a pagar (editáveis); checkbox **Gerar financeiro** (padrão Sim se houver duplicatas); plano de contas (padrão "Compra de mercadorias"); se não houver duplicatas, condição manual como em 13.3. **Feito na Fase 4 (F4-B14; README da API › decisão 321; README do ERP › decisão 147):** a grade nasce das duplicatas (número, vencimento, valor e código de barras/PIX, até 120 parcelas) e é gravada com **Salvar financeiro** (mexer nela pede `contas_pagar.criar`; sem ela, a grade vai como está); as duplicatas ficam abaixo como a cópia do XML, que não muda. A duplicata sem vencimento fica vazia, com a sugestão da emissão + 30 dias, e o **Movimentar** recusa enquanto faltar a data. A soma é conferida com o líquido da fatura (`cobr/fat/vLiq`) ou, sem a fatura, com o total da nota: diferente, a aba mostra a diferença e o Movimentar pede a confirmação, e a conta fica com a soma das parcelas (F4-Q8 = D301 (A)). O Movimentar gera **uma** conta a pagar por nota (origem `nota_entrada`, descrição "NF-e Nº N", documento = o número da nota, a data e a competência pela emissão), com uma parcela por linha da grade ("Duplicata N" na observação); o **Estornar** funciona como no 13.3. A nota movimentada sem conta (as de antes da Fase 4, F4-Q7 = D300 (A)), ou com a conta toda cancelada, tem o **Gerar financeiro**, com a grade começando pelas duplicatas. A grade mexida e não salva também deixa o Movimentar desligado |
 | XML / DANFE | visualização do XML e geração do DANFE em PDF |
 
-Com a vinculação ou o destino alterados e não salvos, o **Movimentar** fica desligado e diz o que falta salvar, e sair da
+Com a vinculação, o destino ou o financeiro alterados e não salvos, o **Movimentar** fica desligado e diz o que falta salvar, e sair da
 nota pergunta antes; salvar o destino não desfaz a vinculação em edição (D197).
 
 #### 13.4.1 Vinculação de itens

@@ -326,6 +326,7 @@ const DASHBOARD: DadosDashboard = {
   },
   vendasPorDia: [],
   financeiro: null,
+  contasVencendoHoje: null,
   pdvs: { total: 2, online: 1, offline: 1, comPendencias: 0 },
   alertasCriticos: { total: 0, porTipo: [], recentes: [] },
   sessoesAntigas: { total: 0, recentes: [] },
@@ -376,6 +377,92 @@ describe('Dashboard (ERP 6, casca)', () => {
         ),
       ).toBe(true),
     );
+  });
+});
+
+describe('Dashboard: contas do mês e "Contas vencendo hoje" (Fase 4, F4-B12)', () => {
+  const COM_FINANCEIRO: DadosDashboard = {
+    ...DASHBOARD,
+    financeiro: {
+      receber: { total: '230.00', recebido: '80.00', emAberto: '150.00', atrasado: '150.00' },
+      pagar: { total: '70.00', pago: '70.00', emAberto: '0.00', atrasado: '0.00' },
+    },
+    contasVencendoHoje: {
+      receber: {
+        total: 2,
+        saldo: '75.00',
+        recentes: [
+          {
+            parcelaId: 'pa1',
+            contaId: 'c1',
+            contaCodigo: 12,
+            pessoaNome: 'Cliente Painel',
+            descricao: 'Fiado do balcão',
+            numero: 1,
+            quantidadeParcelas: 2,
+            saldo: '60.00',
+            lojaNome: 'Loja 1 - Ice Beer Hermes',
+          },
+        ],
+      },
+      pagar: null,
+    },
+  };
+
+  it('os cards mostram o atrasado e levam à listagem do mês; o painel lista as parcelas com link à conta', async () => {
+    simularApi(
+      ...rotasSessao({
+        permissoes: ['dashboard.ver', 'dashboard.ver_financeiro', 'contas_receber.ver'],
+        lojas: LOJAS,
+      }),
+      ({ url }) => (url.pathname === '/api/dashboard' ? { corpo: COM_FINANCEIRO } : undefined),
+    );
+    renderizarComSessao(<Dashboard />, '/');
+    const cards = await screen.findByTestId('cards-dashboard');
+    expect(
+      within(cards).getByText('Recebido R$ 80,00 · em aberto R$ 150,00 · atrasado R$ 150,00'),
+    ).toBeInTheDocument();
+    expect(
+      within(cards).getByText('Pago R$ 70,00 · em aberto R$ 0,00 · atrasado R$ 0,00'),
+    ).toBeInTheDocument();
+    // Só o receber tem o link (o usuário não tem `contas_pagar.ver`).
+    const links = within(cards).getAllByRole('link', { name: 'Listagem' });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute(
+      'href',
+      '/financeiro/contas-receber?situacoes=em_aberto%2Catrasada%2Cparcial%2Cquitada%2Cboleto_enviado' +
+        '&vencimentoInicial=2026-10-01&vencimentoFinal=2026-10-31&lojaId=',
+    );
+    const painel = screen.getByTestId('vencendo-hoje-receber');
+    expect(painel).toHaveTextContent('Contas a receber vencendo hoje (2)');
+    expect(within(painel).getByRole('link', { name: 'Cliente Painel' })).toHaveAttribute(
+      'href',
+      '/financeiro/contas-receber/c1',
+    );
+    expect(painel).toHaveTextContent('Conta 12 · parcela 1/2 · Loja 1 - Ice Beer Hermes');
+    expect(painel).toHaveTextContent('R$ 60,00');
+    expect(painel).toHaveTextContent('Total do dia: R$ 75,00 (mostrando as 1 de maior saldo)');
+    expect(screen.queryByTestId('vencendo-hoje-pagar')).not.toBeInTheDocument();
+  });
+
+  it('sem conta vencendo hoje, o painel avisa; sem o painel (null), nada aparece', async () => {
+    simularApi(
+      ...rotasSessao({ permissoes: ['dashboard.ver', 'contas_pagar.ver'], lojas: LOJAS }),
+      ({ url }) =>
+        url.pathname === '/api/dashboard'
+          ? {
+              corpo: {
+                ...DASHBOARD,
+                contasVencendoHoje: { receber: null, pagar: { total: 0, saldo: '0.00', recentes: [] } },
+              },
+            }
+          : undefined,
+    );
+    renderizarComSessao(<Dashboard />, '/');
+    const painel = await screen.findByTestId('vencendo-hoje-pagar');
+    expect(painel).toHaveTextContent('Contas a pagar vencendo hoje (0)');
+    expect(painel).toHaveTextContent('Nenhuma conta vence hoje.');
+    expect(screen.queryByTestId('vencendo-hoje-receber')).not.toBeInTheDocument();
   });
 });
 

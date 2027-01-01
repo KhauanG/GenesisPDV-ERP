@@ -50,7 +50,7 @@ export const ATUALIZAR_PRECO_RECEBIMENTO = ['geral', 'loja', 'nao'] as const;
  * estornado. Ao movimentar (F2-B15) gera `RECEB_MANUAL` por item no estoque × tipo de destino; o estorno gera
  * `ESTORNO_RECEB_MANUAL`. A `data_recebimento` (a data do documento) fica só no cabeçalho: o movimento lança no momento
  * da movimentação (regra de data dos documentos do ERP, F2-B4). As colunas `financeiro_*` e `conta_financeira_id`
- * são gravadas e ficam sem uso até o "Gerar financeiro" (F4-B13). Desde a 0036 (F4-B1b) o `tg_recebimentos_imutavel`
+ * são o "Gerar financeiro?" (F4-B13; README da API › decisão 320). Desde a 0036 (F4-B1b) o `tg_recebimentos_imutavel`
  * as deixa mudar com o recebimento movimentado, e `conta_financeira_id` tem a FK `not valid` para
  * `contas_financeiras` (`fk_recebimentos_conta_financeira_id`, na migração customizada; validada pela preparação da
  * migração seguinte; README da API › decisões 305 e 306).
@@ -269,8 +269,9 @@ export const SITUACOES_ASSINATURA_NOTA_ENTRADA = ['valida', 'invalida', 'ausente
  * D: NF-e de compra importada do XML do fornecedor (`nfeProc` autorizado, modelo 55). O cabeçalho guarda a cópia do
  * XML (emitente, totais, transporte, protocolo) e o destino escolhido (loja, estoque e tipo de estoque, entre os
  * permitidos: a nota pode vir com o CNPJ do CD ou de qualquer loja, F2-Q3 = D6). O XML original fica em `arquivos`
- * (`xml_arquivo_id`, categoria `xml_nfe_entrada`). As colunas `financeiro_*` e `conta_financeira_id` ficam gravadas e
- * sem uso até o "Gerar financeiro" (F4-B14); as duplicatas do XML ficam em `notas_entrada_duplicatas`. Desde a 0036
+ * (`xml_arquivo_id`, categoria `xml_nfe_entrada`). As colunas `financeiro_*` e `conta_financeira_id` são a aba
+ * Financeiro (F4-B14: a grade que vira a conta a pagar no Movimentar; README da API › decisão 321); as duplicatas do XML
+ * ficam em `notas_entrada_duplicatas`. Desde a 0036
  * (F4-B1b) o `tg_notas_entrada_imutavel` deixa essas colunas mudarem com a nota movimentada, e `conta_financeira_id` tem
  * a FK `not valid` para `contas_financeiras` (`fk_notas_entrada_conta_financeira_id`, na migração customizada; README
  * da API › decisões 305 e 306).
@@ -357,7 +358,8 @@ export const notasEntrada = pgTable(
     xmlArquivoId: uuid('xml_arquivo_id').notNull(),
     // Fase 4 (F4-B1, migração 0036): a grade de parcelas antes do Movimentar, como no recebimento. As
     // `notas_entrada_duplicatas` continuam a cópia imutável do `cobr/dup`; o vencimento que falta e o código de barras
-    // vivem aqui (`[{numero, vencimento, valor, codigo_barras_pix}]`, o contrato é do F4-B14).
+    // vivem aqui (`[{numero, vencimento, valor, codigo_barras_pix, documento}]`, F4-B14: NULL na nota aberta é a grade
+    // sugerida pelas duplicatas, `[]` é o desmarcado; o vencimento pode ser nulo até o Movimentar).
     financeiroFormaPagamentoId: uuid('financeiro_forma_pagamento_id'),
     financeiroParcelas: jsonb('financeiro_parcelas'),
   },

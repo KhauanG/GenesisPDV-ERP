@@ -8,7 +8,9 @@
  * vinculação dos itens (origem da sugestão, fator pelas quantidades, custo de entrada, regra da nota "pronta" e o
  * contrato do `PUT /notas-entrada/:id/itens`). Desde o F2-B21 (README da API › decisão 169): os contratos de movimentar e
  * estornar a nota (`RECEB_NFE`/`ESTORNO_RECEB_NFE`), com a pergunta do preço de custo (D49) e a confirmação do saldo
- * negativo (D56) do recebimento, e o custo gravado em cada item.
+ * negativo (D56) do recebimento, e o custo gravado em cada item. Desde o F4-B14 (Fase 4; README da API › decisão 321): a
+ * fatura do `cobr/fat`, a aba Financeiro (a grade das parcelas que nasce das duplicatas, a conferência do vencimento e
+ * da soma com o líquido da fatura ou o total da nota, F4-Q8 = D301 (A)) e o "Gerar financeiro" da nota movimentada.
  */
 import { z } from 'zod';
 import {
@@ -27,8 +29,12 @@ import type { ProdutoOpcao } from './produtos.js';
 import {
   ATUALIZAR_PRECO_RECEBIMENTO,
   confirmarNegativoSchema,
+  reaisTexto,
   type AtualizarPrecoRecebimento,
+  type FinanceiroEntradaDetalhe,
 } from './recebimentos.js';
+import { CODIGO_BARRAS_PIX_MAX, dinheiroPositivo, totalParcelas } from './financeiro/contratos.js';
+import { somarDias } from './financeiro/datas.js';
 import type { ModoCompraAtualizaPrecoCusto } from './estoque.js';
 
 export const STATUS_NOTA_ENTRADA = ['pendente', 'pronta', 'movimentada', 'estornada', 'ignorada'] as const;
@@ -273,6 +279,18 @@ export interface DuplicataNfeLida {
   valor: string;
 }
 
+/**
+ * A fatura da cobrança (`cobr/fat`; F4-B14): o número, o valor original, o desconto e o **líquido** (`vLiq`), com o
+ * que a soma das parcelas do financeiro confere (sem fatura, o total da nota). Todos opcionais no layout 4.00. Não há
+ * coluna: a nota já importada relê o XML guardado.
+ */
+export interface FaturaNfeLida {
+  numero: string | null;
+  valorOriginal: string | null;
+  valorDesconto: string | null;
+  valorLiquido: string | null;
+}
+
 export interface ProtocoloNfeLido {
   chave: string | null;
   /** cStat (100 autorizado, 150 autorizado fora de prazo; os demais não autorizam). */
@@ -316,6 +334,8 @@ export interface NfeLida {
   informacoesComplementares: string | null;
   itens: ItemNfeLido[];
   duplicatas: DuplicataNfeLida[];
+  /** `cobr/fat` (F4-B14); `null` sem o grupo (ou com ele ilegível: a leitura da fatura não recusa a nota). */
+  fatura: FaturaNfeLida | null;
   protocolo: ProtocoloNfeLido | null;
   /** O que a Signature declara (a conferência criptográfica é da API). */
   assinatura: { presente: boolean; referencia: string | null; resumo: string | null };
@@ -689,7 +709,10 @@ export interface NotaEntradaDetalhe extends MetadadosRegistro {
     total: number;
   };
   itens: ItemNotaEntradaDetalhe[];
+  /** A cópia imutável do `cobr/dup` (a aba Financeiro a mostra ao lado da grade). */
   duplicatas: DuplicataNotaEntrada[];
+  /** A aba Financeiro (Fase 4, F4-B14): a grade das parcelas, a fatura e a conta a pagar gerada. */
+  financeiro: FinanceiroNotaEntradaDetalhe;
 }
 
 /** `GET /notas-entrada/:id/xml`: o XML como foi enviado (a aba XML formata e baixa). */
@@ -729,6 +752,11 @@ export type AlterarDestinoNotaEntrada = z.output<typeof alterarDestinoNotaEntrad
 export const movimentarNotaEntradaSchema = z.object({
   versao: z.number().int().optional(),
   atualizarPrecoCusto: z.boolean().nullable().default(null),
+  /**
+   * A soma das parcelas do financeiro diferente do líquido da fatura (ou do total da nota) confirmada (F4-Q8 = D301
+   * (A)): sem ela, o Movimentar devolve 422 `SOMA_PARCELAS_DIVERGENTE` com a diferença, e a tela pergunta.
+   */
+  confirmarDivergencia: z.boolean().default(false),
 });
 export type MovimentarNotaEntrada = z.output<typeof movimentarNotaEntradaSchema>;
 
@@ -1016,3 +1044,173 @@ export const vincularItensNfeSchema = z
 export type VincularItensNfeEntrada = z.input<typeof vincularItensNfeSchema>;
 export type VincularItensNfe = z.output<typeof vincularItensNfeSchema>;
 export type ItemVinculacaoNfe = VincularItensNfe['itens'][number];
+
+// ---------------------------------------------------------------- Financeiro da NF-e (Fase 4, F4-B14)
+
+/**
+ * Parcelas da conta a pagar da NF-e (plano da Fase 4 › Padrões): até 120, o teto das duplicatas que o parser lê; o
+ * gerador da condição manual (a nota sem duplicata) vai de 1 a 60, como o recebimento (`PARCELAS_MAXIMO_ENTRADA`).
+ */
+export const PARCELAS_MAXIMO_NOTA_ENTRADA = LIMITES_XML_NFE.duplicatas;
+/** O `nDup` da duplicata (o layout tem até 60 caracteres). */
+export const NUMERO_DUPLICATA_MAX = 60;
+/** A sugestão do vencimento que falta (F4-Q8 = D301 (A)): a data da nota + 30 dias. */
+export const DIAS_VENCIMENTO_SUGERIDO_NOTA = 30;
+
+/** O vencimento sugerido para a duplicata sem `dVenc` (a emissão `AAAA-MM-DD`, no fuso da loja, + 30 dias). */
+export function vencimentoSugeridoNota(dataEmissao: string): string {
+  return somarDias(dataEmissao, DIAS_VENCIMENTO_SUGERIDO_NOTA);
+}
+
+/**
+ * Uma parcela da grade da NF-e (`notas_entrada.financeiro_parcelas`, F4-B14): a do recebimento com o **vencimento
+ * opcional** enquanto a nota não é movimentada (a duplicata sem `dVenc`: a tela pede a data, o Movimentar recusa sem
+ * ela) e o número da duplicata (`documento`, o `nDup`, que vai para a observação da parcela da conta).
+ */
+export const parcelaFinanceiroNotaSchema = z.object({
+  vencimento: dataOpcionalValida,
+  valor: dinheiroPositivo('Informe o valor da parcela'),
+  codigoBarrasPix: textoOpcional(CODIGO_BARRAS_PIX_MAX),
+  documento: textoOpcional(NUMERO_DUPLICATA_MAX),
+});
+export type ParcelaFinanceiroNota = z.output<typeof parcelaFinanceiroNotaSchema>;
+export type ParcelaFinanceiroNotaEntrada = z.input<typeof parcelaFinanceiroNotaSchema>;
+
+const parcelasFinanceiroNota = z
+  .array(parcelaFinanceiroNotaSchema)
+  .max(PARCELAS_MAXIMO_NOTA_ENTRADA, `Até ${PARCELAS_MAXIMO_NOTA_ENTRADA} parcelas`);
+
+/**
+ * `PUT /notas-entrada/:id/financeiro` (F4-B14): a aba Financeiro da nota pendente ou pronta grava a grade (o
+ * "rascunho" da nota, como o bloco do recebimento): "Gerar financeiro", o plano de despesa (vazio = "Compra de
+ * mercadorias"), a forma opcional e as parcelas (de 1 a 120 com ele marcado; o vencimento pode faltar). A
+ * soma e o vencimento são do Movimentar. Desmarcado, a API grava o bloco vazio (e a grade deixa de nascer das
+ * duplicatas).
+ */
+export const financeiroNotaEntradaSchema = z
+  .object({
+    versao: z.number().int(),
+    gerar: z.boolean().default(false),
+    planoContasId: idVazioNulo,
+    formaPagamentoId: idVazioNulo,
+    parcelas: parcelasFinanceiroNota.default([]),
+  })
+  // Marcado sem parcela nenhuma não é grade: o Movimentar recusaria depois, com o motivo longe de quem gravou.
+  .refine((f) => !f.gerar || f.parcelas.length > 0, {
+    path: ['parcelas'],
+    message: 'Informe ao menos uma parcela (ou desmarque "Gerar financeiro")',
+  });
+export type FinanceiroNotaEntrada = z.output<typeof financeiroNotaEntradaSchema>;
+export type FinanceiroNotaEntradaEntrada = z.input<typeof financeiroNotaEntradaSchema>;
+
+/**
+ * `POST /notas-entrada/:id/gerar-financeiro` (F4-Q7 = D300 (A)): o "Gerar financeiro" da nota já movimentada sem
+ * conta, com a grade no corpo (de 1 a 120 parcelas, todas com vencimento) e a confirmação da soma divergente.
+ */
+export const gerarFinanceiroNotaSchema = z.object({
+  versao: z.number().int().optional(),
+  planoContasId: idVazioNulo,
+  formaPagamentoId: idVazioNulo,
+  parcelas: parcelasFinanceiroNota.min(1, 'Informe pelo menos uma parcela'),
+  confirmarDivergencia: z.boolean().default(false),
+});
+export type GerarFinanceiroNota = z.output<typeof gerarFinanceiroNotaSchema>;
+export type GerarFinanceiroNotaEntrada = z.input<typeof gerarFinanceiroNotaSchema>;
+
+/**
+ * Com o que a soma das parcelas confere (F4-Q8 = D301 (A)): o líquido da fatura (`cobr/fat/vLiq`) ou, sem ele, o
+ * total da nota (`vNF`). `rotulo` entra nas mensagens ("o líquido da fatura", "o total da nota").
+ */
+export interface ReferenciaFinanceiroNota {
+  valor: string;
+  origem: 'fatura' | 'nota';
+  rotulo: string;
+}
+
+export function referenciaFinanceiroNota(
+  totalNota: Valor,
+  fatura: FaturaNfeLida | null,
+): ReferenciaFinanceiroNota {
+  if (fatura?.valorLiquido != null)
+    return { valor: decTexto(fatura.valorLiquido, 2), origem: 'fatura', rotulo: 'o líquido da fatura' };
+  return { valor: decTexto(totalNota, 2), origem: 'nota', rotulo: 'o total da nota' };
+}
+
+/** A conferência da grade da NF-e antes de virar a conta (o Movimentar e o "Gerar financeiro" depois). */
+export interface ConferenciaParcelasNota {
+  /** O que impede a conta (nenhuma parcela, parcela sem vencimento, parcela sem valor); `null` = pode gerar. */
+  problema: string | null;
+  /** Qual é o problema (o código do erro da API: cada um diz o motivo verdadeiro); `null` = pode gerar. */
+  motivo: 'sem_parcelas' | 'sem_vencimento' | 'sem_valor' | null;
+  /** As posições (1, 2…) das parcelas sem vencimento. */
+  semVencimento: number[];
+  /** As posições das parcelas com o valor zero (ou menos): a conta não aceita parcela zerada. */
+  semValor: number[];
+  soma: string;
+  /** A referência menos a soma (positiva = falta, negativa = sobra). */
+  diferenca: string;
+  /** A soma diferente da referência: a mensagem da confirmação (a conta fica com a soma das parcelas); `null` = bate. */
+  divergencia: string | null;
+}
+
+/** "da parcela 2" ou "das parcelas 1, 2 e 3". */
+function textoPosicoes(posicoes: readonly number[]): string {
+  return posicoes.length === 1
+    ? `da parcela ${posicoes[0]}`
+    : `das parcelas ${posicoes.slice(0, -1).join(', ')} e ${posicoes[posicoes.length - 1]}`;
+}
+
+/**
+ * Confere a grade da NF-e (F4-Q8 = D301 (A)): ao menos uma parcela, todas com vencimento (a duplicata sem `dVenc`
+ * pede a data) e com o valor maior que zero (a duplicata zerada do XML não vira parcela), e a soma contra a referência
+ * (`referenciaFinanceiroNota`): diferente, não recusa, mas pede a confirmação com a diferença. A tela e a API dão as
+ * mesmas mensagens.
+ */
+export function conferirParcelasNota(
+  parcelas: readonly { vencimento: string | null; valor: string }[],
+  referencia: ReferenciaFinanceiroNota,
+): ConferenciaParcelasNota {
+  const semVencimento = parcelas.flatMap((p, i) => (p.vencimento ? [] : [i + 1]));
+  const semValor = parcelas.flatMap((p, i) => (dec(p.valor).gt(0) ? [] : [i + 1]));
+  const soma = totalParcelas(parcelas);
+  const diferenca = decTexto(dec(referencia.valor).minus(dec(soma)), 2);
+  let problema: string | null = null;
+  let motivo: ConferenciaParcelasNota['motivo'] = null;
+  if (!parcelas.length) {
+    problema = 'Informe as parcelas do financeiro.';
+    motivo = 'sem_parcelas';
+  } else if (semVencimento.length) {
+    problema = `Informe o vencimento ${textoPosicoes(semVencimento)} (a duplicata veio sem a data no XML).`;
+    motivo = 'sem_vencimento';
+  } else if (semValor.length) {
+    problema = `O valor ${textoPosicoes(semValor)} precisa ser maior que zero: tire a parcela zerada ou corrija o valor.`;
+    motivo = 'sem_valor';
+  }
+  const divergencia =
+    parcelas.length && !dec(diferenca).isZero()
+      ? `A soma das parcelas (${reaisTexto(soma)}) é diferente d${referencia.rotulo} (${reaisTexto(referencia.valor)}): ${
+          dec(diferenca).gt(0)
+            ? `faltam ${reaisTexto(diferenca)}`
+            : `sobram ${reaisTexto(dec(diferenca).neg())}`
+        }. Confirme para lançar a conta a pagar com a soma das parcelas.`
+      : null;
+  return { problema, motivo, semVencimento, semValor, soma, diferenca, divergencia };
+}
+
+/**
+ * A aba Financeiro no detalhe da nota (F4-B14): o bloco do recebimento (`FinanceiroEntradaDetalhe`, com o vencimento
+ * opcional e o número da duplicata em cada parcela) e o que é só da NF-e.
+ */
+export interface FinanceiroNotaEntradaDetalhe extends FinanceiroEntradaDetalhe {
+  /**
+   * A grade ainda não foi gravada: nasceu das duplicatas do XML ("Gerar financeiro" marcado quando há duplicata, o
+   * plano "Compra de mercadorias"), e é o que o Movimentar usa se ninguém a mudar.
+   */
+  sugerido: boolean;
+  fatura: FaturaNfeLida | null;
+  /** `false` = o XML guardado não pôde ser lido agora: a referência ficou no total da nota (o Movimentar relê). */
+  faturaLida: boolean;
+  referencia: ReferenciaFinanceiroNota;
+  /** A sugestão para o vencimento que falta: a emissão (no fuso da loja) + 30 dias. */
+  vencimentoSugerido: string;
+}

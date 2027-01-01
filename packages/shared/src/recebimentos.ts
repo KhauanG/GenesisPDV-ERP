@@ -3,7 +3,8 @@
  * em papel), rascunho → movimentado → estornado. Este arquivo tem o contrato do rascunho (cabeçalho, itens, filtros,
  * respostas), as contas puras do rascunho (quantidade no estoque, total do item e totais do cabeçalho), desde o
  * F2-B15, o rateio de frete/desconto/outras despesas, o custo final e os contratos de movimentar e estornar e, desde o
- * F2-B16, os dados de compra dos produtos da grade e o markup ⇄ preço de venda da tela.
+ * F2-B16, os dados de compra dos produtos da grade e o markup ⇄ preço de venda da tela. Desde o F4-B13 (Fase 4), o bloco
+ * "Gerar financeiro?" (a conta a pagar do documento, `financeiroEntradaSchema`), que a NF-e de entrada (F4-B14) usa igual.
  */
 import { z } from 'zod';
 import {
@@ -16,6 +17,8 @@ import {
 } from './campos.js';
 import { dec, decTexto, type Dec, type Valor } from './decimal.js';
 import { custoMedioAposEntradaTexto, type ModoCompraAtualizaPrecoCusto } from './estoque.js';
+import { CODIGO_BARRAS_PIX_MAX, dinheiroPositivo, totalParcelas } from './financeiro/contratos.js';
+import { somarDias } from './financeiro/datas.js';
 import { paginacaoQuerySchema } from './paginacao.js';
 import type { PessoaOpcao } from './pessoas.js';
 import { markupPct, precoPeloMarkupTexto, type BaseCustoMargem } from './precos.js';
@@ -120,6 +123,124 @@ export const itemRecebimentoSchema = z.object({
 export type ItemRecebimentoEntrada = z.input<typeof itemRecebimentoSchema>;
 export type ItemRecebimento = z.output<typeof itemRecebimentoSchema>;
 
+// ---------------------------------------------------------------- Gerar financeiro (Fase 4, F4-B13)
+
+/**
+ * Parcelas da conta a pagar gerada pelo recebimento e pela NF-e de entrada (ERP 13.3; plano da Fase 4 › Padrões): de 1 a
+ * 60. O lançamento manual vai até 120 (`PARCELAS_MAXIMO_CONTA`).
+ */
+export const PARCELAS_MAXIMO_ENTRADA = 60;
+/** O plano de contas padrão do "Gerar financeiro" (ERP 13.3, "Compra de mercadorias"; `planos_contas.chave_sistema`). */
+export const CHAVE_PLANO_COMPRA_MERCADORIAS = 'compra_mercadorias';
+/** O primeiro vencimento padrão da grade: o dia do documento na tela + 30 (ERP 13.3, "hoje + 30"). */
+export const DIAS_PRIMEIRO_VENCIMENTO_ENTRADA = 30;
+
+/** O primeiro vencimento padrão da grade a partir de `hoje` (`aaaa-mm-dd`, no fuso da loja). */
+export function primeiroVencimentoEntrada(hoje: string): string {
+  return somarDias(hoje, DIAS_PRIMEIRO_VENCIMENTO_ENTRADA);
+}
+
+/**
+ * Uma parcela da grade do financeiro da entrada (MD 3.8.1, `financeiro_parcelas`: `{numero, vencimento, valor,
+ * codigo_barras_pix}`; o número é a posição na lista). Sem acréscimo nem desconto: o valor é o do documento (a conta
+ * gerada não muda o valor pela tela das contas, `ORIGENS_CONTA_VALOR_EDITAVEL`).
+ */
+export const parcelaFinanceiroEntradaSchema = z.object({
+  vencimento: dataCampo,
+  valor: dinheiroPositivo('Informe o valor da parcela'),
+  codigoBarrasPix: textoOpcional(CODIGO_BARRAS_PIX_MAX),
+});
+export type ParcelaFinanceiroEntrada = z.output<typeof parcelaFinanceiroEntradaSchema>;
+export type ParcelaFinanceiroEntradaEntrada = z.input<typeof parcelaFinanceiroEntradaSchema>;
+
+const parcelasFinanceiroEntrada = z
+  .array(parcelaFinanceiroEntradaSchema)
+  .max(PARCELAS_MAXIMO_ENTRADA, `Até ${PARCELAS_MAXIMO_ENTRADA} parcelas`);
+
+/**
+ * O bloco "Gerar financeiro?" do rascunho (ERP 13.3), gravado em `gerar_financeiro` e nos `financeiro_*` do documento:
+ * o plano de despesa (vazio = "Compra de mercadorias", que a API resolve), a forma opcional e a grade (de 0 a 60
+ * parcelas no rascunho, que pode ficar pela metade). A soma = total geral e ao menos uma parcela são do **Movimentar**
+ * (o total muda com os itens do rascunho; a API recusa lá). Com `gerar` desmarcado, a API grava o bloco vazio. O
+ * gerador da grade (quantidade, primeiro vencimento, intervalo) é só da tela: o documento guarda as parcelas.
+ */
+export const financeiroEntradaSchema = z.object({
+  gerar: z.boolean().default(false),
+  planoContasId: idOpcional,
+  formaPagamentoId: idOpcional,
+  parcelas: parcelasFinanceiroEntrada.default([]),
+});
+export type FinanceiroEntrada = z.output<typeof financeiroEntradaSchema>;
+export type FinanceiroEntradaEntrada = z.input<typeof financeiroEntradaSchema>;
+
+/**
+ * `POST /recebimentos/:id/gerar-financeiro` (F4-Q7 = D300 (A)): o "Gerar financeiro" do documento já movimentado sem
+ * conta, com a grade no corpo (de 1 a 60 parcelas; a soma = total geral, conferida pela API).
+ */
+export const gerarFinanceiroEntradaSchema = z.object({
+  versao: z.number().int().optional(),
+  planoContasId: idOpcional,
+  formaPagamentoId: idOpcional,
+  parcelas: parcelasFinanceiroEntrada.min(1, 'Informe pelo menos uma parcela'),
+});
+export type GerarFinanceiroEntrada = z.output<typeof gerarFinanceiroEntradaSchema>;
+export type GerarFinanceiroEntradaEntrada = z.input<typeof gerarFinanceiroEntradaSchema>;
+
+/**
+ * O que falta para a grade virar a conta a pagar (o Movimentar e o "Gerar financeiro" depois): ao menos uma parcela e a
+ * soma igual ao total geral do documento; `null` quando está pronta. A tela e a API dão a mesma mensagem.
+ */
+export function problemaParcelasEntrada(
+  parcelas: readonly { valor: string }[],
+  totalDocumento: Valor,
+): string | null {
+  if (!dec(totalDocumento).gt(0))
+    return 'O documento não tem valor a pagar (total geral zero): desmarque "Gerar financeiro".';
+  if (!parcelas.length) return 'Informe as parcelas do financeiro.';
+  const soma = totalParcelas(parcelas);
+  if (!dec(soma).eq(dec(totalDocumento)))
+    return `A soma das parcelas (${reaisTexto(soma)}) é diferente do total geral (${reaisTexto(totalDocumento)}): refaça as parcelas.`;
+  return null;
+}
+
+/** `R$ 1.234,56` (as mensagens da grade; sem `number`). */
+export function reaisTexto(v: Valor): string {
+  const [inteiro, centavos] = decTexto(v, 2).split('.') as [string, string];
+  const negativo = inteiro.startsWith('-');
+  const digitos = negativo ? inteiro.slice(1) : inteiro;
+  return `${negativo ? '-' : ''}R$ ${digitos.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${centavos}`;
+}
+
+/** Uma parcela gravada no documento (`financeiro_parcelas`), como o detalhe a devolve. */
+export interface ParcelaFinanceiroEntradaDetalhe {
+  numero: number;
+  /**
+   * Sempre preenchido no recebimento; na NF-e (F4-B14), nulo na duplicata que veio sem `dVenc` enquanto a nota não é
+   * movimentada (a tela pede a data; o Movimentar recusa sem ela).
+   */
+  vencimento: string | null;
+  valor: string;
+  codigoBarrasPix: string | null;
+  /** O número da duplicata (`nDup`) na NF-e (F4-B14); ausente ou nulo no recebimento e na parcela digitada. */
+  documento?: string | null;
+}
+
+/** O bloco "Gerar financeiro?" no detalhe do recebimento (a NF-e estende, `FinanceiroNotaEntradaDetalhe`, F4-B14). */
+export interface FinanceiroEntradaDetalhe {
+  gerar: boolean;
+  planoContasId: string | null;
+  /** `código – nome` do plano, para quem não lê as opções das contas. */
+  planoContasNome: string | null;
+  formaPagamentoId: string | null;
+  formaPagamentoNome: string | null;
+  parcelas: ParcelaFinanceiroEntradaDetalhe[];
+  /**
+   * A conta a pagar gerada (ao movimentar ou depois, F4-Q7); `null` sem ela. `cancelada`: nenhuma parcela fora da
+   * Cancelada (pelo estorno do documento, ou à mão em Contas a pagar: o movimentado volta a poder gerar a conta).
+   */
+  conta: { id: string; codigo: number; cancelada: boolean } | null;
+}
+
 const camposRecebimento = z.object({
   /** Loja destinatária (as lojas permitidas). */
   lojaId: z.uuid('Escolha a loja'),
@@ -141,6 +262,8 @@ const camposRecebimento = z.object({
   valorDesconto: valorCabecalho,
   valorOutrasDespesas: valorCabecalho,
   observacoes: textoOpcional(2000),
+  /** "Gerar financeiro?" (F4-B13): ausente = desmarcado. */
+  financeiro: financeiroEntradaSchema.prefault({}),
   itens: z
     .array(itemRecebimentoSchema)
     .max(LIMITE_ITENS_RECEBIMENTO, `No máximo ${LIMITE_ITENS_RECEBIMENTO} itens por recebimento`)
@@ -525,6 +648,8 @@ export interface RecebimentoDetalhe extends MetadadosRegistro {
   remessaRepetida: RecebimentoRemessaRepetida[];
   /** Avisos que não impedem salvar (a remessa repetida). */
   avisos: string[];
+  /** "Gerar financeiro?" e a conta a pagar gerada (Fase 4, F4-B13). */
+  financeiro: FinanceiroEntradaDetalhe;
 }
 
 // ---------------------------------------------------------------- Dados de compra e markup da tela (F2-B16)

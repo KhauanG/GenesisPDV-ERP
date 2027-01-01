@@ -22,6 +22,7 @@ const DISPONIVEL = '0190a000-0000-7000-8000-0000000000d1';
 const NOTA = '0190a000-0000-7000-8000-0000000000c1';
 const FORNECEDOR = '0190a000-0000-7000-8000-0000000000b1';
 const CHAVE = '35261099887766000105550010000123451123456786';
+const PLANO_COMPRA = '0190a000-0000-7000-8000-0000000000a1';
 const TODAS = ['notas_entrada.ver', 'notas_entrada.importar', 'pessoas.ver'];
 
 const referencias = [
@@ -62,6 +63,30 @@ const referencias = [
       ? { corpo: { itens: [], total: 0, pagina: 1, tamanho: 20 } }
       : undefined,
 ];
+
+/** A grade que nasceu das duas duplicatas (F4-B14): o plano "Compra de mercadorias", a fatura com o vNF. */
+export function financeiroSugerido(
+  parcial: Partial<NotaEntradaDetalhe['financeiro']> = {},
+): NotaEntradaDetalhe['financeiro'] {
+  return {
+    sugerido: true,
+    gerar: true,
+    planoContasId: PLANO_COMPRA,
+    planoContasNome: '2.1.01 - Compra de mercadorias',
+    formaPagamentoId: null,
+    formaPagamentoNome: null,
+    parcelas: [
+      { numero: 1, vencimento: '2026-11-19', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+      { numero: 2, vencimento: '2026-12-19', valor: '63.77', codigoBarrasPix: null, documento: '002' },
+    ],
+    conta: null,
+    fatura: { numero: '12345', valorOriginal: '763.77', valorDesconto: '0.00', valorLiquido: '763.77' },
+    faturaLida: true,
+    referencia: { valor: '763.77', origem: 'fatura', rotulo: 'o líquido da fatura' },
+    vencimentoSugerido: '2026-11-19',
+    ...parcial,
+  };
+}
 
 function detalhe(parcial: Partial<NotaEntradaDetalhe> = {}): NotaEntradaDetalhe {
   return {
@@ -148,6 +173,7 @@ function detalhe(parcial: Partial<NotaEntradaDetalhe> = {}): NotaEntradaDetalhe 
       { sequencia: 1, numero: '001', vencimento: '2026-11-19', valor: '700.00' },
       { sequencia: 2, numero: '002', vencimento: '2026-12-19', valor: '63.77' },
     ],
+    financeiro: financeiroSugerido(),
     ...parcial,
   };
 }
@@ -432,7 +458,7 @@ describe('Recebimento de NF-e (ERP 13.4; F2-B19)', () => {
     expect(screen.queryByText('Importar NF-e por arquivo')).not.toBeInTheDocument();
   });
 
-  it('a nota: Dados com o aviso da SEFAZ e o destino, Duplicatas e o XML formatado com download', async () => {
+  it('a nota: Dados com o aviso da SEFAZ e o destino, as duplicatas na aba Financeiro e o XML formatado com download', async () => {
     const usuario = userEvent.setup();
     const { chamadas } = simularApi(
       ...sessao(),
@@ -456,7 +482,9 @@ describe('Recebimento de NF-e (ERP 13.4; F2-B19)', () => {
     renderizar(`/estoque/notas-entrada/${NOTA}`);
     await screen.findByRole('heading', { name: /NF-e Nº 12345\/1 – DISTRIBUIDORA EXEMPLO/ });
     expect(screen.getByText(AVISO_SEM_SEFAZ)).toBeInTheDocument();
-    expect(screen.getByText('R$ 763,77')).toBeInTheDocument();
+    // O total da nota nos Totais do painel Dados (a aba Financeiro, montada escondida, também mostra a referência).
+    const dados = screen.getByRole('tabpanel', { name: 'Dados da nota' });
+    expect(within(dados).getByText('R$ 763,77')).toBeInTheDocument();
     expect(screen.getByText('99.887.766/0001-05')).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: '9 - DISTRIBUIDORA DE BEBIDAS EXEMPLO LTDA' }),
@@ -474,7 +502,8 @@ describe('Recebimento de NF-e (ERP 13.4; F2-B19)', () => {
       estoqueId: CD,
       tipoEstoqueId: DISPONIVEL,
     });
-    await usuario.click(screen.getByRole('tab', { name: 'Duplicatas (2)' }));
+    // A antiga aba Duplicatas virou a Financeiro (F4-B14): as duplicatas do XML ficam nela, como cópia.
+    await usuario.click(screen.getByRole('tab', { name: 'Financeiro (2)' }));
     const dup = await screen.findByRole('table', { name: 'Duplicatas da nota' });
     expect(within(dup).getByText('19/11/2026')).toBeInTheDocument();
     expect(within(dup).getByText('R$ 700,00')).toBeInTheDocument();
@@ -603,8 +632,8 @@ describe('Movimentar e estornar a NF-e (ERP 13.4; F2-B21)', () => {
       /Movimentada em .* por JOAO ESTOQUE/,
     );
     expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar')).map((c) => c.corpo)).toEqual([
-      { versao: 3, atualizarPrecoCusto: null },
-      { versao: 3, atualizarPrecoCusto: true },
+      { versao: 3, atualizarPrecoCusto: null, confirmarDivergencia: false },
+      { versao: 3, atualizarPrecoCusto: true, confirmarDivergencia: false },
     ]);
     // Movimentada: sem "Movimentar" e sem "Ignorar nota"; com "Estornar".
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -693,5 +722,457 @@ describe('Movimentar e estornar a NF-e (ERP 13.4; F2-B21)', () => {
     ]);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Estornar' })).not.toBeInTheDocument();
+  }, 30_000);
+});
+
+describe('a aba Financeiro da NF-e (ERP 13.4; F4-B14)', () => {
+  const FINANCEIRO = [...TODAS, 'notas_entrada.movimentar', 'contas_pagar.criar'];
+  const corpoDoPut = (chamadas: Array<{ metodo: string; url: URL; corpo: unknown }>) =>
+    chamadas.find((c) => c.metodo === 'PUT' && c.url.pathname.endsWith('/financeiro'))?.corpo;
+
+  it('a grade nasce das duplicatas; a sem vencimento pede a data (a sugestão) e "Salvar financeiro" grava a grade, com o Movimentar esperando', async () => {
+    const usuario = userEvent.setup();
+    // A 001 vence em 25/11, longe da sugestão (a emissão 20/10 + 30 = 19/11): a data gravada na 002 é a sugestão.
+    const semData = detalhe({
+      status: 'pronta',
+      duplicatas: [
+        { sequencia: 1, numero: '001', vencimento: '2026-11-25', valor: '700.00' },
+        { sequencia: 2, numero: '002', vencimento: null, valor: '63.77' },
+      ],
+      financeiro: financeiroSugerido({
+        parcelas: [
+          { numero: 1, vencimento: '2026-11-25', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+          { numero: 2, vencimento: null, valor: '63.77', codigoBarrasPix: null, documento: '002' },
+        ],
+      }),
+    });
+    const gravada = detalhe({
+      status: 'pronta',
+      versao: 4,
+      duplicatas: semData.duplicatas,
+      financeiro: financeiroSugerido({
+        sugerido: false,
+        parcelas: [
+          { numero: 1, vencimento: '2026-11-25', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+          { numero: 2, vencimento: '2026-11-19', valor: '63.77', codigoBarrasPix: null, documento: '002' },
+        ],
+      }),
+    });
+    let atual = semData;
+    const { chamadas } = simularApi(
+      ...sessao(FINANCEIRO),
+      ...referencias,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: atual } : undefined,
+      ({ url, metodo }) => {
+        if (metodo !== 'PUT' || url.pathname !== `/api/notas-entrada/${NOTA}/financeiro`) return undefined;
+        atual = gravada;
+        return { corpo: atual };
+      },
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    expect(within(aba).getByText(/nasceu das duplicatas do XML/)).toBeInTheDocument();
+    expect(within(aba).getByTestId('referencia-financeiro')).toHaveTextContent(
+      /confere com o líquido da fatura: R\$ 763,77/,
+    );
+    // As duplicatas do XML ficam como cópia, abaixo da grade.
+    expect(within(aba).getByRole('table', { name: 'Duplicatas da nota' })).toBeInTheDocument();
+    const aviso = within(aba).getByTestId('aviso-sem-vencimento');
+    expect(aviso).toHaveTextContent(
+      /Informe o vencimento da parcela 2 .*Sugestão: a emissão \+ 30 dias \(19\/11\/2026\)/,
+    );
+    const salvar = within(aba).getByRole('button', { name: 'Salvar financeiro' });
+    expect(salvar).toBeDisabled();
+    await usuario.click(within(aviso).getByRole('button', { name: /Usar 19\/11\/2026/ }));
+    expect(within(aba).queryByTestId('aviso-sem-vencimento')).not.toBeInTheDocument();
+    // Mexida e não salva: o Movimentar espera.
+    expect(screen.getByRole('button', { name: 'Movimentar' })).toBeDisabled();
+    await usuario.click(salvar);
+    await waitFor(() => expect(corpoDoPut(chamadas)).toBeDefined());
+    expect(corpoDoPut(chamadas)).toEqual({
+      versao: 3,
+      gerar: true,
+      planoContasId: PLANO_COMPRA,
+      formaPagamentoId: null,
+      parcelas: [
+        { vencimento: '2026-11-25', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+        { vencimento: '2026-11-19', valor: '63.77', codigoBarrasPix: null, documento: '002' },
+      ],
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Movimentar' })).toBeEnabled());
+    expect(within(aba).queryByText(/nasceu das duplicatas do XML/)).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('sem "Contas a pagar: Criar", quem importa completa só o vencimento que falta (D301 (A)) e salva', async () => {
+    const usuario = userEvent.setup();
+    const nota = detalhe({
+      status: 'pronta',
+      duplicatas: [
+        { sequencia: 1, numero: '001', vencimento: '2026-11-25', valor: '700.00' },
+        { sequencia: 2, numero: '002', vencimento: null, valor: '63.77' },
+      ],
+      financeiro: financeiroSugerido({
+        parcelas: [
+          { numero: 1, vencimento: '2026-11-25', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+          { numero: 2, vencimento: null, valor: '63.77', codigoBarrasPix: null, documento: '002' },
+        ],
+      }),
+    });
+    const { chamadas } = simularApi(
+      ...sessao([...TODAS, 'notas_entrada.movimentar']),
+      ...referencias,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: nota } : undefined,
+      ({ url, metodo }) =>
+        metodo === 'PUT' && url.pathname === `/api/notas-entrada/${NOTA}/financeiro`
+          ? { corpo: { ...nota, versao: 4 } }
+          : undefined,
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    // A grade continua só para ler; só a parcela sem data ganha o campo.
+    expect(within(aba).getByRole('checkbox', { name: /Gerar financeiro/ })).toBeDisabled();
+    const completar = within(aba).getByTestId('completar-vencimentos');
+    expect(within(completar).queryByLabelText(/Vencimento da parcela 1/)).not.toBeInTheDocument();
+    const campo = within(completar).getByLabelText(/Vencimento da parcela 2 \(dup\. 002\)/);
+    // A sugestão também aparece para ele.
+    expect(within(aba).getByRole('button', { name: /Usar 19\/11\/2026/ })).toBeInTheDocument();
+    const salvar = within(aba).getByRole('button', { name: 'Salvar financeiro' });
+    expect(salvar).toBeDisabled();
+    await usuario.type(campo, '05/12/2026');
+    await usuario.click(salvar);
+    await waitFor(() => expect(corpoDoPut(chamadas)).toBeDefined());
+    expect(corpoDoPut(chamadas)).toEqual({
+      versao: 3,
+      gerar: true,
+      planoContasId: PLANO_COMPRA,
+      formaPagamentoId: null,
+      parcelas: [
+        { vencimento: '2026-11-25', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+        { vencimento: '2026-12-05', valor: '63.77', codigoBarrasPix: null, documento: '002' },
+      ],
+    });
+  }, 30_000);
+
+  it('o XML guardado não lido agora: a aba avisa que a soma foi conferida com o total da nota', async () => {
+    simularApi(...sessao(FINANCEIRO), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}`
+        ? {
+            corpo: detalhe({
+              status: 'pronta',
+              financeiro: financeiroSugerido({
+                fatura: null,
+                faturaLida: false,
+                referencia: { valor: '763.77', origem: 'nota', rotulo: 'o total da nota' },
+              }),
+            }),
+          }
+        : undefined,
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    expect(within(aba).getByText(/O XML guardado não pôde ser lido agora/)).toBeInTheDocument();
+    expect(within(aba).getByTestId('referencia-financeiro')).toHaveTextContent(
+      /confere com o total da nota: R\$ 763,77/,
+    );
+  });
+
+  it('o endereço antigo /duplicatas abre a aba Financeiro', async () => {
+    simularApi(...sessao(FINANCEIRO), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: detalhe() } : undefined,
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/duplicatas`);
+    expect(await screen.findByRole('tab', { name: 'Financeiro (2)' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('tab', { name: 'Dados da nota' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('aba-financeiro-nota')).toBeVisible();
+  });
+
+  it('sem "Contas a pagar: Criar" a grade é só leitura', async () => {
+    simularApi(...sessao([...TODAS, 'notas_entrada.movimentar']), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}`
+        ? { corpo: detalhe({ status: 'pronta' }) }
+        : undefined,
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    expect(within(aba).queryByRole('button', { name: 'Salvar financeiro' })).not.toBeInTheDocument();
+    expect(within(aba).getByText(/Mexer no financeiro pede "Contas a pagar: Criar"/)).toBeInTheDocument();
+    expect(within(aba).getByRole('checkbox', { name: /Gerar financeiro/ })).toBeDisabled();
+  });
+
+  it('a soma diferente da fatura: a aba avisa e o Movimentar pergunta e manda de novo confirmando', async () => {
+    const usuario = userEvent.setup();
+    const nota = detalhe({
+      status: 'pronta',
+      financeiro: financeiroSugerido({
+        fatura: { numero: '12345', valorOriginal: '763.77', valorDesconto: '63.77', valorLiquido: '700.00' },
+        referencia: { valor: '700.00', origem: 'fatura', rotulo: 'o líquido da fatura' },
+      }),
+    });
+    const { chamadas } = simularApi(
+      ...sessao(FINANCEIRO),
+      ...referencias,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: nota } : undefined,
+      ({ url, metodo, corpo }) => {
+        if (metodo !== 'POST' || url.pathname !== `/api/notas-entrada/${NOTA}/movimentar`) return undefined;
+        if (!(corpo as { confirmarDivergencia: boolean }).confirmarDivergencia)
+          return {
+            status: 422,
+            corpo: {
+              codigo: 'REGRA_NEGOCIO',
+              mensagem:
+                'A soma das parcelas (R$ 763,77) é diferente do líquido da fatura (R$ 700,00): sobram R$ 63,77. Confirme para lançar a conta a pagar com a soma das parcelas.',
+              campos: { confirmarDivergencia: ['Confirme a soma das parcelas'] },
+              detalhes: { codigo: 'SOMA_PARCELAS_DIVERGENTE' },
+            },
+          };
+        return {
+          corpo: detalhe({
+            status: 'movimentada',
+            versao: 4,
+            dataMovimentacao: '2026-11-05T13:00:00.000Z',
+            movimentadaPorNome: 'JOAO ESTOQUE',
+            financeiro: financeiroSugerido({
+              sugerido: false,
+              conta: { id: FORNECEDOR, codigo: 15, cancelada: false },
+            }),
+          }),
+        };
+      },
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    expect(within(aba).getByTestId('aviso-divergencia')).toHaveTextContent(
+      /diferente do líquido da fatura \(R\$ 700,00\): sobram R\$ 63,77\. O Movimentar pede a confirmação/,
+    );
+    await usuario.click(screen.getByRole('button', { name: 'Movimentar' }));
+    const confirmar = await screen.findByRole('dialog', { name: 'Movimentar a NF-e' });
+    expect(within(confirmar).getByTestId('movimentar-financeiro')).toHaveTextContent(
+      'Gera a conta a pagar do fornecedor com 2 parcela(s) da aba Financeiro (as duplicatas do XML).',
+    );
+    await usuario.click(within(confirmar).getByRole('button', { name: 'Movimentar' }));
+    const pergunta = await screen.findByRole('dialog', { name: 'A soma das parcelas é diferente' });
+    expect(within(pergunta).getByTestId('pergunta-soma')).toHaveTextContent(/sobram R\$ 63,77/);
+    await usuario.click(within(pergunta).getByRole('button', { name: 'Movimentar com a soma das parcelas' }));
+    expect(await screen.findByTestId('movimentacao-nota')).toHaveTextContent(/Movimentada em/);
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar')).map((c) => c.corpo)).toEqual([
+      { versao: 3, atualizarPrecoCusto: null, confirmarDivergencia: false },
+      { versao: 3, atualizarPrecoCusto: null, confirmarDivergencia: true },
+    ]);
+    expect(await screen.findByText('Conta a pagar Nº 15')).toBeInTheDocument();
+  }, 30_000);
+
+  it('a soma e o preço de custo na mesma movimentação: cada resposta vai junto com a outra', async () => {
+    const usuario = userEvent.setup();
+    const { chamadas } = simularApi(
+      ...sessao(FINANCEIRO),
+      ...referencias,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}`
+          ? { corpo: detalhe({ status: 'pronta' }) }
+          : undefined,
+      ({ url, metodo, corpo }) => {
+        if (metodo !== 'POST' || url.pathname !== `/api/notas-entrada/${NOTA}/movimentar`) return undefined;
+        const c = corpo as { confirmarDivergencia: boolean; atualizarPrecoCusto: boolean | null };
+        // A API pergunta a soma antes do preço de custo (o financeiro vem antes do estoque).
+        if (!c.confirmarDivergencia)
+          return {
+            status: 422,
+            corpo: {
+              codigo: 'REGRA_NEGOCIO',
+              mensagem:
+                'A soma das parcelas (R$ 763,77) é diferente do líquido da fatura (R$ 700,00): sobram R$ 63,77.',
+              campos: { confirmarDivergencia: ['Confirme a soma das parcelas'] },
+              detalhes: { codigo: 'SOMA_PARCELAS_DIVERGENTE' },
+            },
+          };
+        if (c.atualizarPrecoCusto === null)
+          return {
+            status: 422,
+            corpo: {
+              codigo: 'REGRA_NEGOCIO',
+              mensagem: 'O custo desta compra é diferente do preço de custo de 1 produto(s).',
+              campos: { atualizarPrecoCusto: ['Atualizar o preço de custo?'] },
+              detalhes: {
+                precosCusto: [
+                  {
+                    produtoId: FORNECEDOR,
+                    nome: 'CERVEJA PILSEN LATA 350ML',
+                    atual: '4.0000',
+                    novo: '3.8847',
+                  },
+                ],
+              },
+            },
+          };
+        return {
+          corpo: detalhe({
+            status: 'movimentada',
+            versao: 4,
+            dataMovimentacao: '2026-11-05T13:00:00.000Z',
+            movimentadaPorNome: 'JOAO ESTOQUE',
+            financeiro: financeiroSugerido({
+              sugerido: false,
+              conta: { id: FORNECEDOR, codigo: 15, cancelada: false },
+            }),
+          }),
+        };
+      },
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}`);
+    await usuario.click(await screen.findByRole('button', { name: 'Movimentar' }));
+    const confirmar = await screen.findByRole('dialog', { name: 'Movimentar a NF-e' });
+    await usuario.click(within(confirmar).getByRole('button', { name: 'Movimentar' }));
+    const soma = await screen.findByRole('dialog', { name: 'A soma das parcelas é diferente' });
+    await usuario.click(within(soma).getByRole('button', { name: 'Movimentar com a soma das parcelas' }));
+    const custo = await screen.findByRole('dialog', { name: 'Atualizar o preço de custo?' });
+    await usuario.click(within(custo).getByRole('button', { name: 'Sim, atualizar' }));
+    expect(await screen.findByTestId('movimentacao-nota')).toHaveTextContent(/Movimentada em/);
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar')).map((c) => c.corpo)).toEqual([
+      { versao: 3, atualizarPrecoCusto: null, confirmarDivergencia: false },
+      { versao: 3, atualizarPrecoCusto: null, confirmarDivergencia: true },
+      { versao: 3, atualizarPrecoCusto: true, confirmarDivergencia: true },
+    ]);
+  }, 30_000);
+
+  it('a conta toda cancelada à mão: o "Gerar financeiro" diz que a nova toma o lugar dela', async () => {
+    const usuario = userEvent.setup();
+    simularApi(...sessao(FINANCEIRO), ...referencias, ({ url, metodo }) =>
+      metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}`
+        ? {
+            corpo: detalhe({
+              status: 'movimentada',
+              versao: 6,
+              dataMovimentacao: '2026-11-05T13:00:00.000Z',
+              movimentadaPorNome: 'JOAO ESTOQUE',
+              financeiro: financeiroSugerido({
+                sugerido: false,
+                conta: { id: FORNECEDOR, codigo: 15, cancelada: true },
+              }),
+            }),
+          }
+        : undefined,
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    await usuario.click(within(aba).getByRole('button', { name: 'Gerar financeiro' }));
+    const modal = await screen.findByRole('dialog', { name: 'Gerar financeiro' });
+    expect(
+      within(modal).getByText(/A conta a pagar Nº 15 foi toda cancelada: .* a cancelada sai da lista/),
+    ).toBeInTheDocument();
+    expect(within(modal).queryByText(/movimentada sem a conta a pagar/)).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('o estorno da nota com a conta a pagar avisa que as parcelas em aberto são canceladas', async () => {
+    const usuario = userEvent.setup();
+    const comConta = detalhe({
+      status: 'movimentada',
+      versao: 6,
+      dataMovimentacao: '2026-11-05T13:00:00.000Z',
+      movimentadaPorNome: 'JOAO ESTOQUE',
+      financeiro: financeiroSugerido({
+        sugerido: false,
+        conta: { id: FORNECEDOR, codigo: 15, cancelada: false },
+      }),
+    });
+    let atual = comConta;
+    simularApi(
+      ...sessao([...FINANCEIRO, 'notas_entrada.estornar']),
+      ...referencias,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: atual } : undefined,
+      ({ url, metodo }) => {
+        if (metodo !== 'POST' || url.pathname !== `/api/notas-entrada/${NOTA}/estornar`) return undefined;
+        atual = {
+          ...comConta,
+          status: 'estornada',
+          versao: 7,
+          estornadaEm: '2026-11-05T14:00:00.000Z',
+          estornadaPorNome: 'MARIA SILVA',
+          motivoEstorno: 'Devolvida ao fornecedor',
+          financeiro: { ...comConta.financeiro, conta: { id: FORNECEDOR, codigo: 15, cancelada: true } },
+        };
+        return { corpo: atual };
+      },
+    );
+    const { queryClient } = renderizar(`/estoque/notas-entrada/${NOTA}`);
+    const invalidar = vi.spyOn(queryClient, 'invalidateQueries');
+    await usuario.click(await screen.findByRole('button', { name: 'Estornar' }));
+    const modal = await screen.findByRole('dialog', { name: 'Estornar NF-e' });
+    expect(
+      within(modal).getByText(
+        /As parcelas em aberto da conta a pagar Nº 15 são canceladas; com parcela paga, estorne a baixa antes\./,
+      ),
+    ).toBeInTheDocument();
+    await usuario.type(within(modal).getByLabelText(/Motivo do estorno/), 'Devolvida ao fornecedor');
+    await usuario.click(within(modal).getByRole('button', { name: 'Estornar' }));
+    expect(await screen.findByTestId('movimentacao-nota')).toHaveTextContent(/Estornada em/);
+    expect(invalidar).toHaveBeenCalledWith({ queryKey: ['listagem', 'contas_pagar'] });
+    expect(
+      await screen.findByText(
+        'NF-e estornada: as parcelas em aberto da conta a pagar Nº 15 foram canceladas',
+      ),
+    ).toBeInTheDocument();
+  }, 30_000);
+
+  it('a movimentada sem conta: "Gerar financeiro" começa pelas duplicatas do XML e mostra a conta gerada', async () => {
+    const usuario = userEvent.setup();
+    const semConta = detalhe({
+      status: 'movimentada',
+      versao: 6,
+      dataMovimentacao: '2026-11-05T13:00:00.000Z',
+      movimentadaPorNome: 'JOAO ESTOQUE',
+      financeiro: financeiroSugerido({ sugerido: false, gerar: false, planoContasId: null, parcelas: [] }),
+    });
+    let atual = semConta;
+    const { chamadas } = simularApi(
+      ...sessao(FINANCEIRO),
+      ...referencias,
+      ({ url, metodo }) =>
+        metodo === 'GET' && url.pathname === `/api/notas-entrada/${NOTA}` ? { corpo: atual } : undefined,
+      ({ url, metodo }) => {
+        if (metodo !== 'POST' || url.pathname !== `/api/notas-entrada/${NOTA}/gerar-financeiro`)
+          return undefined;
+        atual = {
+          ...semConta,
+          versao: 7,
+          financeiro: financeiroSugerido({
+            sugerido: false,
+            conta: { id: FORNECEDOR, codigo: 16, cancelada: false },
+          }),
+        };
+        return { corpo: atual };
+      },
+    );
+    renderizar(`/estoque/notas-entrada/${NOTA}/financeiro`);
+    const aba = await screen.findByTestId('aba-financeiro-nota');
+    expect(within(aba).getByText('Sem conta a pagar gerada por este documento.')).toBeInTheDocument();
+    await usuario.click(within(aba).getByRole('button', { name: 'Gerar financeiro' }));
+    const modal = await screen.findByRole('dialog', { name: 'Gerar financeiro' });
+    expect(within(modal).getByText(/as duplicatas do XML/)).toBeInTheDocument();
+    await usuario.click(within(modal).getByRole('button', { name: 'Gerar a conta a pagar' }));
+    await waitFor(() =>
+      expect(chamadas.some((c) => c.url.pathname.endsWith('/gerar-financeiro'))).toBe(true),
+    );
+    expect(chamadas.find((c) => c.url.pathname.endsWith('/gerar-financeiro'))!.corpo).toEqual({
+      versao: 6,
+      planoContasId: null,
+      formaPagamentoId: null,
+      parcelas: [
+        { vencimento: '2026-11-19', valor: '700.00', codigoBarrasPix: null, documento: '001' },
+        { vencimento: '2026-12-19', valor: '63.77', codigoBarrasPix: null, documento: '002' },
+      ],
+      confirmarDivergencia: false,
+    });
+    expect(await screen.findByText('Conta a pagar Nº 16')).toBeInTheDocument();
+    expect(screen.getByText('Dup. 001')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Gerar financeiro' })).not.toBeInTheDocument(),
+    );
   }, 30_000);
 });

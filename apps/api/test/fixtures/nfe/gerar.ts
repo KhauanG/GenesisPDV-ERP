@@ -96,7 +96,13 @@ interface NotaSpec {
   dest?: { CNPJ?: string; CPF?: string; xNome: string; IE?: string; UF: string; cMun: string; xMun: string };
   itens: ItemSpec[];
   transp?: { modFrete: string; transporta?: { CNPJ: string; xNome: string; UF: string }; vol?: Campos[] };
-  dup?: Array<[nDup: string, dVenc: string, vDup: string]>;
+  /** As duplicatas (`cobr/dup`); `dVenc` nulo = a duplicata sem vencimento (F4-B14). */
+  dup?: Array<[nDup: string, dVenc: string | null, vDup: string]>;
+  /**
+   * A fatura (`cobr/fat`, F4-B14): ausente = a de sempre (`vOrig` = `vLiq` = vNF, sem desconto); `null` = a cobrança só
+   * com as duplicatas, sem a fatura.
+   */
+  fat?: { vOrig: string; vDesc: string; vLiq: string } | null;
   tPag: string;
   infCpl?: string;
   nProt: string;
@@ -311,18 +317,22 @@ function montarNfe(n: NotaSpec): { chave: string; xml: string } {
         : '') +
       (n.transp?.vol ?? []).map((v) => el('vol', campos(v))).join(''),
   );
-  const cobr = n.dup?.length
-    ? el(
-        'cobr',
-        el(
+  const fat =
+    n.fat === null
+      ? ''
+      : el(
           'fat',
           campos([
             ['nFat', n.nNF],
-            ['vOrig', d2(vNF)],
-            ['vDesc', '0.00'],
-            ['vLiq', d2(vNF)],
+            ['vOrig', n.fat ? n.fat.vOrig : d2(vNF)],
+            ['vDesc', n.fat ? n.fat.vDesc : '0.00'],
+            ['vLiq', n.fat ? n.fat.vLiq : d2(vNF)],
           ]),
-        ) +
+        );
+  const cobr = n.dup?.length
+    ? el(
+        'cobr',
+        fat +
           n.dup
             .map(([nDup, dVenc, vDup]) =>
               el(
@@ -1044,6 +1054,10 @@ export function variarFixtureNfe(
     rastroTrocado?: boolean;
     dhEmi?: string;
     itens?: (itens: readonly ItemSpec[]) => ItemSpec[];
+    /** As duplicatas trocadas (F4-B14; '0' divide o que sobra do vNF); `[]` = a nota sem `cobr`. */
+    dup?: NotaSpec['dup'];
+    /** A fatura trocada (F4-B14); `null` = a cobrança sem `fat`. */
+    fat?: NotaSpec['fat'];
   },
 ): { xml: string; chave: string } {
   const base = NOTAS.find((n) => n.arquivo === arquivo);
@@ -1055,6 +1069,8 @@ export function variarFixtureNfe(
     nProt: alteracoes.nProt,
     ...(alteracoes.dhEmi ? { dhEmi: alteracoes.dhEmi } : {}),
     ...(alteracoes.itens ? { itens: alteracoes.itens(base.itens) } : {}),
+    ...(alteracoes.dup !== undefined ? { dup: alteracoes.dup } : {}),
+    ...(alteracoes.fat !== undefined ? { fat: alteracoes.fat } : {}),
     ...(alteracoes.rastroTrocado
       ? {
           itens: base.itens.map((i) => ({

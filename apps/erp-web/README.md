@@ -2941,6 +2941,110 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      - Testes: `Importacao.test.tsx` (só com o "Criar" das contas a receber: sem seletor, a loja opcional, os totais na
        prévia, a confirmação com `lojaId: null` e o resultado das contas; e o seletor só com os tipos permitidos).
 
+145. **As abas "Vendas e Financeiro" e "Total" da pessoa e os cards do financeiro do Dashboard** (Fase 4, F4-B12; ERP
+     6 e 7.2; README da API › decisão 319). Os avisos "Em construção" das duas abas de `paginas/pessoas/Pessoas.tsx`
+     saíram; os blocos novos ficam em `paginas/pessoas/ResumoFinanceiroPessoa.tsx`, só leitura:
+     - **Vendas e Financeiro** (`ResumoFinanceiroDaPessoa`, `GET /pessoas/:id/resumo-financeiro`), entre os cadastros
+       do caixa e os cascos em comodato, que continuam: o **Crédito** (limite, ou "Limite (padrão da empresa)", em
+       aberto, disponível em vermelho se negativo, atrasado e maior atraso, com os avisos do crédito bloqueado no
+       cadastro e do atraso acima de `financeiro.dias_bloqueio_atraso`); as **Contas a receber em aberto** e as **Contas
+       a pagar em aberto** (o resumo e as 20 de vencimento mais antigo, com o link à conta, a situação em cor e os dias
+       de atraso; o bloco do pagar só para o fornecedor ou quando há conta); as **Últimas vendas** (o link à venda só
+       com `vendas.ver`; a cancelada pelo status e a baixa interna marcada); os **Orçamentos** (o link ao orçamento); e,
+       do fornecedor, os **Recebimentos e NF-e de entrada** (os links às telas de Estoque). O bloco cuja permissão o
+       usuário não tem vem `null` da API e não aparece; com lojas restritas, o aviso "As listas mostram só as suas
+       lojas" (o crédito é o de todas, como no caixa). As entradas seguem os **estoques** permitidos, e não as lojas,
+       como as telas de Recebimentos e de NF-e de entrada (README da API › decisão 319): o link de cada uma abre um
+       detalhe que o usuário vê; a nota do bloco diz isso quando as lojas são restritas.
+     - **Total** (`TotaisDaPessoa`, `GET /pessoas/:id/totais`): o total comprado na vida e nos últimos 12 meses (com a
+       quantidade de compras), o ticket médio, o devolvido pelas trocas, a primeira e a última compra, o total em
+       aberto e o maior atraso (só com `contas_receber.ver`) e o produto mais comprado (pelo valor), com a nota de que
+       contam as vendas dos relatórios (sem as canceladas e as baixas internas).
+     - Nas duas abas, o **"Incluir loja de treino"** (só se a empresa tem loja de treino; fora por padrão) manda
+       `treino=incluir`. A pessoa nova (ainda não salva) mostra o aviso de que os blocos aparecem depois de salvar.
+     - **Dashboard** (`paginas/Dashboard.tsx`): os cards "Contas a receber no mês" e "Contas a pagar no mês" mostram o
+       **atrasado** junto do recebido/pago e do em aberto (em laranja quando há atraso) e ganharam o link "Listagem"
+       (com `contas_receber.ver` / `contas_pagar.ver`) para a listagem de contas com o vencimento no mês do filtro, a
+       loja e a loja de treino do Dashboard e as situações que o card soma (`linkContasDoMes`: todas menos a cancelada
+       e a renegociada). O painel novo **"Contas a receber/pagar vencendo hoje"** (`PainelVencendoHoje`, um por tipo
+       que o usuário vê) lista as de maior saldo com o link à conta, o total do dia e o link à listagem com o
+       vencimento de hoje.
+     - Testes: `ResumoFinanceiroPessoa.test.tsx` (o crédito, as contas com o link, as vendas com e sem `vendas.ver`, os
+       orçamentos, os blocos sem permissão, o fornecedor com as entradas, o filtro da loja de treino e os totais) e
+       `Importacao.test.tsx` (os cards com o atrasado e o link da listagem só para o tipo permitido, o painel com e sem
+       contas vencendo hoje).
+146. **O "Gerar financeiro?" do recebimento manual** (Fase 4, F4-B13; ERP 13.3; README da API › decisão 320). O
+     comentário "escondido até a Fase 4" de `paginas/estoques/Recebimentos.tsx` saiu; o bloco fica em
+     `paginas/estoques/FinanceiroEntrada.tsx`, escrito para a NF-e de entrada (F4-B14) usar igual:
+     - **No rascunho** (`BlocoFinanceiroEntrada`, abaixo das observações): a caixa "Gerar financeiro?"; marcada, o
+       **plano de contas** (só os de despesa aceitos na conta e na loja, das opções de `GET /contas-pagar/opcoes`; vazio
+       = "Compra de mercadorias (padrão)", que a API resolve), a **forma de pagamento** opcional, o **gerador** (de 1 a
+       60 parcelas, o primeiro vencimento hoje + 30, mensal ou a cada N dias, dividindo o **total geral**) e a **grade**
+       das parcelas em decimal (`GradeParcelas` com `simples`: vencimento, valor e código de barras/PIX, sem acréscimo,
+       desconto, líquido e observação; a soma contra o total geral). Marcar com a grade vazia já põe a parcela única
+       (hoje + 30, o total geral). O bloco vai no corpo do rascunho (`financeiro`); o **"Salvar e movimentar"** recusa,
+       sem chamar a API, a linha com erro, mais de 60 parcelas ou a soma diferente do total geral (a mesma mensagem da
+       API), e a confirmação avisa que a conta a pagar é lançada.
+     - **Permissão**: sem `contas_pagar.criar` o bloco não aparece no rascunho desmarcado e o marcado (gravado por quem
+       podia) aparece só para ler, com a nota "Mexer no financeiro pede…", e vai como está no Salvar. As opções das
+       contas só são pedidas com `contas_pagar.ver` (`useOpcoesContas` ganhou o `ativo`); sem ela, o plano e a forma
+       mostram os nomes do detalhe gravado.
+     - **No movimentado e no estornado** (`ResumoFinanceiroEntrada`): a conta gerada (o link "Conta a pagar Nº N" com
+       `contas_pagar.ver`, a marca "Cancelada" quando nenhuma parcela está fora da Cancelada, o plano, a forma, o total
+       e as "Parcelas lançadas pelo documento", as do bloco gravado: a situação e o vencimento atuais ficam na conta) ou
+       "Sem conta a pagar gerada". O rodapé segue a situação: no estornado, que as parcelas em aberto foram canceladas
+       no estorno (sem a orientação de estornar); com a conta toda cancelada à mão em Contas a pagar, que o "Gerar
+       financeiro" lança a certa; senão, que o estorno do documento pede o das baixas antes. O modal do **Estornar**
+       avisa que as parcelas em aberto da conta são canceladas e que a paga pede o estorno da baixa antes (sem o aviso
+       com a conta já toda cancelada).
+     - **"Gerar financeiro"** (F4-Q7 = D300 (A); `ModalGerarFinanceiro`): o botão no recebimento movimentado sem conta,
+       ou com a conta toda cancelada (a nova toma o lugar dela; README da API › decisão 320), com `contas_pagar.criar`,
+       abre o mesmo bloco num modal e manda `POST /recebimentos/:id/gerar-financeiro`. O modal começa pela **parcela
+       única do padrão** (hoje + 30, o total geral; `parcelaUnicaPadrao`, a mesma da caixa marcada no rascunho; ERP
+       13.3: "Quantidade de parcelas: padrão 1", "Grade: gerada"), e volta a ela depois de gerar; o erro da API fica no
+       modal (com os campos), e o sucesso mostra a conta gerada.
+     - `GeradorParcelas` ganhou `minimo`, `maximo`, `quantidadePadrao`, `semQuinzenal` e `rotuloTotal` (o das contas
+       continua de 2 a 120, com o quinzenal).
+     - Testes: `Recebimentos.test.tsx` › "Gerar financeiro?" (a parcela única ao marcar, a grade simples, o plano só de
+       despesa, o gerador em 2 vezes, a soma divergente recusada sem chamar a API, o PUT com o bloco e o movimentar com
+       a conta e o link; o "Gerar financeiro" do movimentado com o modal começando pela parcela única e o aviso do
+       estorno; sem `contas_pagar.criar`, o bloco gravado só para ler, o rascunho desmarcado sem o bloco e o
+       movimentado sem conta sem o botão; a conta toda cancelada com a marca, o rodapé, o botão e o modal que a
+       substitui; o estornado com o rodapé do estorno; as funções do corpo, da conferência e da parcela única).
+
+147. **A aba Financeiro da NF-e de fornecedor** (Fase 4, F4-B14; ERP 13.4; README da API › decisão 321). A aba
+     Duplicatas da nota virou a **Financeiro** (`paginas/estoques/NotasEntradaFinanceiro.tsx`, `AbaFinanceiroNota`; o
+     endereço antigo `/duplicatas` abre a nova), sempre montada como a de itens:
+     - **Na nota aberta**: o `BlocoFinanceiroEntrada` do F4-B13 com a coluna **Duplicata** (`comDocumento`: a
+       `GradeParcelas` ganhou a coluna e o campo `documento` opcional na `LinhaParcela`), o total contra a **referência**
+       da API (o líquido da fatura ou o total da nota, no gerador e na soma) e a conferência da NF-e (`conferir`: até 120
+       parcelas, o vencimento vazio grava). Acima da grade, a referência (com a fatura), o aviso da parcela **sem
+       vencimento** com o botão "Usar dd/mm/aaaa nas parcelas sem vencimento" (a sugestão da API, a emissão + 30 dias) e
+       o aviso da **soma diferente** (a mesma mensagem do shared, dizendo que o Movimentar pede a confirmação). A grade
+       que nasceu das duplicatas avisa que é a sugestão. "Salvar financeiro" manda o `PUT /notas-entrada/:id/financeiro`;
+       a grade mexida e não salva é uma **pendência** como a vinculação e o destino (o Movimentar fica desabilitado e a
+       saída da tela avisa). Sem `contas_pagar.criar`, a grade fica só para ler e vai como está no Movimentar; quem
+       importa a nota (o Estoquista) **completa só o vencimento que falta** (D301 (A): ele confere o boleto do
+       fornecedor; `CompletarVencimentos`: um campo de data por parcela que veio sem ela, o botão da sugestão e
+       "Salvar financeiro"), como a API aceita (README da API › decisão 321).
+     - Abaixo, as **duplicatas do XML** como cópia, que não muda.
+     - **Na movimentada e na estornada**: o `ResumoFinanceiroEntrada` (que ganhou a coluna "Dup. N" quando as parcelas
+       têm o número) e, na movimentada sem conta ou com a conta toda cancelada, o **"Gerar financeiro"**
+       (`ModalGerarFinanceiroNota`, com `contas_pagar.criar`): a grade começa pelas duplicatas do XML (sem duplicata, a
+       parcela única de hoje + 30 com a referência), e a soma diferente pede a caixa "Lançar a conta a pagar com a soma
+       das parcelas" (também quando a API aponta a divergência com a referência relida).
+     - **Movimentar** (`NotasEntradaMovimentar.tsx`): a confirmação diz se gera a conta e com quantas parcelas; o 422 no
+       campo `confirmarDivergencia` abre "A soma das parcelas é diferente" com a mensagem da API e "Movimentar com a soma
+       das parcelas" manda de novo com `confirmarDivergencia: true`, guardando a resposta do preço de custo (e vice-versa).
+       O **Estornar** avisa, como o do recebimento, que as parcelas em aberto da conta a pagar Nº N são canceladas (com
+       parcela paga, estorne a baixa antes), diz isso na notificação e refaz a listagem de Contas a pagar.
+     - Testes: `NotasEntrada.test.tsx` › "a aba Financeiro da NF-e" (a grade das duplicatas com a sem vencimento e a
+       sugestão, distinta do vencimento das outras, o PUT com a grade e o Movimentar esperando a gravação; só leitura
+       sem `contas_pagar.criar`, e o vencimento que falta completado e salvo sem ela; o XML não lido avisado; o endereço
+       `/duplicatas` abrindo a Financeiro; a soma diferente avisada e confirmada no Movimentar, e junto com a pergunta
+       do preço de custo; o "Gerar financeiro" da movimentada começando pelas duplicatas e o da conta toda cancelada; o
+       estorno com a conta avisando e refazendo a listagem de Contas a pagar).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar
@@ -2948,5 +3052,5 @@ excluídos" e Restaurar; seletores que dependem de cadastros futuros (`<SeletorE
 F2-B43, decisão 77, e o `<SeletorPessoa>` chegou no F2-B13, decisão 55); no produto, as variações
 (fora da Fase 2, D43) e o uso fiscal da tributação (a validade/lotes chegou no F2-B17, decisão 57; a foto, no F2-B44, decisão 78; os complementos, no F2-B51, decisão 79; a tributação por UF e o ST retido só gravados, no F2-B52, decisão 80) (Fase 2/fiscal; relacionados e "Ajustar" vieram no F2-B12, decisão 54, e
 fornecedores no F2-B13, decisão 55); aba Acessos do usuário (sessões, últimos
-logins); abas Vendas e Financeiro/Total da pessoa; edição de planos e
+logins); edição de planos e
 progresso em tempo real das migrações no painel; inatividade de sessão configurável por empresa; e2e no CI.

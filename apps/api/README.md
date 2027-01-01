@@ -12659,6 +12659,233 @@ pela recomendação, aval do dono de 24/12/2026).
        savepoint por linha, o `criada: false` em "Sem alteração" e fora dos totais, o lote que falha inteiro e a
        localização da auditoria) e `importacao.spec.ts` do shared (as colunas, o tipo e a parcela).
 
+319. **A ficha da pessoa com o financeiro e os cards do financeiro do Dashboard** (Fase 4, F4-B12; ERP 6 e 7.2; plano
+     da Fase 4 › F4-B12). Só leitura, calculado na hora (nenhuma projeção nova), sem migração; o `Esquema.g.cs` não
+     muda e o PDV instalado não é afetado (nenhuma rota do caixa mudou).
+     - **`GET /pessoas/:id/resumo-financeiro` e `GET /pessoas/:id/totais`** (`pessoas/resumo-financeiro.ts`;
+       `pessoas.ver`; `?treino=excluir|incluir|somente`, padrão `excluir`; 404 para a pessoa inexistente ou excluída).
+       Cada bloco do resumo vem `null` sem a sua permissão: o **crédito** e as **contas a receber** com
+       `contas_receber.ver`, as **contas a pagar** com `contas_pagar.ver`, os **orçamentos** com `orcamentos.ver` e as
+       **entradas** do fornecedor (recebimentos manuais e NF-e de entrada) com `recebimentos.ver` / `notas_entrada.ver`
+       (cada tipo com a sua). As **últimas vendas** e os totais de compras ficam com `pessoas.ver` (como pede o plano:
+       "o resto com `pessoas.ver`"); o link para a venda, no ERP, só com `vendas.ver`. **Desvio do texto do plano**:
+       ele não fala de permissão para os recebimentos e as NF-e; o resumo pede a de cada tela, para não abrir a quem só
+       vê pessoas os valores das compras da loja.
+     - **Lojas**: as listas (contas, vendas, orçamentos) e os totais seguem as lojas permitidas da sessão
+       (`lojaVisivel`) e o filtro da loja de treino, como as listagens de contas e o Dashboard (`lojasParciais` avisa a
+       tela). O **crédito** é a exceção: é o da pessoa em **todas** as lojas (o limite vale em todas, como no caixa e no
+       saldo do comodato do F3-B50), só sem a loja de treino por padrão.
+     - **Estoques**: as **entradas** do fornecedor seguem os **estoques permitidos**, e não as lojas: o recebimento e a
+       NF-e entram só com o estoque do documento entre os permitidos da sessão (`estoqueVisivel` sobre `r.estoque_id` /
+       `n.estoque_id`), o mesmo filtro de `GET /recebimentos` e `GET /notas-entrada` e dos detalhes (decisões 89 e
+       149: liberar a loja não libera o estoque dela); da loja do documento, só o filtro da loja de treino. Assim a
+       ficha não mostra o documento (com o valor da compra) que a tela de Recebimentos esconde, nem leva a um detalhe
+       que responde 404, e mostra o do estoque compartilhado (o CD) lançado em outra loja, que a listagem mostra.
+     - **O crédito** (limite efetivo, em aberto, disponível, atrasado, maior atraso, bloqueios): as parcelas a receber
+       em aberto das **formas de crédito** (`FORMA_DE_CREDITO`: a prazo, crédito de funcionário e boleto, a forma da
+       parcela ou a da conta), as mesmas do crédito que desce ao caixa. O limite é o `limite_compras` da pessoa, senão o
+       `financeiro.limite_credito_padrao` (`limiteProprio` diz qual); o disponível pode ficar negativo. O atraso de cada
+       parcela é o de **hoje no fuso da loja da conta** (`HOJE_NA_LOJA_DA_CONTA`, a mesma Atrasada da listagem de
+       contas); a projeção do caixa (`saldos_credito_pessoas.maior_atraso_dias`) conta pelo fuso da empresa, e com
+       lojas em fusos diferentes os dois podem diferir em um dia (com uma loja só, ou todas no mesmo fuso, são iguais).
+       O `bloqueadoPorAtraso` é a regra do caixa (`bloqueadoPorAtraso` do shared: atraso maior que
+       `financeiro.dias_bloqueio_atraso`).
+     - **As contas** em aberto (saldo maior que zero, em aberto, parcial ou boleto enviado): as 20 de vencimento mais
+       antigo (`MAXIMO_LINHAS_RESUMO_PESSOA`), com a quantidade, o saldo e o atrasado de todas (janela), a situação
+       exibida e os dias de atraso. As contas a receber aqui são de **todas** as formas (o fiado e o PIX a receber); os
+       totais (`totalEmAberto`, `maiorAtrasoDias`, só com `contas_receber.ver`) também.
+     - **As vendas** dos totais são as que contam nos relatórios (`VENDA_CONTA`: a finalizada, sem a cancelada e sem a
+       baixa interna, D235) do `cliente_id`. Os 12 meses vão do mesmo dia de um ano atrás (exclusive) até hoje no fuso
+       da empresa, pelo dia operacional. O **produto mais comprado** é pelo valor líquido (UN e KG não se somam), com o
+       desempate pela quantidade e pelo nome (`ITEM_CONTA`). O **devolvido** é a soma dos itens das trocas registradas
+       (`TROCA_CONTA`) cujo cliente é a pessoa (`CLIENTE_TROCA`: o da venda de origem, senão o da troca). As **últimas
+       vendas** listam as 20 mais recentes sem o rascunho, com a cancelada (o status) e a baixa interna marcada
+       (`baixaInterna`).
+     - **Os orçamentos** da pessoa (os 20 mais recentes) com a situação derivada; o SQL da situação saiu do controller
+       para `orcamentos/calculo.ts` (`SITUACAO_ORCAMENTO`), usado pelos dois.
+     - **A exclusão da pessoa** (`DELETE /pessoas/:id`) continua recusada com parcela no crédito do caixa
+       (`parcelas_credito_pessoas`) e agora também com **qualquer conta a receber ou a pagar em aberto** (a conta e a
+       parcela vivas com saldo, de qualquer forma): 422 "A pessoa tem contas a receber ou a pagar em aberto: inative o
+       cadastro em vez de excluir." (`ABERTAS` agora é exportado de `financeiro/contas-listagem.ts`).
+     - **O Dashboard** (`dashboard.controller.ts`): o card `financeiro` (com `dashboard.ver_financeiro`) deixou de ser
+       zero: por tipo, as parcelas com **vencimento no mês** (sem as canceladas e as renegociadas): o total (Σ valor
+       líquido), o recebido ou pago (Σ `valor_pago`, o principal abatido), o em aberto (Σ saldo) e o **atrasado** (Σ
+       saldo das Atrasadas, no fuso da loja da conta). As lojas são as da listagem de contas (`condicoesLoja`: a loja
+       do filtro, as permitidas e a de treino fora por padrão, a escolhida no filtro aparece mesmo sendo de treino; a
+       loja inativa entra, como na listagem). O painel novo **`contasVencendoHoje`** traz, por tipo (`receber` com
+       `contas_receber.ver`, `pagar` com `contas_pagar.ver`; `null` sem nenhuma das duas), as parcelas com saldo que
+       vencem **hoje no fuso da loja da conta**, qualquer que seja o mês do filtro: a quantidade, o saldo de todas e as
+       10 de maior saldo (`MAXIMO_ITENS_PAINEL_DASHBOARD`). A chave do cache (60 s) inclui as duas permissões novas.
+       O gráfico "Contas a pagar e receber" continua na Fase 5.
+     - Testes: `test/integracao/pessoas-resumo-financeiro.test.ts` (nomes e valores inventados): os totais com a venda
+       antiga e a recente (os 12 meses), a cancelada, a baixa interna, a loja de treino e a troca; as últimas vendas na
+       ordem, marcadas; o crédito com o limite próprio e o padrão, o atraso de 40 dias e o bloqueio; as contas a receber
+       e a pagar; a loja de treino com o filtro; o orçamento; as permissões (os blocos `null`, o 403 sem `pessoas.ver`)
+       e o usuário de outra loja (o crédito de todas, as listas vazias); o atraso no fuso da loja da conta (Kiritimati ×
+       Pago Pago); a exclusão recusada com a conta a pagar; o Dashboard de um mês passado (as parcelas quitada e
+       parcial, a de treino só com o filtro ou escolhida, a de outro mês fora), de um mês futuro (sem atraso) e o
+       painel "Contas vencendo hoje" com as permissões.
+320. **O "Gerar financeiro?" do recebimento manual** (Fase 4, F4-B13; ERP 13.3; MD 3.8.1; F4-Q7 = D300 (A); plano da
+     Fase 4 › F4-B13). Sem migração: as colunas `gerar_financeiro`, `financeiro_plano_contas_id`,
+     `financeiro_forma_pagamento_id`, `financeiro_parcelas` (jsonb `{numero, vencimento, valor, codigo_barras_pix}`) e
+     `conta_financeira_id` já existiam, e o trigger `tg_recebimentos_imutavel` (F4-B1b) deixa mudar só elas depois de
+     movimentado. O `Esquema.g.cs` não muda e o PDV instalado não é afetado (nenhuma rota do caixa mudou; a origem
+     `recebimento` não desce). A lógica fica em `entradas/financeiro-entrada.ts`, escrita para a NF-e de entrada
+     (F4-B14, origem `nota_entrada`) usar igual.
+     - **Contrato** (`packages/shared/src/recebimentos.ts`): `financeiro` no corpo do rascunho (`financeiroEntradaSchema`,
+       padrão desmarcado: `{gerar, planoContasId, formaPagamentoId, parcelas}`, até `PARCELAS_MAXIMO_ENTRADA` = 60
+       parcelas de `{vencimento, valor > 0, codigoBarrasPix}`) e no detalhe (`FinanceiroEntradaDetalhe`, com os nomes do
+       plano e da forma, a conta gerada `{id, codigo, cancelada}` e as parcelas **lançadas pelo documento**, as do
+       bloco gravado; a situação e o vencimento atuais ficam na conta). `problemaParcelasEntrada` (a soma em decimal igual ao total
+       geral, com a mensagem que a API e o ERP mostram) e `primeiroVencimentoEntrada` (hoje + 30) são do shared.
+     - **Gravar o rascunho** (POST/PUT): o bloco marcado é conferido (`conferirFinanceiroEntrada`): o plano vazio é o
+       **"Compra de mercadorias"** (`chave_sistema = 'compra_mercadorias'`; 422 em `financeiro.planoContasId` se a
+       empresa o excluiu), e o plano passa pela mesma conferência do lançamento a pagar (`conferirPlanoConta`:
+       analítico, ativo, permitido na loja) e é **só de despesa** (ERP 13.3, "despesa analítica"): o passivo que o
+       lançamento manual aceita (os valores a repassar) fica de fora, porque tiraria a compra de mercadoria da despesa
+       na DRE (422 em `financeiro.planoContasId`, "Escolha um plano de contas de despesa…", também no Movimentar e no
+       "Gerar financeiro"); a forma, pelo snapshot das contas (viva, ativa, fora do consumo interno). Os erros vêm nos
+       campos `financeiro.*`. No **PUT**, o bloco igual ao gravado (`normalizarFinanceiroEntrada`, com o plano vazio
+       resolvido para o padrão, + `mesmoFinanceiro`) passa **sem reconferir** o cadastro: o plano ou a forma inativados
+       (ou o plano tirado da loja) depois da gravação não impedem quem só manda o bloco de volta de salvar o rascunho;
+       o Movimentar confere tudo de novo e recusa nos campos do bloco. A soma das parcelas **não** é conferida no rascunho
+       (o total muda com os itens); o desmarcado grava tudo nulo. **Permissão**: mudar o bloco (criar com ele marcado
+       ou alterar o que está gravado) pede **`contas_pagar.criar`** além da do recebimento (403 `SEM_PERMISSAO` no campo
+       `financeiro`); quem não tem pode salvar o rascunho mandando o bloco gravado como está, e o **Movimentar** de quem
+       só tem `recebimentos.movimentar` gera a conta que o rascunho já trazia (a decisão foi de quem o gravou).
+     - **Movimentar** com o bloco marcado: na mesma transação, depois de ler os itens (o rascunho sem item recusa
+       antes) e antes de conferi-los e de lançar o estoque, `gerarContaEntrada` (com um item inválido e a soma
+       divergente ao mesmo tempo, o erro que volta é o da soma; a transação desfaz tudo nos dois casos): de 1 a 60 parcelas, a soma igual ao total geral (422 `REGRA_NEGOCIO` no campo
+       `financeiro.parcelas`, `detalhes.codigo = SOMA_PARCELAS_DIVERGENTE`, e nada se move), o plano e a forma
+       conferidos de novo (podem ter mudado depois do rascunho) e a conta a pagar do fornecedor pelo núcleo
+       (`criarConta`): origem `recebimento`, `origem_id` = o recebimento, descrição "Recebimento Nº N", documento = o Cód.
+       remessa, data de lançamento = a do recebimento, competência = o mês dela, as parcelas com o código de
+       barras/PIX. A chave de idempotência do núcleo é o documento (repetir com o mesmo conteúdo devolve a mesma conta;
+       com outro, 409 `FINANCEIRO_DIVERGENTE`). O `conta_financeira_id` é gravado no mesmo UPDATE do status; a auditoria
+       do movimentar diz "conta a pagar N gerada", e a conta tem a sua `criar`.
+     - **Estornar**: antes do estoque, `estornarContaEntrada` trava a conta e as parcelas (a ordem do núcleo: a conta,
+       depois as parcelas por id; o estorno do recebimento já tinha a trava 7300001 e a linha do documento antes):
+       a parcela **renegociada** recusa (422 `PARCELA_RENEGOCIADA`, "desfaça a renegociação antes"), a com **baixa
+       válida** (inclusive parcial) recusa (422 `FINANCEIRO_COM_BAIXA`, "A conta a pagar N do recebimento Nº X tem
+       parcela paga: estorne a baixa antes de estornar o documento."); sem nenhuma das duas, as parcelas em aberto são
+       canceladas pelo `cancelarConta` com o motivo "Estorno do recebimento Nº X: <motivo>" (a auditoria `cancelar` na
+       conta), e a auditoria do estorno diz quantas foram canceladas. O `conta_financeira_id` fica (o histórico aponta a
+       conta cancelada).
+     - **`POST /recebimentos/:id/gerar-financeiro`** (F4-Q7 = D300 (A): o documento movimentado antes da Fase 4, ou sem
+       o bloco, ganha a conta à mão): `recebimentos.ver` + `contas_pagar.criar`, com a trava 7300001 e a linha do
+       documento; o corpo é `gerarFinanceiroEntradaSchema` (`versao?`, plano, forma e 1 a 60 parcelas). Só o
+       **movimentado** (o rascunho e o estornado: 422, cada um com a sua mensagem); o mesmo bloco de novo devolve o
+       detalhe sem outra conta (200; comparado com o gravado **antes** de reconferir o plano e a forma, para o clique
+       repetido não virar 422 com o plano inativado depois), outro bloco com a conta já gerada é 409
+       `FINANCEIRO_DIVERGENTE`. Grava o bloco e o `conta_financeira_id` no documento (o trigger deixa) e a auditoria
+       `editar` do recebimento ("conta a pagar N gerada depois de movimentado (K parcela(s))").
+     - **A conta toda cancelada à mão** (Contas a pagar › cancelar cada parcela, que a origem `recebimento` aceita, ERP
+       14.2): os valores da conta do documento não se editam, e o cancelamento é o caminho natural para desfazer uma
+       grade errada. A regra escolhida: a conta sem nenhuma parcela fora da Cancelada conta como **"sem conta"**. O
+       detalhe a marca `cancelada` (o ERP mostra "Cancelada" e o botão "Gerar financeiro" de novo), e o
+       `gerar-financeiro` trava a conta e as parcelas (`contaEntradaCancelada`), confere o pedido e **exclui
+       logicamente** a cancelada pelo núcleo (`excluirConta` com `peloDocumento`, a auditoria `excluir` na conta: só o
+       documento exclui a conta de origem `recebimento`/`nota_entrada`; pelo ERP continua 422 `ORIGEM_COM_DOCUMENTO`),
+       o que solta a chave de idempotência (origem, documento) antes de criar a nova; a auditoria do recebimento diz "no
+       lugar da conta toda cancelada". Cancelar só parte das parcelas mantém a conta (o pedido diferente é 409). A
+       outra saída (recusar o cancelamento manual dessas origens) obrigaria a estornar o documento inteiro, estoque e
+       custo, para corrigir só o financeiro.
+     - Testes: `test/integracao/recebimento-financeiro.test.ts` (fornecedor e valores inventados): o "pronto" do plano
+       (R$ 1.200,00 em 3 parcelas com o plano padrão e a forma PIX viram três parcelas em Contas a pagar, o movimentar
+       repetido não duplica e o estorno cancela as três com o motivo); o recebimento sem financeiro; a soma divergente
+       e o bloco sem parcelas recusados sem mover o estoque; o plano de receita, a forma de consumo interno e as 61
+       parcelas recusados; o plano de **passivo** recusado no rascunho e no gerar depois; o estorno com parcela paga
+       recusado e aceito depois do estorno da baixa, com a baixa **parcial** (`FINANCEIRO_COM_BAIXA`) e com a parcela
+       **renegociada** (`PARCELA_RENEGOCIADA`, sem mexer no estoque nem nas parcelas novas, e aceito depois de desfeita
+       a renegociação); o gerar depois de movimentado (rascunho, soma, permissão, repetição, divergência, estorno,
+       estornado) e a auditoria `editar` dele; a auditoria do movimentar com a conta; a repetição e o PUT do estoquista
+       com o plano inativado depois (200, e o Movimentar recusando); a conta toda cancelada (o 409 com parte cancelada,
+       `cancelada` no detalhe, a nova no lugar, a exclusão auditada, a repetição e o estorno) e a exclusão pelo ERP
+       recusada; as permissões do bloco; e o razão do banco conferido (`conferirRazaoDoBanco`).
+
+321. **A NF-e de fornecedor: as duplicatas viram a conta a pagar** (Fase 4, F4-B14; ERP 13.4; MD 3.8.2; F4-Q7 = D300
+     (A); F4-Q8 = D301 (A); plano da Fase 4 › F4-B14). Sem migração: as colunas `gerar_financeiro`,
+     `financeiro_plano_contas_id`, `financeiro_forma_pagamento_id`, `financeiro_parcelas` e `conta_financeira_id` de
+     `notas_entrada` já existiam (F4-B1), e o `tg_notas_entrada_imutavel` deixa mudar só elas depois de movimentada. O
+     `Esquema.g.cs` não muda e o PDV instalado não é afetado (nenhuma rota do caixa mudou; a origem `nota_entrada` não
+     desce). A conta é a do F4-B13 (`entradas/financeiro-entrada.ts`, generalizado), e o que é só da nota fica em
+     `entradas/financeiro-nfe.ts`.
+     - **O parser** lê `cobr/fat` (`nFat`, `vOrig`, `vDesc`, `vLiq`: `FaturaNfeLida` em `NfeLida.fatura`); a fatura com
+       valor inválido vira `null` sem recusar a nota (ela não é obrigatória no XML). **Sem coluna nova**: a fatura é relida
+       do XML guardado (pela `arquivos.chave_armazenamento`) quando é preciso (o detalhe, o Movimentar com o bloco
+       marcado e o "Gerar financeiro"); as notas importadas antes do F4-B14 ganham a fatura igual. No detalhe
+       (`lerFaturaNota`), o erro do armazenamento não derruba a tela (`faturaLida: false` e a referência no total da
+       nota, com um `warn` no log). No Movimentar e no "Gerar financeiro" a leitura é **antes da transação**
+       (`lerFaturaAntesDaTrava`, numa `consulta` e fora da `fn_trava_versao()`): baixar o objeto (rede, com o tempo de
+       inatividade e as novas tentativas do SDK) e analisar o XML com a 7300001 presa parariam o push dos caixas e as
+       gravações do ERP da empresa. O XML da nota não muda (`xml_arquivo_id` fora das colunas liberadas do
+       `tg_notas_entrada_xml_imutavel`; a chave é endereçada pelo conteúdo), então a leitura de antes vale lá dentro. A
+       falha não recusa antes: só quando a conta vai nascer (`faturaOuRecusa`) a rota devolve 503 `SISTEMA_OCUPADO`
+       com `detalhes.codigo = XML_INDISPONIVEL` ("O XML guardado da NF-e não pôde ser lido agora…", `Retry-After: 5`),
+       e a transação desfaz sem lançar estoque nem conta; a nota sem conta a gerar movimenta sem o XML.
+     - **A grade nasce das duplicatas, preguiçosa**: `financeiro_parcelas` **NULL** na nota aberta (pendente, pronta ou
+       ignorada) é a grade **sugerida** (`financeiroSugeridoNota`): "Gerar financeiro" marcado quando há duplicata, o
+       plano "Compra de mercadorias", sem forma, uma parcela por duplicata (vencimento, valor e o `nDup` em
+       `documento`); a duplicata de **valor zero** (o parser e a tabela aceitam `vDup` 0.00) fica fora da grade (a
+       parcela zerada não entra na conta: o check do banco daria o 422 genérico sem dizer qual), e só com as zeradas a
+       grade nasce desmarcada. A lista **`'[]'`** gravada é "desmarcado de propósito" (a sugestão não volta); a lista cheia, a
+       grade editada. O Movimentar grava o bloco que usou (sugerido ou não). A nota **movimentada antes do F4-B14** (NULL e
+       fora de aberta) não ganha nada sozinha (F4-Q7): o detalhe mostra "sem conta" e o "Gerar financeiro". As
+       duplicatas (`notas_entrada_duplicatas`) ficam como a cópia imutável do XML.
+     - **Contrato** (`packages/shared/src/notas-entrada.ts`): `financeiroNotaEntradaSchema` (o `PUT`: `versao`, `gerar`,
+       plano, forma e até `PARCELAS_MAXIMO_NOTA_ENTRADA` = 120 parcelas de `{vencimento?, valor, codigoBarrasPix?,
+       documento?}`: o vencimento **pode faltar** até o Movimentar; marcado pede ao menos uma parcela, 422 no campo
+       `parcelas`), `gerarFinanceiroNotaSchema` (o gerar depois, com
+       `confirmarDivergencia`), `confirmarDivergencia` no `movimentarNotaEntradaSchema` (padrão `false`),
+       `referenciaFinanceiroNota` (o `vLiq` da fatura; sem ele, o `vNF`), `conferirParcelasNota` (nenhuma parcela, o
+       vencimento que falta, a parcela zerada e a soma contra a referência, com as mensagens que a API e o ERP mostram
+       e o `motivo` de cada uma), `vencimentoSugeridoNota` (a
+       emissão no fuso da loja + 30 dias) e `FinanceiroNotaEntradaDetalhe` (o `FinanceiroEntradaDetalhe` com `sugerido`,
+       `fatura`, `faturaLida`, `referencia` e `vencimentoSugerido`; a parcela do detalhe ganhou `documento` e o
+       `vencimento` nulo).
+     - **`PUT /notas-entrada/:id/financeiro`** (`notas_entrada.importar`; só a pendente e a pronta, a ignorada pede
+       "reabra a nota", a movimentada aponta o "Gerar financeiro"): confere o bloco como o do recebimento
+       (`conferirFinanceiroEntrada`: o plano vazio é o padrão, só de despesa, a forma viva), pede **`contas_pagar.criar`**
+       para mudar o bloco **em vigor** (o gravado ou o sugerido: mandar o mesmo de volta passa sem ela, e também **só
+       completar o vencimento que falta**, `soCompletaVencimentos`: o mesmo bloco marcado, com o mesmo plano, a mesma
+       forma e as mesmas parcelas, e a data informada só onde ela era nula. É o impacto da D301 (A), "o estoquista
+       confere o boleto do fornecedor e completa a data na tela": o perfil Estoquista tem `notas_entrada.*` e não
+       `contas_pagar.criar`, e sem isso a nota com duplicata sem `dVenc` ficaria parada até um Gerente abri-la; mudar
+       valor, parcela, plano ou forma, ou desmarcar, continua pedindo a permissão), grava as colunas
+       e a auditoria `editar` ("Financeiro da NF-e Nº N gravado: K parcela(s)" ou "desmarcado"); o mesmo bloco já
+       gravado não grava nem audita de novo.
+     - **Movimentar**: com o bloco em vigor marcado, depois de conferir os itens e antes do estoque, `gerarContaEntrada`
+       com `{maximo: 120, referencia, aceitarDivergencia}`: a parcela sem vencimento recusa (422 `REGRA_NEGOCIO`,
+       `detalhes.codigo = PARCELA_SEM_VENCIMENTO`, as posições em `detalhes.parcelas`, no campo `financeiro.parcelas`;
+       a zerada, `PARCELA_SEM_VALOR` com as posições; nenhuma parcela, 422 `VALIDACAO` com `SEM_PARCELAS`, cada código o
+       motivo verdadeiro); a
+       soma diferente da referência sem `confirmarDivergencia` é 422 `SOMA_PARCELAS_DIVERGENTE` **no campo
+       `confirmarDivergencia`** (o do recebimento fica em `financeiro.parcelas`), com `detalhes {soma, referencia,
+       origem_referencia, diferenca}`; confirmada, a conta fica com a **soma das parcelas** e a auditoria do movimentar
+       registra a divergência ("soma das parcelas R$ X diferente do líquido da fatura (R$ Y), confirmada"). Movimentar
+       aplica o bloco em vigor **sem** pedir `contas_pagar.criar` (a decisão foi de quem gravou, ou a sugestão do XML).
+       A conta: origem `nota_entrada`, `origem_item = ''` (uma por nota), descrição "NF-e Nº N", documento = o número da
+       nota, data de lançamento = a emissão no fuso da loja, competência = o mês dela, e cada parcela com a observação
+       "Duplicata <nDup>" quando tem o número.
+     - **Estornar** e **`POST /notas-entrada/:id/gerar-financeiro`** (`notas_entrada.ver` + `contas_pagar.criar`, só a
+       movimentada; a aberta e a estornada: 422) como no recebimento (decisão 320): a parcela paga ou renegociada recusa o
+       estorno, as em aberto são canceladas com "Estorno da NF-e Nº N: <motivo>"; o gerar depois é idempotente (o mesmo
+       bloco devolve a mesma conta, outro é 409 `FINANCEIRO_DIVERGENTE`), substitui a conta toda cancelada, confere a soma
+       com a mesma confirmação e audita `editar`. `estornarContaEntrada` passou a receber a frase com o artigo ("do
+       recebimento Nº 12", "da NF-e Nº 345"): o texto do recebimento não mudou.
+     - Sem pergunta nova ao dono: F4-Q7 e F4-Q8 já estavam decididas (A).
+     - Testes: `test/integracao/notas-entrada-financeiro.test.ts` (o critério de pronto: a fixture das três duplicatas
+       vira uma conta com três parcelas e os vencimentos do XML, a repetição sem outra conta e o estorno que as cancela;
+       a grade editada gravada antes do Movimentar com as duplicatas intactas, a permissão e o bloco igual sem auditoria;
+       a duplicata sem `dVenc` recusada até a data, que o Estoquista completa sem `contas_pagar.criar` (e não muda o
+       valor nem desmarca) e movimenta; a duplicata zerada fora da grade; a nota sem `cobr` sem conta e com a condição
+       manual; a soma diferente do líquido da fatura e, sem `fat`, do total da nota, com a confirmação; o estorno com
+       parcela paga; o gerar depois com a repetição e o 409, e no lugar da conta toda cancelada (a antiga excluída, a
+       coluna e a auditoria); a nota de antes do F4-B14 sem nada sozinha; a leitura do XML sem a 7300001 presa (o
+       `ler` do armazenamento confere o `pg_locks`) e o armazenamento fora do ar (o detalhe com `faturaLida: false`, o
+       Movimentar 503 sem movimento nem conta); as recusas da gravação, com a marcada sem parcela; o razão conferido),
+       `xml/parser.spec.ts` (a fatura) e `notas-entrada.spec.ts` do shared (a referência, a conferência e os contratos).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

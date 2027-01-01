@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   alterarDestinoNotaEntradaSchema,
+  conferirParcelasNota,
   conferirTotaisNfe,
+  financeiroNotaEntradaSchema,
+  gerarFinanceiroNotaSchema,
+  PARCELAS_MAXIMO_NOTA_ENTRADA,
+  referenciaFinanceiroNota,
+  vencimentoSugeridoNota,
   custoEntradaItemNfeTexto,
   estornarNotaEntradaSchema,
   fatorPelasQuantidadesNfe,
@@ -358,10 +364,14 @@ describe('movimentar e estornar a NF-e (F2-B21)', () => {
   });
 
   it('contratos: a resposta do preço de custo e o estorno com motivo e a lista confirmada', () => {
-    expect(movimentarNotaEntradaSchema.parse({})).toEqual({ atualizarPrecoCusto: null });
+    expect(movimentarNotaEntradaSchema.parse({})).toEqual({
+      atualizarPrecoCusto: null,
+      confirmarDivergencia: false,
+    });
     expect(movimentarNotaEntradaSchema.parse({ versao: 3, atualizarPrecoCusto: true })).toEqual({
       versao: 3,
       atualizarPrecoCusto: true,
+      confirmarDivergencia: false,
     });
     expect(estornarNotaEntradaSchema.safeParse({ motivo: ' ' }).success).toBe(false);
     expect(estornarNotaEntradaSchema.parse({ motivo: 'Devolvida' })).toEqual({
@@ -371,5 +381,122 @@ describe('movimentar e estornar a NF-e (F2-B21)', () => {
     expect(
       estornarNotaEntradaSchema.safeParse({ motivo: 'Devolvida', confirmarNegativo: true }).success,
     ).toBe(false);
+  });
+});
+
+describe('o financeiro da NF-e (F4-B14; F4-Q8 = D301 (A))', () => {
+  const fatura = (valorLiquido: string | null) => ({
+    numero: '1',
+    valorOriginal: '100.00',
+    valorDesconto: '0.00',
+    valorLiquido,
+  });
+
+  it('a referência é o líquido da fatura; sem ele, o total da nota', () => {
+    expect(referenciaFinanceiroNota('100', fatura('90'))).toEqual({
+      valor: '90.00',
+      origem: 'fatura',
+      rotulo: 'o líquido da fatura',
+    });
+    expect(referenciaFinanceiroNota('100', fatura(null))).toMatchObject({ valor: '100.00', origem: 'nota' });
+    expect(referenciaFinanceiroNota('100', null)).toMatchObject({ valor: '100.00', origem: 'nota' });
+  });
+
+  it('a parcela sem vencimento impede; a soma diferente só pede a confirmação, com a diferença', () => {
+    const ref = referenciaFinanceiroNota('300.00', null);
+    const tres = [
+      { vencimento: '2026-11-01', valor: '100.00' },
+      { vencimento: null, valor: '100.00' },
+      { vencimento: null, valor: '100.00' },
+    ];
+    const c = conferirParcelasNota(tres, ref);
+    expect(c.semVencimento).toEqual([2, 3]);
+    expect(c.problema).toBe('Informe o vencimento das parcelas 2 e 3 (a duplicata veio sem a data no XML).');
+    expect(c.divergencia).toBeNull();
+    expect(conferirParcelasNota([tres[0]!, tres[1]!], ref)).toMatchObject({
+      semVencimento: [2],
+      soma: '200.00',
+      diferenca: '100.00',
+    });
+    const falta = conferirParcelasNota([{ vencimento: '2026-11-01', valor: '0.1' }], {
+      ...ref,
+      valor: '0.30',
+    });
+    expect(falta.problema).toBeNull();
+    expect(falta.divergencia).toMatch(/A soma das parcelas \(R\$\s?0,10\) é diferente do total da nota/);
+    expect(falta.divergencia).toMatch(/faltam R\$\s?0,20/);
+    const sobra = conferirParcelasNota([{ vencimento: '2026-11-01', valor: '350' }], ref);
+    expect(sobra.diferenca).toBe('-50.00');
+    expect(sobra.divergencia).toMatch(/sobram R\$\s?50,00/);
+    // 0,1 + 0,2 = 0,3 em decimal: bate.
+    expect(
+      conferirParcelasNota(
+        [
+          { vencimento: '2026-11-01', valor: '0.1' },
+          { vencimento: '2026-12-01', valor: '0.2' },
+        ],
+        { ...ref, valor: '0.30' },
+      ),
+    ).toMatchObject({ problema: null, divergencia: null, diferenca: '0.00' });
+    expect(conferirParcelasNota([], ref)).toMatchObject({
+      problema: 'Informe as parcelas do financeiro.',
+      motivo: 'sem_parcelas',
+      semVencimento: [],
+    });
+  });
+
+  it('a parcela de valor zero é recusada com as posições (o motivo próprio, não o do vencimento)', () => {
+    const ref = referenciaFinanceiroNota('100.00', null);
+    const c = conferirParcelasNota(
+      [
+        { vencimento: '2026-11-01', valor: '100.00' },
+        { vencimento: '2026-12-01', valor: '0.00' },
+        { vencimento: '2027-01-01', valor: '0' },
+      ],
+      ref,
+    );
+    expect(c).toMatchObject({ motivo: 'sem_valor', semValor: [2, 3], semVencimento: [] });
+    expect(c.problema).toBe(
+      'O valor das parcelas 2 e 3 precisa ser maior que zero: tire a parcela zerada ou corrija o valor.',
+    );
+    // Sem vencimento e zerada: o vencimento vem antes.
+    expect(conferirParcelasNota([{ vencimento: null, valor: '0' }], ref)).toMatchObject({
+      motivo: 'sem_vencimento',
+      semVencimento: [1],
+      semValor: [1],
+    });
+  });
+
+  it('o vencimento sugerido é a emissão + 30 dias', () => {
+    expect(vencimentoSugeridoNota('2026-12-15')).toBe('2027-01-14');
+  });
+
+  it('a grade gravada aceita o vencimento vazio e de 1 a 120 parcelas marcada; o "Gerar financeiro" depois pede ao menos uma', () => {
+    const parcela = { vencimento: '', valor: '10', documento: '001' };
+    expect(financeiroNotaEntradaSchema.parse({ versao: 1, gerar: true, parcelas: [parcela] })).toMatchObject({
+      gerar: true,
+      planoContasId: null,
+      parcelas: [{ vencimento: null, valor: '10.00', codigoBarrasPix: null, documento: '001' }],
+    });
+    expect(PARCELAS_MAXIMO_NOTA_ENTRADA).toBe(120);
+    const muitas = Array.from({ length: 121 }, () => parcela);
+    expect(financeiroNotaEntradaSchema.safeParse({ versao: 1, gerar: true, parcelas: muitas }).success).toBe(
+      false,
+    );
+    // Marcada sem parcela nenhuma: recusada no campo `parcelas` (com a versão certa, o motivo é só a lista vazia).
+    const vazia = financeiroNotaEntradaSchema.safeParse({ versao: 1, gerar: true, parcelas: [] });
+    expect(vazia.success).toBe(false);
+    expect(vazia.error?.issues.map((i) => i.path.join('.'))).toEqual(['parcelas']);
+    // Desmarcada, a lista vazia (ou ausente) passa.
+    expect(financeiroNotaEntradaSchema.parse({ versao: 1, gerar: false })).toMatchObject({
+      gerar: false,
+      parcelas: [],
+    });
+    // Sem a versão, recusada pela versão.
+    const semVersao = financeiroNotaEntradaSchema.safeParse({ gerar: false });
+    expect(semVersao.error?.issues.map((i) => i.path.join('.'))).toEqual(['versao']);
+    expect(gerarFinanceiroNotaSchema.safeParse({ parcelas: [] }).success).toBe(false);
+    expect(gerarFinanceiroNotaSchema.parse({ parcelas: [parcela] }).confirmarDivergencia).toBe(false);
+    expect(movimentarNotaEntradaSchema.parse({}).confirmarDivergencia).toBe(false);
   });
 });

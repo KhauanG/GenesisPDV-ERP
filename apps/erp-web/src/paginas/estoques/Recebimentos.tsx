@@ -46,6 +46,7 @@ import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
 import {
   IconArrowBackUp,
+  IconCash,
   IconCircleCheck,
   IconInfoCircle,
   IconPackageImport,
@@ -73,6 +74,16 @@ import { useLojaContexto } from '../../layout/lojaContexto';
 import { errosDaApi, errosDoZod } from '../../util/erros';
 import { formatarData, formatarDataHora } from '../../util/formato';
 import { NaoEncontrado } from '../Erros';
+import {
+  BlocoFinanceiroEntrada,
+  financeiroDoDetalhe,
+  financeiroParaCorpo,
+  financeiroVazio,
+  ModalGerarFinanceiro,
+  problemaFinanceiro,
+  ResumoFinanceiroEntrada,
+  type ValoresFinanceiroEntrada,
+} from './FinanceiroEntrada';
 import {
   ConfirmacaoNegativoEstorno,
   PerguntaPrecoCusto,
@@ -237,6 +248,8 @@ interface Valores extends Record<string, unknown> {
   valorDesconto: string;
   valorOutrasDespesas: string;
   observacoes: string;
+  /** "Gerar financeiro?" (F4-B13). */
+  financeiro: ValoresFinanceiroEntrada;
   itens: LinhaRecebimento[];
 }
 
@@ -255,7 +268,10 @@ interface PerguntaPreco {
  * quantidade, preço de compra, rateio e custo final como a movimentação vai gravar, markup ⇄ preço de venda sobre a
  * base de `produtos.custo_base_margem` com a pergunta geral/loja/não, lote e validade quando o produto pede ou tem
  * lote). "Cadastrar novo produto" abre o cadastro rápido. Salvar (rascunho), "Salvar e movimentar" (com a pergunta do
- * preço de custo, D49), Estornar com motivo e o espelho impresso pelo navegador. "Gerar financeiro" fica para a Fase 4.
+ * preço de custo, D49), Estornar com motivo e o espelho impresso pelo navegador. O "Gerar financeiro?" (Fase 4, F4-B13;
+ * decisão 146) fica abaixo do cabeçalho: gravado com o rascunho (mexer nele pede "Contas a pagar: Criar"), vira a conta a
+ * pagar no "Salvar e movimentar" (que espera a soma das parcelas fechar com o total geral); o movimentado mostra a conta
+ * gerada, e o movimentado sem conta tem o botão "Gerar financeiro" (F4-Q7 = D300 (A)).
  */
 export function FormularioRecebimento() {
   const { id } = useParams();
@@ -279,6 +295,7 @@ export function FormularioRecebimento() {
     produtos: PrecoCustoAAtualizar[];
   } | null>(null);
   const [cadastrando, setCadastrando] = useState(false);
+  const [gerandoFinanceiro, setGerandoFinanceiro] = useState(false);
 
   const lojaInicial =
     lojaContexto ??
@@ -299,6 +316,7 @@ export function FormularioRecebimento() {
       valorDesconto: '',
       valorOutrasDespesas: '',
       observacoes: '',
+      financeiro: financeiroVazio(),
       itens: [novaLinhaRecebimento()],
     },
   });
@@ -351,6 +369,7 @@ export function FormularioRecebimento() {
       valorDesconto: paraTela(r.valorDesconto, 2),
       valorOutrasDespesas: paraTela(r.valorOutrasDespesas, 2),
       observacoes: r.observacoes ?? '',
+      financeiro: financeiroDoDetalhe(r.financeiro),
       itens: [
         ...r.itens.map((i): LinhaRecebimento => ({
           chave: i.id,
@@ -426,6 +445,7 @@ export function FormularioRecebimento() {
       valorDesconto: x.valorDesconto,
       valorOutrasDespesas: x.valorOutrasDespesas,
       observacoes: x.observacoes,
+      financeiro: financeiroParaCorpo(x.financeiro),
       itens: x.itens.filter((l) => !linhaVazia(l)).map((l) => itemParaApi(l, pmDe(l), podeAlterarPreco)),
     };
   }
@@ -944,7 +964,13 @@ export function FormularioRecebimento() {
         versao: d.versao,
         atualizarPrecoCusto,
       });
-      depoisDaAcao(m, 'Recebimento movimentado: estoque atualizado');
+      depoisDaAcao(
+        m,
+        m.financeiro.conta
+          ? `Recebimento movimentado: estoque atualizado e conta a pagar Nº ${m.financeiro.conta.codigo} gerada`
+          : 'Recebimento movimentado: estoque atualizado',
+      );
+      if (m.financeiro.conta) void queryClient.invalidateQueries({ queryKey: ['listagem', 'contas_pagar'] });
     } catch (e) {
       const produtos = precosCustoDoErro(e);
       if (produtos) setPerguntaCusto({ detalhe: d, produtos });
@@ -957,13 +983,21 @@ export function FormularioRecebimento() {
   const salvarEMovimentar = () => {
     setMostrarErros(true);
     if (!dadosProntos()) return;
+    // A grade do financeiro que não fecha com o total geral não movimenta (a API recusaria igual).
+    const problema = problemaFinanceiro(form.getValues().financeiro, totais.valorTotal);
+    if (problema) {
+      setErroAcao(problema);
+      return;
+    }
+    const comFinanceiro = form.getValues().financeiro.gerar;
     comPrecosRespondidos(() =>
       modals.openConfirmModal({
         title: 'Salvar e movimentar',
         children: (
           <Text size="sm">
-            O estoque recebe os itens agora, com o custo final de cada um. Depois de movimentado, o
-            recebimento não muda mais (só se estorna).
+            O estoque recebe os itens agora, com o custo final de cada um
+            {comFinanceiro ? ', e a conta a pagar do fornecedor é lançada com as parcelas do financeiro' : ''}
+            . Depois de movimentado, o recebimento não muda mais (só se estorna).
           </Text>
         ),
         labels: { confirm: 'Movimentar', cancel: 'Cancelar' },
@@ -1014,6 +1048,24 @@ export function FormularioRecebimento() {
     }
   }
 
+  /** "Gerar financeiro" do movimentado sem conta: devolve o erro para o modal (ou `null` com a conta gerada). */
+  async function gerarFinanceiroDepois(corpo: Record<string, unknown>) {
+    try {
+      const d = await apiErp.post<RecebimentoDetalhe>(`/recebimentos/${segmento(id)}/gerar-financeiro`, {
+        versao: r!.versao,
+        ...corpo,
+      });
+      setGerandoFinanceiro(false);
+      depoisDaAcao(d, `Conta a pagar Nº ${d.financeiro.conta?.codigo ?? ''} gerada`);
+      void queryClient.invalidateQueries({ queryKey: ['listagem', 'contas_pagar'] });
+      return null;
+    } catch (e) {
+      return e instanceof ErroRequisicao
+        ? { mensagem: e.message, ...(e.campos ? { campos: errosDaApi(e.campos) } : {}) }
+        : { mensagem: (e as Error).message };
+    }
+  }
+
   function fecharEstorno() {
     setEstornando(false);
     negativo.limpar();
@@ -1054,6 +1106,19 @@ export function FormularioRecebimento() {
           </Button>
         </Tooltip>
       )}
+      {/* Sem conta, ou com a conta toda cancelada à mão em Contas a pagar (a nova toma o lugar dela). */}
+      {status === 'movimentado' &&
+        r &&
+        (!r.financeiro.conta || r.financeiro.conta.cancelada) &&
+        pode('contas_pagar.criar') && (
+          <Button
+            variant="default"
+            leftSection={<IconCash size={16} />}
+            onClick={() => setGerandoFinanceiro(true)}
+          >
+            Gerar financeiro
+          </Button>
+        )}
       {status === 'movimentado' && pode('recebimentos.estornar') && (
         <Button
           variant="default"
@@ -1237,7 +1302,23 @@ export function FormularioRecebimento() {
                     />
                   </Grid.Col>
                 </Grid>
-                {/* "Gerar financeiro?" (ERP 13.3) fica escondido até a Fase 4 (contas a pagar). */}
+                {/* "Gerar financeiro?" (ERP 13.3; F4-B13): no rascunho, o bloco; no movimentado, a conta gerada. */}
+                {rascunho && (pode('contas_pagar.criar') || v.financeiro.gerar) && (
+                  <BlocoFinanceiroEntrada
+                    valor={v.financeiro}
+                    aoMudar={(f) => form.setFieldValue('financeiro', f)}
+                    totalGeral={totais.valorTotal}
+                    lojaId={v.lojaId}
+                    hoje={hojeNoFuso()}
+                    somenteLeitura={somenteLeitura || !pode('contas_pagar.criar')}
+                    gravado={r?.financeiro}
+                    mostrarErros={mostrarErros}
+                    erros={form.errors}
+                  />
+                )}
+                {r && !rascunho && (r.financeiro.conta || status === 'movimentado') && (
+                  <ResumoFinanceiroEntrada financeiro={r.financeiro} estornado={status === 'estornado'} />
+                )}
                 {!somenteLeitura && pode('produtos.criar') && (
                   <Group justify="flex-end">
                     <Button
@@ -1340,6 +1421,17 @@ export function FormularioRecebimento() {
           void movimentar(d, atualizar);
         }}
       />
+      {r && status === 'movimentado' && (
+        <ModalGerarFinanceiro
+          aberto={gerandoFinanceiro}
+          aoFechar={() => setGerandoFinanceiro(false)}
+          totalGeral={r.valorTotal}
+          lojaId={r.lojaId}
+          hoje={hojeNoFuso()}
+          contaCancelada={r.financeiro.conta?.cancelada ? r.financeiro.conta.codigo : null}
+          aoGerar={gerarFinanceiroDepois}
+        />
+      )}
       <Modal opened={estornando} onClose={fecharEstorno} title="Estornar recebimento">
         {negativo.negativos ? (
           <ConfirmacaoNegativoEstorno
@@ -1355,6 +1447,9 @@ export function FormularioRecebimento() {
               O estorno tira do estoque o que o recebimento lançou (o mesmo lote). Se a mercadoria já tiver
               sido vendida e o saldo ficar negativo, é recusado (salvo Master ou "Permite saldo negativo no
               ERP", que confirmam vendo a lista). O preço de venda e o preço de custo não voltam.
+              {r?.financeiro.conta &&
+                !r.financeiro.conta.cancelada &&
+                ` As parcelas em aberto da conta a pagar Nº ${r.financeiro.conta.codigo} são canceladas; com parcela paga, estorne a baixa antes.`}
             </Text>
             <List size="sm">
               <List.Item>

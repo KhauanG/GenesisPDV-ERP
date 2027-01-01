@@ -2715,8 +2715,11 @@ movimentação muda nos cadastros que descem (`saldos_estoque`, `saldos_lote`, `
   `ix_recebimentos_estoque_id_data_recebimento` e um índice por FK; `ck_recebimentos_status`;
   `ck_recebimentos_movimentacao` (`(status = 'rascunho') = (movimentado_em is null) and (status = 'estornado') =
   (estornado_em is not null)`); `ck_recebimentos_valores` (todos ≥ 0); `ck_recebimentos_financeiro`
-  (`not gerar_financeiro or financeiro_plano_contas_id is not null`). As colunas `financeiro_*` ficam gravadas e sem
-  uso até o "Gerar financeiro" (F4-B13). Imutável fora de `rascunho` (`tg_recebimentos_imutavel`, liberadas as colunas
+  (`not gerar_financeiro or financeiro_plano_contas_id is not null`). Desde o F4-B13 (README da API › decisão 320), as colunas
+  `financeiro_*` são o bloco "Gerar financeiro?" gravado com o rascunho (o plano vazio vira o `compra_mercadorias`; o
+  `financeiro_parcelas` é `[{numero, vencimento, valor, codigo_barras_pix}]`), o Movimentar gera a conta a pagar
+  (origem `recebimento`) e grava o `conta_financeira_id`, e o estorno cancela as parcelas em aberto (recusado com
+  parcela paga ou renegociada). Imutável fora de `rascunho` (`tg_recebimentos_imutavel`, liberadas as colunas
   de estorno: `status`, `estornado_em`, `estornado_por_id`, `motivo_estorno`, e desde a 0036 o `gerar_financeiro`, os
   `financeiro_*` e o `conta_financeira_id`, F4-B1b); o `estornado` é o fim, nada muda depois dele
   (`tg_recebimentos_estornado_final`, desde a migração 0024).
@@ -2829,10 +2832,10 @@ vínculo fornecedor + `cProd` é aprendido em `produtos_fornecedores` (3.6.10). 
 | `status` | `varchar(14)` | não | `'pendente'` | `pendente`, `pronta`, `movimentada`, `estornada`, `ignorada` |
 | `motivo_ignorada` | `varchar(255)` | sim | — | |
 | `movimentada_por_id`, `estornada_em`, `estornada_por_id`, `motivo_estorno` | | sim | — | |
-| `gerar_financeiro` | `boolean` | não | `false` | Sem uso até o F4-B14 (como no recebimento); com ele marcado, o plano de contas é obrigatório |
+| `gerar_financeiro` | `boolean` | não | `false` | A aba Financeiro da NF-e (F4-B14): com ele marcado, o plano de contas é obrigatório e o Movimentar gera a conta a pagar (origem `nota_entrada`, `origem_item = ''`, uma por nota) |
 | `financeiro_plano_contas_id` | `uuid` | sim | — | → `planos_contas` |
 | `financeiro_forma_pagamento_id` | `uuid` | sim | — | → `formas_pagamento` (desde a 0036, F4-B1) |
-| `financeiro_parcelas` | `jsonb` | sim | — | A grade editável das parcelas até movimentar (o vencimento que falta, o código de barras), como no recebimento; as `notas_entrada_duplicatas` continuam a cópia do XML (desde a 0036, F4-B1) |
+| `financeiro_parcelas` | `jsonb` | sim | — | A grade editável das parcelas até movimentar, `[{numero, vencimento, valor, codigo_barras_pix, documento}]` (o `vencimento` pode ser `null` até o Movimentar: a duplicata sem `dVenc`; o `documento` é o `nDup`); **NULL** na nota aberta = a grade sugerida, que nasce das duplicatas, e `[]` = desmarcado de propósito (F4-B14; README da API › decisão 321); as `notas_entrada_duplicatas` continuam a cópia do XML (desde a 0036, F4-B1) |
 | `conta_financeira_id` | `uuid` | sim | — | → `contas_financeiras` (FK `not valid` desde a 0036, F4-B1b) |
 | `xml_arquivo_id` | `uuid` | não | — | → `arquivos` (categoria `xml_nfe_entrada`) |
 

@@ -1022,6 +1022,12 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
   cards.
 - **Pronto:** a ficha do cliente mostra o fiado, o disponível e o maior atraso; o Dashboard mostra o mês com o atrasado.
 - **Depende de:** F4-B7, F4-B8.
+- **Feito** (README da API › decisão 319, do ERP › decisão 145): as duas rotas em `pessoas/resumo-financeiro.ts` e as
+  abas em `paginas/pessoas/ResumoFinanceiroPessoa.tsx`; o crédito é o das formas de crédito (como no caixa) em todas as
+  lojas, com o atraso no fuso da loja da conta, e as listas seguem as lojas permitidas; o SQL da situação do orçamento
+  passou a `orcamentos/calculo.ts`; o Dashboard ganhou também a chave do cache pelas permissões das contas. **Desvio**:
+  os recebimentos e as NF-e do fornecedor pedem `recebimentos.ver` / `notas_entrada.ver` (o plano não fala de
+  permissão para eles; com só `pessoas.ver`, as compras da loja ficariam abertas).
 
 #### F4-B13 – Recebimento manual com "Gerar financeiro" (ERP 13.3)
 - **Tamanho:** M · **Rigor:** completo (grava e estorna documento)
@@ -1039,6 +1045,19 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
   gerar depois de movimentado; a reaplicação idempotente); `recalcular-saldos` idêntico (o estoque não muda); vitest do bloco.
 - **Pronto:** o recebimento de R$ 1.200,00 em 3 vezes vira três parcelas em Contas a pagar, e o estorno do recebimento as cancela.
 - **Depende de:** F4-B7.
+- **Feito** (README da API › decisão 320, do ERP › decisão 146): a lógica em `apps/api/src/entradas/financeiro-entrada.ts`
+  (conferir o bloco do rascunho, gerar a conta, estornar e o detalhe), pronta para a NF-e do F4-B14; o
+  `entrada.ts` não mudou (o Movimentar e o Estornar do recebimento chamam o financeiro em `recebimentos.ts`). O bloco
+  do ERP ficou em `paginas/estoques/FinanceiroEntrada.tsx` (o `Recebimentos.tsx` o usa), com a grade simples do
+  `GradeParcelas` (vencimento, valor e código) e o gerador de 1 a 60. **Além do texto do plano**: mudar o bloco do
+  rascunho pede `contas_pagar.criar` (como o "Gerar financeiro" depois), para quem só tem a permissão do recebimento
+  não lançar uma conta a pagar; quem só movimenta gera a conta que o rascunho já trazia. O estorno também recusa a
+  parcela **renegociada** ("desfaça a renegociação antes"), que o plano não cita. A conta **toda cancelada** à mão em
+  Contas a pagar (a origem `recebimento` aceita o cancelamento por parcela) conta como "sem conta": o "Gerar
+  financeiro" a exclui pelo documento e gera a nova, para não obrigar a estornar o documento inteiro só para corrigir
+  a grade. O `recalcular-saldos` idêntico do
+  item Testes é o `conferirRazaoDoBanco` (o núcleo do `db:recalcular-saldos`) no fim do teste novo
+  (`test/integracao/recebimento-financeiro.test.ts`).
 
 #### F4-B14 – NF-e de fornecedor: duplicatas viram contas a pagar (ERP 13.4)
 - **Tamanho:** M · **Rigor:** completo (importação de XML, grava e estorna documento)
@@ -1062,6 +1081,24 @@ Ordem: F4-B12 → F4-B13 → F4-B14.
   sem `fat`; a grade editada gravada antes do Movimentar e as duplicatas intactas; uma conta só com três parcelas); o teste com os XMLs reais só na máquina de quem testa (`fixtures/nfe/reais/`, fora do Git); vitest da aba.
 - **Pronto:** "NF-e de fornecedor com duplicatas gera contas a pagar com os vencimentos do XML" (Definição de pronto).
 - **Depende de:** F4-B13.
+- **Feito** (README da API › decisão 321, do ERP › decisão 147): o `financeiro-entrada.ts` do F4-B13 foi
+  generalizado (o vencimento que pode faltar, o número da duplicata, o teto de 120 e a referência com confirmação), e o
+  que é só da nota ficou em `apps/api/src/entradas/financeiro-nfe.ts` (a grade sugerida, a leitura da fatura do XML
+  guardado e o documento da conta); a rota nova `PUT /notas-entrada/:id/financeiro` grava a grade e
+  `POST /notas-entrada/:id/gerar-financeiro` é o gerar depois. A grade **nasce preguiçosa**: `financeiro_parcelas` NULL
+  na nota aberta é a sugerida pelas duplicatas (calculada no detalhe e no Movimentar), `[]` é o desmarcado de propósito,
+  e o Movimentar grava o bloco que usou; a nota movimentada antes do merge não ganha nada (F4-Q7). Sem `cobr`, a caixa
+  nasce desmarcada (ERP 13.4: "padrão Sim se houver duplicatas") e, marcada, começa pela parcela única do F4-B13 (hoje
+  + 30) com o total da nota. O ERP ganhou `paginas/estoques/NotasEntradaFinanceiro.tsx` (a aba e o modal do gerar
+  depois); o endereço antigo `/duplicatas` abre a aba nova. **Além do texto do plano**: mexer na grade pede
+  `contas_pagar.criar` (como no recebimento), menos completar o vencimento que falta (o impacto da D301 (A): o
+  estoquista, que tem `notas_entrada.importar` e não `contas_pagar.criar`, informa a data do boleto), e o Movimentar de
+  quem só movimenta aplica a grade em vigor; a divergência confirmada fica na auditoria do movimentar (e do gerar
+  depois); a duplicata vira a observação "Duplicata N" da parcela, e a duplicata de valor zero fica fora da grade
+  sugerida. A fatura do XML guardado é lida **antes** da transação do Movimentar e do gerar depois (fora da trava
+  7300001 da empresa); sem ela e com a conta a nascer, 503 `XML_INDISPONIVEL` sem lançar nada. O teste com os XMLs reais não foi rodado nesta sessão (não há `fixtures/nfe/reais/` aqui); os inventados
+  ficam em `test/integracao/notas-entrada-financeiro.test.ts`, pelo `variarFixtureNfe` (que ganhou `dup` e `fat`), com o
+  `conferirRazaoDoBanco` no fim.
 
 ### PR-35 – Integração automática das vendas e do caixa
 

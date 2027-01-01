@@ -146,6 +146,13 @@ describe('valores exatos por fixture', () => {
       { sequencia: 1, numero: '001', vencimento: '2026-11-19', valor: '700.00' },
       { sequencia: 2, numero: '002', vencimento: '2026-12-19', valor: '63.77' },
     ]);
+    // A fatura (F4-B14): o líquido é a referência da soma das parcelas do financeiro.
+    expect(n.fatura).toEqual({
+      numero: '12345',
+      valorOriginal: '763.77',
+      valorDesconto: '0.00',
+      valorLiquido: '763.77',
+    });
     expect(n.transporte).toEqual({
       modalidadeFrete: '0',
       transportadoraDocumento: null,
@@ -297,6 +304,55 @@ describe('valores exatos por fixture', () => {
     const n = ler('08-nfce.xml');
     expect(n.modelo).toBe(65);
     expect(n.chave.slice(20, 22)).toBe('65');
+  });
+});
+
+describe('a fatura da cobrança (cobr/fat; F4-B14)', () => {
+  const variar = (alteracoes: Omit<Parameters<typeof variarFixtureNfe>[1], 'nNF' | 'cNF' | 'nProt'>) =>
+    lerXmlNfe(
+      variarFixtureNfe('03-ipi-industria.xml', {
+        nNF: '450099',
+        cNF: '10450099',
+        nProt: '135260000450099',
+        ...alteracoes,
+      }).xml,
+    ).nota;
+
+  it('com desconto na fatura, o líquido; sem fatura ou sem cobrança, nula', () => {
+    const comDesconto = variar({ fat: { vOrig: '735.09', vDesc: '35.09', vLiq: '700.00' } });
+    expect(comDesconto.fatura).toEqual({
+      numero: '450099',
+      valorOriginal: '735.09',
+      valorDesconto: '35.09',
+      valorLiquido: '700.00',
+    });
+    expect(comDesconto.duplicatas).toHaveLength(3);
+    expect(variar({ fat: null }).fatura).toBeNull();
+    const semCobranca = variar({ dup: [] });
+    expect(semCobranca.fatura).toBeNull();
+    expect(semCobranca.duplicatas).toEqual([]);
+  });
+
+  it('a duplicata sem dVenc é lida com o vencimento nulo', () => {
+    const n = variar({
+      dup: [
+        ['001', '2026-11-21', '300.00'],
+        ['002', null, '0'],
+      ],
+    });
+    expect(n.duplicatas).toEqual([
+      { sequencia: 1, numero: '001', vencimento: '2026-11-21', valor: '300.00' },
+      { sequencia: 2, numero: '002', vencimento: null, valor: '435.09' },
+    ]);
+  });
+
+  it('a fatura fora do layout não recusa a nota: fica nula (a soma confere com o total)', () => {
+    const base = fixtureNfe('01-icms-st.xml');
+    const comCasasDemais = base.replace('<vLiq>763.77</vLiq>', '<vLiq>763.777</vLiq>');
+    expect(comCasasDemais).not.toBe(base);
+    const n = lerXmlNfe(comCasasDemais).nota;
+    expect(n.fatura).toBeNull();
+    expect(n.duplicatas).toHaveLength(2);
   });
 });
 

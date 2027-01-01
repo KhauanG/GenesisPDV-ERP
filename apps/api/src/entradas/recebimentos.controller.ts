@@ -7,6 +7,7 @@ import {
   estornarRecebimentoSchema,
   excluirRecebimentoSchema,
   filtroRecebimentosSchema,
+  gerarFinanceiroEntradaSchema,
   limiteDeslocamento,
   movimentarRecebimentoSchema,
   type Pagina,
@@ -29,13 +30,28 @@ import { lerConfiguracao } from '../configuracoes/valores.js';
 import { recebimentos } from '../database/empresa/schema/index.js';
 import { lojaDoEstoque } from '../estoques/acertos.js';
 import { estoqueVisivel } from '../estoques/permitidos.js';
+import type { DepsFinanceiro } from '../financeiro/comum.js';
 import { auditarPrecosEntrada, textoSaldosNegativos } from './entrada.js';
+import {
+  conferirFinanceiroEntrada,
+  contaEntradaCancelada,
+  FINANCEIRO_VAZIO,
+  financeiroDaLinha,
+  gerarContaEntrada,
+  jsonParcelas,
+  liberarContaEntrada,
+  mesmoFinanceiro,
+  normalizarFinanceiroEntrada,
+  parcelasGravadas,
+  type FinanceiroGravado,
+} from './financeiro-entrada.js';
 import type { Servicos } from '../servicos.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import {
   conferirCabecalhoRecebimento,
   dadosCompraProdutos,
   detalheRecebimento,
+  documentoFinanceiroRecebimento,
   estornarRecebimento,
   gravarItensRecebimento,
   lerRecebimentoAMovimentar,
@@ -66,6 +82,9 @@ interface LinhaRecebimento {
   fornecedorId: string;
   atualizadoPorId: string | null;
   atualizadoEm: Date;
+  /** O "Gerar financeiro?" gravado (F4-B13). */
+  financeiro: FinanceiroGravado;
+  contaFinanceiraId: string | null;
 }
 
 /**
@@ -75,7 +94,10 @@ interface LinhaRecebimento {
  * **já gravada** entre as permitidas (403): o rascunho de outra loja num estoque compartilhado (o CD) se vê, mas não
  * se descarta nem se toma trocando a loja. Movimentar e estornar (F2-B15; README da API › decisão 160) seguem a
  * mesma regra de acesso e rodam com `travaVersao`: o movimento, o saldo, o lote e os preços descem ao PDV. A tela
- * (F2-B16) lê os dados de compra dos produtos da grade em `GET /recebimentos/dados-produtos` (decisão 161).
+ * (F2-B16) lê os dados de compra dos produtos da grade em `GET /recebimentos/dados-produtos` (decisão 161). O
+ * "Gerar financeiro?" (F4-B13; decisão 320) é gravado com o rascunho (mexer nele pede `contas_pagar.criar`), vira a conta
+ * a pagar no Movimentar e é desfeito no estorno; o documento movimentado sem conta a gera depois em
+ * `POST /recebimentos/:id/gerar-financeiro` (F4-Q7 = D300 (A)).
  */
 @Controller('recebimentos')
 export class RecebimentosController {
@@ -170,6 +192,8 @@ export class RecebimentosController {
     const dados = validar(criarRecebimentoSchema, corpo);
     const id = await this.s.tenancy.cx().transacao(async (tx) => {
       const cab = await conferirCabecalhoRecebimento(tx, dados, sessao);
+      const financeiro = await conferirFinanceiroEntrada(tx, dados.financeiro, cab.lojaId);
+      exigirPermissaoFinanceiro(sessao, FINANCEIRO_VAZIO, financeiro);
       const id = uuidv7();
       await tx.insert(recebimentos).values({
         id,
@@ -184,6 +208,10 @@ export class RecebimentosController {
         valorDesconto: dados.valorDesconto,
         valorOutrasDespesas: dados.valorOutrasDespesas,
         observacoes: dados.observacoes,
+        gerarFinanceiro: financeiro.gerar,
+        financeiroPlanoContasId: financeiro.planoContasId,
+        financeiroFormaPagamentoId: financeiro.formaPagamentoId,
+        financeiroParcelas: financeiro.gerar ? parcelasGravadas(financeiro.parcelas) : null,
         criadoPorId: sessao.usuarioId,
         atualizadoPorId: sessao.usuarioId,
       });
@@ -194,7 +222,7 @@ export class RecebimentosController {
         registroId: id,
         localizacao: LOCALIZACAO,
         lojaId: cab.lojaId,
-        depois: { ...dados, ...cab },
+        depois: { ...dados, ...cab, financeiro },
       });
       return id;
     });
@@ -218,6 +246,9 @@ export class RecebimentosController {
       exigirLojaGravada(sessao, antes);
       exigirRascunho(antes);
       const cab = await conferirCabecalhoRecebimento(tx, dados, sessao, antes.fornecedorId);
+      // O bloco igual ao gravado passa sem reconferir o cadastro (quem não pode mexer nele o manda de volta como está).
+      const financeiro = await conferirFinanceiroEntrada(tx, dados.financeiro, cab.lojaId, antes.financeiro);
+      exigirPermissaoFinanceiro(sessao, antes.financeiro, financeiro);
       await tx.execute(sql`
         update recebimentos
            set loja_id = ${cab.lojaId}, estoque_id = ${cab.estoqueId}, tipo_estoque_id = ${cab.tipoEstoqueId},
@@ -225,6 +256,9 @@ export class RecebimentosController {
                codigo_remessa = ${dados.codigoRemessa}, tem_validade = ${dados.temValidade},
                valor_frete = ${dados.valorFrete}::numeric, valor_desconto = ${dados.valorDesconto}::numeric,
                valor_outras_despesas = ${dados.valorOutrasDespesas}::numeric, observacoes = ${dados.observacoes},
+               gerar_financeiro = ${financeiro.gerar}, financeiro_plano_contas_id = ${financeiro.planoContasId}::uuid,
+               financeiro_forma_pagamento_id = ${financeiro.formaPagamentoId}::uuid,
+               financeiro_parcelas = ${jsonParcelas(financeiro)}::jsonb,
                atualizado_por_id = ${sessao.usuarioId}
          where id = ${id}`);
       await gravarItensRecebimento(tx, { id }, dados);
@@ -235,7 +269,7 @@ export class RecebimentosController {
         localizacao: LOCALIZACAO,
         lojaId: cab.lojaId,
         antes,
-        depois: { ...dados, ...cab },
+        depois: { ...dados, ...cab, financeiro },
       });
     });
     return (await this.s.tenancy.cx().consulta((db) => this.detalhe(db, id, sessao)))!;
@@ -301,7 +335,7 @@ export class RecebimentosController {
           throw new ErroApi('REGRA_NEGOCIO', 'Recebimento estornado não pode ser movimentado de novo.');
         if (versao !== undefined && antes.versao !== versao) await conflitoVersao(tx, antes);
         const r = await lerRecebimentoAMovimentar(tx, id);
-        const resultado = await movimentarRecebimento(tx, r, sessao, { atualizarPrecoCusto });
+        const resultado = await movimentarRecebimento(tx, r, sessao, { atualizarPrecoCusto }, this.deps(req));
         await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
           acao: 'movimentar',
           entidade: 'recebimentos',
@@ -358,15 +392,18 @@ export class RecebimentosController {
         const lojaEstoque = await lojaDoEstoque(tx, r.estoqueId);
         const permiteNegativo =
           sessao.master || (await lerConfiguracao<boolean>(tx, 'estoque.permite_negativo_erp', lojaEstoque));
-        const resultado = await estornarRecebimento(tx, r, {
-          usuarioId: sessao.usuarioId,
-          permiteNegativo,
-          confirmarNegativo,
-          motivo,
-        });
+        const resultado = await estornarRecebimento(
+          tx,
+          r,
+          { usuarioId: sessao.usuarioId, permiteNegativo, confirmarNegativo, motivo },
+          this.deps(req),
+        );
         // O negativo confirmado fica registrado (D56 com aviso): quem, os saldos e que foi confirmado.
         const negativo = resultado.saldosNegativos.length
           ? `; saldo negativo confirmado em: ${textoSaldosNegativos(resultado.saldosNegativos)}`
+          : '';
+        const financeiro = resultado.parcelasCanceladas
+          ? `; ${resultado.parcelasCanceladas} parcela(s) da conta a pagar cancelada(s)`
           : '';
         await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
           acao: 'estornar',
@@ -374,7 +411,7 @@ export class RecebimentosController {
           registroId: id,
           localizacao: LOCALIZACAO,
           lojaId: r.lojaId,
-          descricao: `Recebimento Nº ${r.codigo} estornado (${resultado.estornos} movimento(s)): ${motivo}${negativo}`,
+          descricao: `Recebimento Nº ${r.codigo} estornado (${resultado.estornos} movimento(s)): ${motivo}${negativo}${financeiro}`,
           ...(resultado.saldosNegativos.length
             ? { depois: { saldoNegativoConfirmado: true, saldosNegativos: resultado.saldosNegativos } }
             : {}),
@@ -383,6 +420,85 @@ export class RecebimentosController {
       { travaVersao: true },
     );
     return (await this.s.tenancy.cx().consulta((db) => this.detalhe(db, id, sessao)))!;
+  }
+
+  /**
+   * "Gerar financeiro" do recebimento **já movimentado** sem conta a pagar (ERP 13.3; F4-Q7 = D300 (A)): a grade no
+   * corpo (de 1 a 60 parcelas, a soma = total geral) vira a conta, gravada no bloco do documento e em
+   * `conta_financeira_id`, na mesma transação. Pede `contas_pagar.criar` (e ver o recebimento). Idempotente: o
+   * documento que já tem a conta devolve o detalhe se o pedido é o mesmo (o clique repetido, a resposta perdida;
+   * comparado antes de reconferir o plano e a forma) e é 409 `FINANCEIRO_DIVERGENTE` se é outro; o rascunho (use o
+   * bloco e o Movimentar) e o estornado são 422. A conta **toda cancelada** à mão conta como "sem conta": é excluída
+   * (a auditoria `excluir` na conta) e a nova toma o lugar dela.
+   */
+  @Permissao('recebimentos.ver', 'contas_pagar.criar')
+  @Post(':id/gerar-financeiro')
+  @HttpCode(200)
+  async gerarFinanceiro(
+    @Param('id') idBruto: string,
+    @Body() corpo: unknown,
+    @Sessao() sessao: SessaoErp,
+    @Req() req: RequisicaoGenesis,
+  ): Promise<RecebimentoDetalhe> {
+    const id = validar(z.uuid(), idBruto);
+    const { versao, ...pedido } = validar(gerarFinanceiroEntradaSchema, corpo ?? {});
+    await this.s.tenancy.cx().transacao(
+      async (tx) => {
+        const antes = await this.travar(tx, id, sessao);
+        exigirLojaGravada(sessao, antes);
+        if (antes.status !== 'movimentado')
+          throw new ErroApi(
+            'REGRA_NEGOCIO',
+            antes.status === 'estornado'
+              ? 'O recebimento foi estornado: não gera financeiro.'
+              : 'O recebimento ainda é rascunho: marque "Gerar financeiro?" e movimente.',
+          );
+        const deps = this.deps(req);
+        // A conta toda cancelada (à mão, em Contas a pagar) é "sem conta": dá lugar à nova.
+        const substituida =
+          antes.contaFinanceiraId && (await contaEntradaCancelada(tx, antes.contaFinanceiraId))
+            ? antes.contaFinanceiraId
+            : null;
+        if (antes.contaFinanceiraId && !substituida) {
+          // A repetição compara com o gravado **antes** de reconferir o cadastro: o plano ou a forma inativados depois
+          // da primeira chamada não transformam o clique repetido (a resposta perdida) em 422.
+          const normalizado = await normalizarFinanceiroEntrada(tx, { gerar: true, ...pedido });
+          if (mesmoFinanceiro(antes.financeiro, normalizado)) return;
+          throw new ErroApi('CONFLITO', 'O recebimento já tem a conta a pagar, com outras parcelas.', {
+            detalhes: { codigo: 'FINANCEIRO_DIVERGENTE', conta_id: antes.contaFinanceiraId },
+          });
+        }
+        if (versao !== undefined && antes.versao !== versao) await conflitoVersao(tx, antes);
+        const financeiro = await conferirFinanceiroEntrada(tx, { gerar: true, ...pedido }, antes.lojaId);
+        if (substituida) await liberarContaEntrada(tx, deps, substituida);
+        const r = await lerRecebimentoAMovimentar(tx, id);
+        const conta = await gerarContaEntrada(tx, deps, documentoFinanceiroRecebimento(r), financeiro);
+        await tx.execute(sql`
+          update recebimentos
+             set gerar_financeiro = true, financeiro_plano_contas_id = ${financeiro.planoContasId}::uuid,
+                 financeiro_forma_pagamento_id = ${financeiro.formaPagamentoId}::uuid,
+                 financeiro_parcelas = ${jsonParcelas(financeiro)}::jsonb,
+                 conta_financeira_id = ${conta.id}::uuid, atualizado_por_id = ${sessao.usuarioId}
+           where id = ${id}`);
+        await this.s.auditoria.registrar(tx, origemDaRequisicao(req), {
+          acao: 'editar',
+          entidade: 'recebimentos',
+          registroId: id,
+          localizacao: LOCALIZACAO,
+          lojaId: r.lojaId,
+          descricao: `Recebimento Nº ${r.codigo}: conta a pagar ${conta.codigo} gerada depois de movimentado (${financeiro.parcelas.length} parcela(s))${substituida ? ', no lugar da conta toda cancelada' : ''}`,
+          antes: { financeiro: antes.financeiro, contaFinanceiraId: antes.contaFinanceiraId },
+          depois: { financeiro, contaFinanceiraId: conta.id },
+        });
+      },
+      { travaVersao: true },
+    );
+    return (await this.s.tenancy.cx().consulta((db) => this.detalhe(db, id, sessao)))!;
+  }
+
+  /** As dependências do núcleo do financeiro (a auditoria e quem fez); nunca a marca da integração. */
+  private deps(req: RequisicaoGenesis): DepsFinanceiro {
+    return { auditoria: this.s.auditoria, origem: origemDaRequisicao(req) };
   }
 
   private detalhe(db: DbEmpresa, id: string, sessao: SessaoErp): Promise<RecebimentoDetalhe | null> {
@@ -405,7 +521,8 @@ export class RecebimentosController {
   ): Promise<LinhaRecebimento> {
     const visivel = estoqueVisivel(sessao, sql`r.estoque_id`, 'movimentar');
     const { rows } = await tx.execute<Record<string, unknown>>(sql`
-      select r.id, r.status, r.loja_id, r.fornecedor_id, r.atualizado_por_id, r.atualizado_em
+      select r.id, r.status, r.loja_id, r.fornecedor_id, r.atualizado_por_id, r.atualizado_em, r.gerar_financeiro,
+             r.financeiro_plano_contas_id, r.financeiro_forma_pagamento_id, r.financeiro_parcelas, r.conta_financeira_id
         from recebimentos r
        where r.id = ${id} and r.excluido_em is null ${visivel ? sql`and ${visivel}` : sql``}
          for update of r`);
@@ -421,6 +538,8 @@ export class RecebimentosController {
       fornecedorId: r.fornecedor_id as string,
       atualizadoPorId: (r.atualizado_por_id as string | null) ?? null,
       atualizadoEm: new Date(r.atualizado_em as string),
+      financeiro: financeiroDaLinha(r),
+      contaFinanceiraId: (r.conta_financeira_id as string | null) ?? null,
     };
     if (versao !== undefined && linha.versao !== versao) await conflitoVersao(tx, linha);
     return linha;
@@ -438,6 +557,26 @@ function exigirLojaGravada(sessao: SessaoErp, r: { lojaId: string }): void {
       'SEM_PERMISSAO',
       'O recebimento é de uma loja fora das suas lojas permitidas: só quem tem a loja altera ou exclui o rascunho.',
     );
+}
+
+/**
+ * Mexer no "Gerar financeiro?" do rascunho é lançar a conta a pagar que o Movimentar vai gerar: pede
+ * `contas_pagar.criar` (403 no campo `financeiro`). Quem não a tem grava o rascunho com o bloco como está (a tela o
+ * mostra só para leitura e o manda de volta igual); o Movimentar aplica o que está gravado sem pedir de novo.
+ */
+function exigirPermissaoFinanceiro(
+  sessao: SessaoErp,
+  antes: FinanceiroGravado,
+  depois: FinanceiroGravado,
+): void {
+  if (mesmoFinanceiro(antes, depois) || sessao.permissoes.has('contas_pagar.criar')) return;
+  throw new ErroApi(
+    'SEM_PERMISSAO',
+    'Gerar o financeiro do recebimento pede a permissão de lançar contas a pagar.',
+    {
+      campos: { financeiro: ['Sem permissão para lançar contas a pagar'] },
+    },
+  );
 }
 
 function exigirRascunho(r: { status: string }): void {

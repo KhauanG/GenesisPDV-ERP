@@ -36,7 +36,7 @@ import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { condicoesLoja } from '../vendas/consultas.js';
 
 /** A parcela que ainda deve (as situações gravadas de onde a Atrasada sai; `SITUACOES_EM_ABERTO` do shared). */
-const ABERTAS = sql`(${sql.join(
+export const ABERTAS = sql`(${sql.join(
   SITUACOES_EM_ABERTO.map((s) => sql`${s}`),
   sql`, `,
 )})`;

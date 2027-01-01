@@ -66,9 +66,11 @@ public sealed class DoisCaixasE2ETests
         var estoque1Antes = await banco.SaldoEstoqueAsync(estado.EstoqueId, produto);
         var estoque2Antes = await banco.SaldoEstoqueAsync(dois.Loja2.EstoqueId, produto);
 
-        // 1. A troca no caixa 1 (loja 1): a venda do produto do e2e (4,99) em dinheiro, e a troca dele por vale-troca, que sai
-        //    impresso com os 4 dígitos.
+        // 1. A troca no caixa 1 (loja 1): a venda do produto do e2e em dinheiro, e a troca dele por vale-troca, que sai
+        //    impresso com os 4 dígitos. O preço é o que o caixa cobrou (4,99 semeado; 5,49 se o PontaAPontaTests, que muda o
+        //    preço no ERP, rodou antes: o xUnit v3 sorteia a ordem das classes a cada rodada).
         await IncluirAsync(pdvA, vendaA, estado.Produto.Ean);
+        var preco = servicoA.Atual!.Itens[^1].PrecoUnitario;
         var vendaOrigem = servicoA.Atual!.Id;
         await PagarAsync(pdvA, vendaA);
         await EnviadoAsync(pdvA, "a venda da troca");
@@ -77,7 +79,7 @@ public sealed class DoisCaixasE2ETests
         var troca = await servicoA.RegistrarTrocaAsync(
             new PedidoTroca(origem, [RegrasTroca.Escolher(item, 1m, DestinoTroca.Estoque)], ResolucaoTroca.ValeTroca, "Produto trocado pelo cliente", null),
             null);
-        Assert.Equal(4.99m, troca.Valor);
+        Assert.Equal(preco, troca.Valor);
         var codigoTroca = troca.CodigoVale ?? throw new InvalidOperationException("A troca por vale não emitiu o vale.");
         var digitosTroca = await DigitosDoValeAsync(fabricaA, codigoTroca);
         await EnviadoAsync(pdvA, "a troca");
@@ -85,21 +87,21 @@ public sealed class DoisCaixasE2ETests
         // 2. O vale usado no caixa 01 da loja 2 (online: a reserva na nuvem, com os dígitos), pagando a venda inteira.
         await IncluirAsync(pdvB, vendaB, estado.Produto.Ean);
         var vendaOutraLoja = servicoB.Atual!.Id;
-        await PagarComValeAsync(servicoB, vendaB, codigoTroca, digitosTroca, 4.99m, offline: false);
+        await PagarComValeAsync(servicoB, vendaB, codigoTroca, digitosTroca, preco, offline: false);
         await EnviadoAsync(pdvB, "a venda com o vale em outra loja");
 
         // No banco: o vale da troca (loja 1) zerado pela venda da loja 2, a utilização apontando para ela, a troca na loja 1
         // com o vale, a venda na loja 2 paga com o vale, e o estoque: a troca devolveu à loja 1 o que a venda tirou, e a
         // venda da loja 2 tirou do estoque dela.
         var valeTroca = await banco.ValeAsync(codigoTroca);
-        Assert.Equal((estado.LojaId, 4.99m, 0.00m), (valeTroca.LojaEmissao, valeTroca.ValorOriginal, valeTroca.Saldo));
+        Assert.Equal((estado.LojaId, preco, 0.00m), (valeTroca.LojaEmissao, valeTroca.ValorOriginal, valeTroca.Saldo));
         Assert.Equal(vendaOutraLoja, await banco.EscalarAsync<Guid>(
             "select venda_id from movimentos_vale where vale_id = $1 and tipo = 'utilizacao'", valeTroca.Id));
         Assert.Equal((estado.LojaId, valeTroca.Id), await banco.LinhaAsync(
             "select loja_id, vale_id from trocas where id = $1", r => (r.GetGuid(0), r.GetGuid(1)), troca.TrocaId));
         Assert.Equal((dois.Loja2.LojaId, "finalizada"), await banco.LinhaAsync(
             "select loja_id, status from vendas where id = $1", r => (r.GetGuid(0), r.GetString(1)), vendaOutraLoja));
-        Assert.Equal(4.99m, await banco.EscalarAsync<decimal>(
+        Assert.Equal(preco, await banco.EscalarAsync<decimal>(
             "select coalesce(sum(valor), 0) from pagamentos_venda where venda_id = $1 and tipo_forma = 'vale'", vendaOutraLoja));
         await RoteiroE2E.EsperarAsync(async () => await banco.SaldoEstoqueAsync(estado.EstoqueId, produto) == estoque1Antes
                                                   && await banco.SaldoEstoqueAsync(dois.Loja2.EstoqueId, produto) == estoque2Antes - 1m,
@@ -328,6 +330,7 @@ public sealed class DoisCaixasE2ETests
         //    (o dinheiro devolvido pelo cofre), e o estoque volta.
         var estoqueAntes = await banco.SaldoEstoqueAsync(estado.EstoqueId, estado.Produto.Id);
         await IncluirAsync(pdvA, vendaA, estado.Produto.Ean);
+        var preco = servicoA.Atual!.Itens[^1].PrecoUnitario; // o que o caixa cobrou (o PontaAPontaTests muda o preço)
         var vendaCancelada = servicoA.Atual!.Id;
         await PagarAsync(pdvA, vendaA);
         await EnviadoAsync(pdvA, "a venda que o ERP cancela");
@@ -376,7 +379,7 @@ public sealed class DoisCaixasE2ETests
         await EnviadoAsync(pdvA, "a troca da venda cancelada");
         Assert.Equal((1L, 0L), await banco.AlertasAsync("TROCA_DE_VENDA_CANCELADA", "trocas", troca.TrocaId));
         var vale = await banco.ValeAsync(codigoVale);
-        Assert.Equal((4.99m, 4.99m), (vale.ValorOriginal, vale.Saldo));
+        Assert.Equal((preco, preco), (vale.ValorOriginal, vale.Saldo));
         Assert.Equal(vale.Id, await banco.EscalarAsync<Guid>("select vale_id from trocas where id = $1", troca.TrocaId));
         // Sem pausa: o estoque é gravado na mesma transação do push, que o EnviadoAsync já esperou confirmar.
         Assert.Equal(estoqueAntes, await banco.SaldoEstoqueAsync(estado.EstoqueId, estado.Produto.Id));

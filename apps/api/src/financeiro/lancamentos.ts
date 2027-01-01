@@ -58,6 +58,12 @@ import {
 const ehDaIntegracao = (origem: string): boolean =>
   (ORIGENS_CONTA_INTEGRACAO as readonly string[]).includes(origem);
 
+/** As origens dos documentos de entrada (o recebimento e a NF-e, F4-B13/B14): só o documento exclui a sua conta. */
+const ORIGENS_DOCUMENTO_ENTRADA = [
+  'recebimento',
+  'nota_entrada',
+] as const satisfies readonly OrigemContaFinanceira[];
+
 /** Uma parcela da conta nova (MD 3.9.5; os valores em texto, já normalizados pelo zod ou pelo gerador). */
 export interface NovaParcela {
   vencimento: string;
@@ -390,17 +396,25 @@ async function travaDoCredito(tx: DbEmpresa, contaId: string): Promise<string | 
  * Exclui a conta (ERP 14.2, "Exclusão": só sem baixas válidas; contas de origem automática não são excluídas por aqui):
  * exclusão lógica da conta e das parcelas. Pelo ERP, só as origens manuais; o gerador exclui a sua (o rascunho que volta,
  * o documento desfeito). Libera a chave de idempotência (a origem pode gerar a conta de novo). Auditoria `excluir`. Com
- * `recusarRenegociada` (a exclusão pelo ERP), a conta com parcela Renegociada é 422 `PARCELA_RENEGOCIADA`.
+ * `recusarRenegociada` (a exclusão pelo ERP), a conta com parcela Renegociada é 422 `PARCELA_RENEGOCIADA`. Com
+ * `peloDocumento`, o documento de entrada exclui a sua (a conta toda cancelada do recebimento ou da NF-e, antes do
+ * "Gerar financeiro" de novo, F4-B13).
  */
 export async function excluirConta(
   tx: DbEmpresa,
   deps: DepsFinanceiro,
   contaId: string,
-  opcoes: { recusarRenegociada?: boolean } = {},
+  opcoes: { recusarRenegociada?: boolean; peloDocumento?: boolean } = {},
 ): Promise<void> {
   const pessoaCredito = await travaDoCredito(tx, contaId);
   const { conta, parcelas } = await travarConta(tx, contaId);
-  if (!ehIntegracao(deps) && !(ORIGENS_CONTA_EXCLUIVEL as readonly string[]).includes(conta.origem))
+  const doDocumento =
+    opcoes.peloDocumento === true && (ORIGENS_DOCUMENTO_ENTRADA as readonly string[]).includes(conta.origem);
+  if (
+    !ehIntegracao(deps) &&
+    !doDocumento &&
+    !(ORIGENS_CONTA_EXCLUIVEL as readonly string[]).includes(conta.origem)
+  )
     throw ehDaIntegracao(conta.origem)
       ? origemAutomatica('A conta gerada pela integração é desfeita pelo documento de origem, não excluída.')
       : regraFinanceira(

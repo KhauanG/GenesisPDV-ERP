@@ -9,11 +9,16 @@ import {
   criarRecebimentoSchema,
   estornarRecebimentoSchema,
   filtroRecebimentosSchema,
+  financeiroEntradaSchema,
+  gerarFinanceiroEntradaSchema,
   hojeNoFuso,
   LIMITE_ITENS_RECEBIMENTO,
   LIMITE_PRODUTOS_DADOS_COMPRA,
   markupPrecoRecebimento,
   movimentarRecebimentoSchema,
+  PARCELAS_MAXIMO_ENTRADA,
+  primeiroVencimentoEntrada,
+  problemaParcelasEntrada,
   ratearProporcionalTexto,
   totaisRecebimentoTexto,
   valoresItemRecebimentoTexto,
@@ -385,5 +390,71 @@ describe('markup ⇄ preço da tela do recebimento (F2-B16; D49)', () => {
     expect(
       consultaDadosCompraSchema.safeParse({ produtoIds: ids(LIMITE_PRODUTOS_DADOS_COMPRA + 1) }).success,
     ).toBe(false);
+  });
+
+  describe('"Gerar financeiro?" da entrada (F4-B13)', () => {
+    const parcela = (valor: string, extra: Record<string, unknown> = {}) => ({
+      vencimento: '2026-12-01',
+      valor,
+      ...extra,
+    });
+
+    it('o bloco do rascunho: desmarcado por padrão, plano e forma opcionais, até 60 parcelas', () => {
+      expect(criarRecebimentoSchema.parse({ ...base, itens: [item()] }).financeiro).toEqual({
+        gerar: false,
+        planoContasId: null,
+        formaPagamentoId: null,
+        parcelas: [],
+      });
+      const f = financeiroEntradaSchema.parse({
+        gerar: true,
+        parcelas: [parcela('1200,5', { codigoBarrasPix: '  ' })],
+      });
+      expect(f.parcelas).toEqual([{ vencimento: '2026-12-01', valor: '1200.50', codigoBarrasPix: null }]);
+      expect(f.planoContasId).toBeNull();
+      // O rascunho aceita o bloco marcado sem parcelas (o movimentar é que confere).
+      expect(financeiroEntradaSchema.safeParse({ gerar: true }).success).toBe(true);
+      expect(financeiroEntradaSchema.safeParse({ gerar: true, parcelas: [parcela('0')] }).success).toBe(
+        false,
+      );
+      expect(
+        financeiroEntradaSchema.safeParse({
+          gerar: true,
+          parcelas: [parcela('1', { vencimento: '2026-02-30' })],
+        }).success,
+      ).toBe(false);
+      const muitas = Array.from({ length: PARCELAS_MAXIMO_ENTRADA + 1 }, () => parcela('1'));
+      expect(financeiroEntradaSchema.safeParse({ gerar: true, parcelas: muitas }).success).toBe(false);
+      expect(financeiroEntradaSchema.safeParse({ gerar: true, parcelas: muitas.slice(1) }).success).toBe(
+        true,
+      );
+    });
+
+    it('o "Gerar financeiro" do movimentado pede ao menos uma parcela', () => {
+      expect(gerarFinanceiroEntradaSchema.safeParse({ parcelas: [] }).success).toBe(false);
+      const g = gerarFinanceiroEntradaSchema.parse({
+        versao: 3,
+        formaPagamentoId: ID,
+        parcelas: [parcela('10')],
+      });
+      expect(g).toMatchObject({ versao: 3, planoContasId: null, formaPagamentoId: ID });
+    });
+
+    it('a soma das parcelas fecha com o total geral, em decimal', () => {
+      const tres = [parcela('400.00'), parcela('400.00'), parcela('400.00')];
+      expect(problemaParcelasEntrada(tres, '1200.00')).toBeNull();
+      // 0,1 + 0,2 = 0,3 sem o erro do ponto flutuante.
+      expect(problemaParcelasEntrada([parcela('0.1'), parcela('0.2')], '0.30')).toBeNull();
+      expect(problemaParcelasEntrada(tres, '1200.01')).toMatch(
+        /A soma das parcelas \(R\$\s?1\.200,00\) é diferente do total geral \(R\$\s?1\.200,01\)/,
+      );
+      expect(problemaParcelasEntrada([], '10')).toBe('Informe as parcelas do financeiro.');
+      expect(problemaParcelasEntrada(tres, '0')).toMatch(/total geral/);
+    });
+
+    it('o primeiro vencimento padrão: hoje + 30 dias', () => {
+      expect(primeiroVencimentoEntrada('2026-12-31')).toBe('2027-01-30');
+      expect(primeiroVencimentoEntrada('2027-02-01')).toBe('2027-03-03');
+    });
   });
 });

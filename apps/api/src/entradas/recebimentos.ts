@@ -4,6 +4,8 @@
  * detalhe com o aviso de remessa repetida. Movimentar e estornar (F2-B15; README da API › decisão 160): o rateio e o
  * custo final dos itens e a pergunta do preço de custo são daqui; o resto é o núcleo de entrada comum com a NF-e
  * (`entrada.ts`). A tela (F2-B16; README da API › decisão 161) lê daqui os dados de compra dos produtos da grade.
+ * O "Gerar financeiro?" (Fase 4, F4-B13; README da API › decisão 320): o Movimentar gera a conta a pagar e o estorno
+ * a desfaz, pelo `financeiro-entrada.ts` (o mesmo da NF-e).
  */
 import {
   CHAVE_COMPRA_ATUALIZA_PRECO_CUSTO,
@@ -32,7 +34,16 @@ import { estoquePermitido, estoqueVisivel } from '../estoques/permitidos.js';
 import { lerConfiguracoes } from '../configuracoes/valores.js';
 import { opcoesPessoaPorId } from '../pessoas/fornecedores.js';
 import { opcoesPorId } from '../produtos/consultas.js';
+import type { DepsFinanceiro } from '../financeiro/comum.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
+import {
+  detalheFinanceiroEntrada,
+  estornarContaEntrada,
+  financeiroDaLinha,
+  gerarContaEntrada,
+  type DocumentoFinanceiroEntrada,
+  type FinanceiroGravado,
+} from './financeiro-entrada.js';
 import {
   emBlocos,
   estornarEntrada,
@@ -430,6 +441,7 @@ export async function detalheRecebimento(
     itens: itensDetalhe,
     remessaRepetida: repetidas,
     avisos: avisoRemessa(codigoRemessa, repetidas),
+    financeiro: await detalheFinanceiroEntrada(db, r),
   };
 }
 
@@ -447,12 +459,20 @@ export interface RecebimentoAMovimentar {
   valorFrete: string;
   valorDesconto: string;
   valorOutrasDespesas: string;
+  /** O total geral (a soma das parcelas do financeiro bate com ele). */
+  valorTotal: string;
+  codigoRemessa: string | null;
+  /** O "Gerar financeiro?" gravado (F4-B13) e a conta a pagar já gerada. */
+  financeiro: FinanceiroGravado;
+  contaFinanceiraId: string | null;
 }
 
 export async function lerRecebimentoAMovimentar(tx: DbEmpresa, id: string): Promise<RecebimentoAMovimentar> {
   const { rows } = await tx.execute<Linha>(sql`
     select id, codigo, loja_id, estoque_id, tipo_estoque_id, fornecedor_id, data_recebimento::text as data,
-           valor_frete::text as frete, valor_desconto::text as desconto, valor_outras_despesas::text as outras
+           valor_frete::text as frete, valor_desconto::text as desconto, valor_outras_despesas::text as outras,
+           valor_total::text as total, codigo_remessa, gerar_financeiro, financeiro_plano_contas_id,
+           financeiro_forma_pagamento_id, financeiro_parcelas, conta_financeira_id
       from recebimentos where id = ${id}`);
   const r = rows[0]!;
   return {
@@ -466,12 +486,32 @@ export async function lerRecebimentoAMovimentar(tx: DbEmpresa, id: string): Prom
     valorFrete: r.frete as string,
     valorDesconto: r.desconto as string,
     valorOutrasDespesas: r.outras as string,
+    valorTotal: r.total as string,
+    codigoRemessa: (r.codigo_remessa as string | null) ?? null,
+    financeiro: financeiroDaLinha(r),
+    contaFinanceiraId: (r.conta_financeira_id as string | null) ?? null,
+  };
+}
+
+/** O recebimento como documento do financeiro (a conta a pagar do fornecedor, F4-B13). */
+export function documentoFinanceiroRecebimento(r: RecebimentoAMovimentar): DocumentoFinanceiroEntrada {
+  return {
+    origem: 'recebimento',
+    id: r.id,
+    rotulo: `Recebimento Nº ${r.codigo}`,
+    lojaId: r.lojaId,
+    fornecedorId: r.fornecedorId,
+    dataDocumento: r.dataRecebimento,
+    documento: r.codigoRemessa,
+    valorTotal: r.valorTotal,
   };
 }
 
 /** O que a movimentação fez (auditoria e resposta). */
 export interface ResultadoMovimentacao extends ResultadoEntrada {
   itens: number;
+  /** A conta a pagar gerada pelo "Gerar financeiro?" (F4-B13; a NF-e, no F4-B14); `null` com o bloco desmarcado. */
+  conta?: { id: string; codigo: number } | null;
 }
 
 const documentoRecebimento = (r: RecebimentoAMovimentar) =>
@@ -497,13 +537,16 @@ const documentoRecebimento = (r: RecebimentoAMovimentar) =>
  * `produtos.ver_custo`; sem resposta e com algum preço de custo diferente, 422 em `atualizarPrecoCusto` com os
  * produtos em `detalhes`; sem a permissão, o preço de custo fica), passa
  * pelo núcleo de entrada e grava rateios, custo final e lote nos itens **antes** de mudar a situação (o trigger só deixa
- * mexer nos itens em rascunho).
+ * mexer nos itens em rascunho). Com o "Gerar financeiro?" marcado (F4-B13), a conta a pagar nasce na mesma transação
+ * (`gerarContaEntrada`: a soma das parcelas = total geral, senão 422 e nada é movimentado) e fica em
+ * `conta_financeira_id`.
  */
 export async function movimentarRecebimento(
   tx: DbEmpresa,
   r: RecebimentoAMovimentar,
   sessao: SessaoErp,
   resposta: { atualizarPrecoCusto: boolean | null },
+  deps: DepsFinanceiro,
 ): Promise<ResultadoMovimentacao> {
   await exigirDestinoAtivoEntrada(tx, r, {
     estoque: 'troque o estoque do rascunho',
@@ -515,6 +558,10 @@ export async function movimentarRecebimento(
       from itens_recebimento where recebimento_id = ${r.id} and excluido_em is null
      order by sequencia`);
   if (!rows.length) throw new ErroApi('REGRA_NEGOCIO', 'Inclua ao menos um item antes de movimentar.');
+  // O financeiro antes do estoque: a grade que não fecha com o total recusa antes de lançar qualquer movimento.
+  const conta = r.financeiro.gerar
+    ? await gerarContaEntrada(tx, deps, documentoFinanceiroRecebimento(r), r.financeiro)
+    : null;
   const texto = (v: unknown) => (v as string | null) ?? null;
   await conferirItens(
     tx,
@@ -583,9 +630,13 @@ export async function movimentarRecebimento(
   await tx.execute(sql`
     update recebimentos
        set status = 'movimentado', movimentado_em = now(), movimentado_por_id = ${sessao.usuarioId},
-           atualizado_por_id = ${sessao.usuarioId}
+           atualizado_por_id = ${sessao.usuarioId}, conta_financeira_id = ${conta?.id ?? null}::uuid
      where id = ${r.id}`);
-  return { ...resultado, itens: itens.length };
+  return {
+    ...resultado,
+    itens: itens.length,
+    conta: conta ? { id: conta.id, codigo: conta.codigo } : null,
+  };
 }
 
 /** O resumo da movimentação na auditoria. */
@@ -599,6 +650,7 @@ export function resumoMovimentacao(r: ResultadoMovimentacao): string {
     partes.push(`${r.vinculosAprendidos} vínculo(s) fornecedor + código aprendido(s)`);
   if (r.compensacoes)
     partes.push(`${r.compensacoes} anulado(s) por "Definir" já efetivado de contagem posterior`);
+  if (r.conta) partes.push(`conta a pagar ${r.conta.codigo} gerada`);
   return partes.join(', ');
 }
 
@@ -606,20 +658,26 @@ export function resumoMovimentacao(r: ResultadoMovimentacao): string {
  * Estorna o recebimento **já travado** e movimentado (ERP 13.3): o núcleo lança o `ESTORNO_RECEB_MANUAL` de cada item
  * (e das compensações contra ele), com a regra do saldo negativo (D56 com aviso: a permissão e a confirmação,
  * `conferirNegativosEstorno`); o cabeçalho fica estornado com quem, quando e o
- * motivo. O preço, o preço de custo, o vínculo com o fornecedor e o lote ficam como a movimentação os deixou.
+ * motivo. O preço, o preço de custo, o vínculo com o fornecedor e o lote ficam como a movimentação os deixou. A conta a
+ * pagar gerada (F4-B13) é desfeita **antes** do estoque: com parcela paga ou renegociada, 422 e nada é estornado; sem,
+ * as parcelas em aberto são canceladas com o motivo (`estornarContaEntrada`).
  */
 export async function estornarRecebimento(
   tx: DbEmpresa,
   r: RecebimentoAMovimentar,
   quem: QuemEstorna,
-): Promise<ResultadoEstornoEntrada> {
+  deps: DepsFinanceiro,
+): Promise<ResultadoEstornoEntrada & { parcelasCanceladas: number }> {
+  const parcelasCanceladas = r.contaFinanceiraId
+    ? await estornarContaEntrada(tx, deps, r.contaFinanceiraId, `do recebimento Nº ${r.codigo}`, quem.motivo)
+    : 0;
   const resultado = await estornarEntrada(tx, documentoRecebimento(r), quem);
   await tx.execute(sql`
     update recebimentos
        set status = 'estornado', estornado_em = now(), estornado_por_id = ${quem.usuarioId},
            motivo_estorno = ${quem.motivo.slice(0, 255)}, atualizado_por_id = ${quem.usuarioId}
      where id = ${r.id}`);
-  return resultado;
+  return { ...resultado, parcelasCanceladas };
 }
 
 /**
