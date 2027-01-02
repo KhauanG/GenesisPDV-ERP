@@ -60,6 +60,7 @@ import {
   CobrancasRecorrentes,
   CRON_COBRANCAS_RECORRENTES,
 } from './financeiro/cobrancas-recorrentes.tarefa.js';
+import { CRON_CREDITO_ATRASO, CreditoAtraso } from './financeiro/credito-atraso.js';
 import { VerificacaoRazao } from './estoques/verificacao-razao.js';
 import { AlertaTransferencias, CRON_ALERTA_TRANSFERENCIAS } from './transferencias/alertas.js';
 import { PoolsEmpresas } from './tenancy/pools-empresas.js';
@@ -108,6 +109,8 @@ export interface Servicos {
   expiracaoRelevancia: ExpiracaoRelevancia;
   /** As contas das cobranças recorrentes indeterminadas, 3 meses à frente (F4-B10, decisão 317). */
   cobrancasRecorrentes: CobrancasRecorrentes;
+  /** O crédito de quem teve parcela a prazo vencendo, todo dia às 04:43 (F4-B22, decisão 332). */
+  creditoAtraso: CreditoAtraso;
   verificacaoRazao: VerificacaoRazao;
   alertaTransferencias: AlertaTransferencias;
   pull: PullSync;
@@ -289,6 +292,13 @@ export function criarServicos(
     trabalhoPorEmpresas(FILAS.cobrancasRecorrentes, () => cobrancasRecorrentes.executar()),
   );
   fila.agendar(FILAS.cobrancasRecorrentes, CRON_COBRANCAS_RECORRENTES);
+  // F4-B22 (decisão 332): o saldo vencido de quem teve parcela a prazo vencendo desde o último cálculo, às 04:43.
+  const creditoAtraso = new CreditoAtraso(controle, resolvedor, tenancy);
+  fila.registrar(
+    FILAS.creditoAtraso,
+    trabalhoPorEmpresas(FILAS.creditoAtraso, () => creditoAtraso.executar()),
+  );
+  fila.agendar(FILAS.creditoAtraso, CRON_CREDITO_ATRASO);
   // Decisão 150: a tarefa `executando` de um processo que morreu vira `falhou` (interrompida) no início da instância
   // com trabalhador e a cada 2 min, pelo "último sinal" que o executor renova.
   const tarefasInterrompidas = new VarreduraTarefasInterrompidas(controle, resolvedor, tenancy, tarefas);
@@ -346,6 +356,7 @@ export function criarServicos(
     manutencaoTerminais,
     expiracaoRelevancia,
     cobrancasRecorrentes,
+    creditoAtraso,
     verificacaoRazao,
     alertaTransferencias,
     pull: new PullSync(tenancy),

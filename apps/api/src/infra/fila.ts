@@ -3,7 +3,7 @@
  * controle, schema `pgboss`. Os trabalhos levam só ids (empresa, tarefa, mensagem); o conteúdo fica no banco da
  * empresa. Envia sempre depois do commit da transação que criou a linha (nenhuma E/S sob a trava, MD 1.5).
  * Trabalhos recorrentes (manutenção dos terminais, expiração da relevância das pessoas, alerta das transferências
- * paradas) usam o `schedule` do
+ * paradas, cobranças recorrentes, atraso do crédito) usam o `schedule` do
  * pg-boss: o cron fica no banco, então várias instâncias com trabalhador geram um job por ocorrência, não um por
  * instância. Pelo mesmo motivo, o opcional desligado por configuração (`VERIFICACAO_RAZAO_CRON` vazia) é
  * removido com `desagendar`: sem isso, o agendamento gravado quando esteve ligado seguia criando jobs que ninguém
@@ -36,6 +36,8 @@ export const FILAS = {
   manutencaoOnline: 'genesis-manutencao-online',
   /** Tarefa diária das cobranças recorrentes indeterminadas (F4-B10, decisão 317): mantém 3 meses à frente. */
   cobrancasRecorrentes: 'genesis-cobrancas-recorrentes',
+  /** Tarefa diária do atraso do crédito (F4-B22, decisão 332): refaz quem teve parcela a prazo vencendo. */
+  creditoAtraso: 'genesis-credito-atraso',
 } as const;
 export type NomeFila = (typeof FILAS)[keyof typeof FILAS];
 
@@ -58,6 +60,7 @@ export const OPCOES_FILAS: Record<NomeFila, typeof OPCOES_PADRAO> = {
   // A ocorrência do minuto seguinte é a nova tentativa: retentativas só se acumulariam atrás dela.
   [FILAS.manutencaoOnline]: { ...OPCOES_PADRAO, retryLimit: 0, expireInSeconds: 5 * 60 },
   [FILAS.cobrancasRecorrentes]: OPCOES_PADRAO,
+  [FILAS.creditoAtraso]: OPCOES_PADRAO,
 };
 
 export type Trabalho = (dados: Record<string, unknown>, job: Job<Record<string, unknown>>) => Promise<void>;

@@ -1613,6 +1613,22 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   multa paga de cada parcela (pelo `resumoBaixas`, na baixa e no estorno), como o F4-B21 decidir; o teste: a baixa parcial no
   escritório e o espelho do caixa com os três atualizados.
 - **Depende de:** F4-B3, F4-B21.
+- **Feito (02/01/2027, PR-36; README da API › decisão 332; sem migração).** A tarefa `genesis-credito-atraso` (`CreditoAtraso`,
+  às 04:43 de Brasília, com a trava consultiva no controle e a fila na Prontidão) escolhe as candidatas pela parcela de crédito aberta
+  com `vencimento < hoje` e `vencimento >=` o dia do `calculado_em`, no fuso da loja da conta, ou sem a linha viva do saldo, e as
+  refaz em lotes de **25** (não 50: a carga mostrou a 7300001 dobrando sem ganho no total) lidos sob a trava, em ordem de id e pela
+  chave. O mesmo percurso serve ao `db:recalcular-credito` (todas as pessoas do crédito; sem `--corrigir` só confere, com `rollback`),
+  que roda **uma vez depois da implantação** (`--todas --corrigir`) para preencher a base dos juros das linhas que já têm baixa
+  parcial. A pendência do F4-B2 entrou no `recalcularCreditoPessoa` (as baixas das parcelas abertas numa consulta, o `resumoBaixas`
+  por parcela, os três no "mudou"), então a baixa e o estorno já atualizam o espelho na transação deles. Acréscimo: a carga
+  `carga:credito-atraso` (20.000 pessoas: reconstrução 187 s com a trava p95 310 ms; o dia seguinte refez só as 2.000 que venceram
+  em 20,7 s; a segunda execução 0,1 s). Desvio: o "Manter no PDV" do teste do pull é a relevância `manual` (não há coluna na pessoa),
+  como no cadastro; e a `dias_atraso` do espelho não é regravada todo dia (só junto com outra coluna, como o `maior_atraso_dias`).
+  Da revisão: o `calculado_em` é gravado com o `now()` do Postgres (o instante do "hoje" que decidiu o vencido), para a transação que
+  atravessa a meia-noite da loja não tirar a parcela daquele dia das candidatas; a regra da parcela aberta é uma só
+  (`PARCELA_DE_CREDITO_ABERTA` de `credito-pessoas.ts`) no recálculo e nas duas consultas; os testes cobrem a trava consultiva presa
+  por outra conexão e o comando de verdade com os códigos de saída; e o `recalcular-credito` entrou na operação da VPS
+  (`infra/producao/README.md`) e no "Próximo passo" do andamento.
 
 #### F4-B23 – Consulta e reserva de crédito online (SYNC 14.1; MD 3.9.9; roadmap › API; F4-Q12)
 - **Tamanho:** M/G · **Rigor:** completo (sincronização, concorrência, dinheiro)

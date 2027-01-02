@@ -13727,6 +13727,82 @@ pela recomendação, aval do dono de 24/12/2026).
        existente para na 0037 para ver as FKs como a 0036 as deixa), `eventos.spec.ts` (o exemplo da SYNC 9.25 aceito
        como está e os casos da PDV 16.13) e, no PDV, `ContratosEventosTests` (os hashes) e `CicloOnlineTests` (as ações
        da Fase 4 fora do catálogo do caixa publicado).
+332. **A tarefa diária do atraso do crédito e a base dos juros no espelho** (Fase 4, F4-B22; MD 3.5.3 e 3.5.5; SYNC
+     14.1; `src/financeiro/credito-atraso.ts`, `src/financeiro/credito-pessoas.ts`, `src/cli/recalcular-credito.ts`;
+     sem migração):
+     - **A tarefa** `genesis-credito-atraso` (`CreditoAtraso`; `FILAS.creditoAtraso`, `OPCOES_PADRAO`, na Prontidão
+       em `FILAS_DA_PLATAFORMA`) roda às **04:43 de Brasília** (cron `43 7 * * *` em UTC, `CRON_CREDITO_ATRASO`), pelo
+       `trabalhoPorEmpresas`, com a trava consultiva de sessão no controle (`genesis:credito_atraso`: duas instâncias,
+       uma roda e a outra devolve `executada: false`). Em cada empresa ativa ou suspensa (em manutenção, migrando ou
+       excluída fica de fora; a falha de uma empresa vai para `falhas` e não para as outras), refaz o crédito **só** das
+       pessoas com parcela a receber de forma de crédito (`FORMA_DE_CREDITO`: crediário, crédito funcionário, boleto)
+       aberta que **venceu desde o último `calculado_em`** da linha do saldo (`PESSOAS_COM_PARCELA_QUE_VENCEU`:
+       `vencimento < hoje` na loja da conta e `vencimento >=` o dia do `calculado_em` na mesma loja, ou sem a linha viva
+       do saldo). O `saldo_vencido` muda uma vez por parcela, no dia seguinte ao vencimento; a pessoa sem parcela
+       vencendo **não ganha versão**, porque o atraso de hoje é derivado (`maior_atraso_dias + dias desde calculado_em`,
+       `atrasoCredito` do shared) e o bloqueio também (atraso > `financeiro.dias_bloqueio_atraso`,
+       `bloqueadoPorAtraso`), sem coluna nova. A `dias_atraso` das linhas de `parcelas_credito_pessoas` vale no recálculo
+       que as gravou e não é regravada todo dia (o caixa recalcula pela data). Mudar a `dias_bloqueio_atraso` ou o
+       `limite_credito_padrao` não dispara recálculo (as chaves descem e são lidas na hora), e o
+       `pessoas.bloqueada_credito` manual não é tocado (o `recalcularCreditoPessoa` nem o lê).
+     - **Os lotes** (`recalcularCreditoEmLotes`): `LOTE_CREDITO_ATRASO` (25) pessoas por transação curta, que toma a
+       7300001 (`fn_trava_versao`) primeiro e lê as candidatas **sob a trava**, em ordem de id (as travas das linhas de
+       `pessoas` sempre na mesma ordem, sem deadlock entre lotes e o push), e pela chave (`id >` o último do lote
+       anterior): o percurso termina mesmo se uma pessoa continuasse candidata. Cada pessoa passa pelo
+       `recalcularCreditoPessoa` (a linha da pessoa `for no key update`, grava só o que mudou). Na tarefa o lote roda
+       no `tenancy.cx().transacao` com `travaVersao` e `esperaSemLimite` (como a expiração da relevância); no comando,
+       no `executorLoteCreditoDoCliente` (o cliente direto, com o `begin`/`commit` e até 3 tentativas em deadlock ou
+       falha de serialização). O tempo de cada lote com a trava vai no resumo (`MedidorTravaVersao`: p50, p95, máximo).
+       Duas execuções no mesmo dia: a segunda não acha candidata (o `calculado_em` andou na primeira); duas ao mesmo
+       tempo sem a trava consultiva (o percurso direto): os lotes dos dois percursos se serializam inteiros pela
+       7300001, que cada lote toma **antes** de ler as candidatas, e o segundo, lendo depois do commit do primeiro, não
+       acha quem já foi refeito. É essa ordem (7300001 → ler as candidatas) que garante; a `for no key update` da linha
+       da pessoa protege contra os outros escritores (a baixa, o push), não entre dois percursos. As candidatas e o
+       recálculo usam a mesma regra da parcela de crédito aberta (`PARCELA_DE_CREDITO_ABERTA`, exportada de
+       `credito-pessoas.ts`): uma situação aberta nova entra nos dois de uma vez. O `calculado_em` é gravado com o
+       `now()` do Postgres (o início da transação), o mesmo instante do "hoje" da loja e da empresa que decidiu o
+       vencido e o atraso: com o relógio da aplicação, a transação que começa antes da meia-noite da loja e grava
+       depois (a espera pela 7300001, sem limite no push e nas tarefas) gravaria o dia seguinte, e a parcela que
+       vencia naquele dia nunca viraria candidata (`vencimento >=` o dia do `calculado_em`). O horário é o do plano e o lote de 25 saiu da carga (abaixo); os dois são constantes
+       do código, e o `--lote` do comando muda o dele. Nenhuma pergunta nova ao dono.
+     - **A base dos juros no espelho** (a pendência do F4-B2, decisão 331): o `recalcularCreditoPessoa` lê numa consulta
+       as baixas das parcelas abertas da pessoa (em ordem de id) e grava em cada linha de `parcelas_credito_pessoas` o
+       `inicio_juros`, o `juros_pagos_periodo` e a `multa_paga` do `resumoBaixas` (o mesmo do `alocarRecebimento`, D309),
+       e as compara no "mudou": a baixa parcial e o estorno no escritório (que chamam o recálculo na transação deles)
+       sobem a versão da linha com os três, e a linha desce ao caixa no pull do `pessoas`. As baixas estornadas ficam de
+       fora pelo próprio `resumoBaixas` (o estorno volta a nulo e zeros).
+     - **O comando** `pnpm --filter api db:recalcular-credito --empresas 100001[,…] | --todas [--lote 25] [--corrigir]`
+       (molde do `db:recalcular-saldos`; papel `genesis_recalcular_credito`): percorre todas as pessoas do crédito
+       (`PESSOAS_DO_CREDITO`: parcela de crédito aberta, linha viva no saldo ou no espelho das parcelas, ou limite
+       próprio) pelas mesmas peças. Sem `--corrigir` só confere (refaz cada lote e desfaz com `rollback`) e conta o que
+       regravaria; com ele, grava. Sai com 1 na falha e com 2 na divergência sem `--corrigir`. Para depois de um
+       `db:reprocessar-financeiro` (F4-B19), de uma correção direta na base ou de uma restauração; e **uma vez depois da
+       implantação do F4-B22** (`--todas --corrigir`), para preencher a base dos juros das linhas que já têm baixa
+       parcial (até lá elas descem com nulo e zeros; sem loja usando o Genesis, D286, nada no caixa depende disso ainda).
+     - **A carga** `pnpm --filter api carga:credito-atraso` (`test/carga/credito-atraso.ts`, fora do CI): por SQL,
+       `--pessoas` clientes inventados com limite próprio, cada um com um crediário de 3 parcelas (uma vencida há 40
+       dias, uma que vence hoje nos `--vencendo` primeiros e daqui a 10 dias nos outros, uma daqui a 30) e a baixa
+       parcial em 1 de cada 4; mede a reconstrução (o comando com `--corrigir`), o dia seguinte pelo relógio falso (a
+       tarefa), a segunda execução do dia e a conferência sem `--corrigir`, e reprova se o dia seguinte refizer outras
+       pessoas que as que venceram, se a segunda achar candidata ou se a conferência divergir. Nesta sessão (PostgreSQL
+       16 local, sem carga paralela), com **20.000 pessoas e 2.000 vencendo, lotes de 25**: a reconstrução gravou as
+       20.000 linhas do saldo e as 60.000 do espelho em **187 s** (801 lotes; a 7300001 presa por lote p50 225 ms, p95
+       **310 ms**, máximo 380 ms; uns 9 ms por pessoa); o dia seguinte refez só as **2.000** em **20,7 s** (81 lotes,
+       trava máxima 322 ms), com exatamente 2.000 versões novas no saldo; a segunda execução, **0,1 s** sem nenhuma
+       candidata; a conferência, 148,5 s sem divergência (p95 220 ms). Com lotes de 50 (2.000 pessoas), a trava dobrou
+       (p95 535 ms) sem ganho no total: por isso o padrão ficou em 25, abaixo do p95 de 545 ms do retroativo (decisão
+       327). Os tempos são sensíveis à máquina e à carga paralela: repita a carga sozinha antes de concluir que piorou.
+     - **Os testes**: `credito-atraso.test.ts` (o relógio falso com `session_replication_role = replica`, sem versão:
+       a parcela vence e a tarefa grava uma vez e o pull recebe; nos dias seguintes nenhuma versão e o atraso derivado
+       cresce; com 30 dias de bloqueio, no dia 30 não e no 31 sim, também pela linha do espelho; a baixa que quita
+       desbloqueia na hora e desce; duas instâncias ao mesmo tempo e o percurso direto em dobro; mudar o limite padrão e
+       os dias de bloqueio sem recálculo; o cliente só com o limite padrão desce com a relevância manual ("Manter no PDV")
+       ou a compra na loja e não desce sem motivo; a baixa parcial de juros, multa e principal, a de só juros e o estorno
+       com os três no espelho e no pull; a reconstrução conferindo e corrigindo; o comando de verdade, `tsx
+       src/cli/recalcular-credito.ts`, com o código 2 e "divergentes" sem `--corrigir`, 0 e "regravados" com ele, 0 e
+       "idêntico" de novo, e 1 nos argumentos inválidos e na empresa que não existe; a trava consultiva presa por
+       outra conexão, que faz a tarefa voltar com `executada: false`; o `calculado_em` igual ao `now()` da transação
+       que recalculou, mesmo com a gravação bem depois do começo dela) e o `servicos-fundo.test.ts` (o agendamento).
 
 ## O que ainda não foi feito (Fase 0)
 

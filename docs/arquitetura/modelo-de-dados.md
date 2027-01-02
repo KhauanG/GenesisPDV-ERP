@@ -1776,7 +1776,7 @@ que altera `parcelas_financeiras`/`baixas_financeiras` de contas a receber dessa
 | `saldo_vencido` | `numeric(15,2)` | não | `0` | Parte vencida |
 | `maior_atraso_dias` | `integer` | não | `0` | Dias da parcela vencida mais antiga |
 | `parcelas_abertas` | `integer` | não | `0` | |
-| `calculado_em` | `timestamptz` | não | `now()` | Atrasos mudam com o tempo: tarefa diária recalcula `saldo_vencido`/`maior_atraso_dias` |
+| `calculado_em` | `timestamptz` | não | `now()` | O instante do último recálculo que gravou a linha: o `maior_atraso_dias` vale nele, e o atraso de hoje é `maior_atraso_dias + dias desde calculado_em` (com `saldo_vencido > 0`). A tarefa diária recalcula só quem teve parcela vencendo desde ele |
 
 - `uq_saldos_credito_pessoas_pessoa_id (pessoa_id)`.
 - Mantida pelo `recalcularCreditoPessoa` da API (F4-B3; README da API › decisão 310), junto com
@@ -1784,6 +1784,13 @@ que altera `parcelas_financeiras`/`baixas_financeiras` de contas a receber dessa
   forma de crédito, na mesma transação e com a 7300001 já presa. Grava só o que mudou: no dia seguinte, só o atraso
   maior (o caixa estima pelo `calculado_em`) não regrava a linha nem sobe a versão. A pessoa sem nada aberto e sem
   limite próprio não ganha linha (o caixa usa o limite padrão).
+- **Tarefa diária do atraso** (F4-B22; README da API › decisão 332): `genesis-credito-atraso`, às 04:43 de Brasília, por
+  empresa, refaz (em lotes curtos com a 7300001) só as pessoas com parcela de crédito aberta que **venceu desde o
+  último `calculado_em`** (no fuso da loja da conta): o `saldo_vencido` muda uma vez por parcela. Quem não teve parcela
+  vencendo não ganha versão; o bloqueio por atraso (atraso > `financeiro.dias_bloqueio_atraso`) é derivado na leitura,
+  pela API e pelo caixa, sem coluna. Mudar a `dias_bloqueio_atraso` ou o `limite_credito_padrao` não recalcula nada (as
+  chaves descem e são lidas na hora). A reconstrução de uma empresa é o `db:recalcular-credito` (sem `--corrigir`, só
+  confere).
 
 #### 3.5.4 `pessoas_relevancia_loja` (P, ↓ loja)
 
@@ -1856,8 +1863,8 @@ logicamente (a exclusão desce).
 | `vencimento` | `date` | não | — | |
 | `valor` | `numeric(15,2)` | não | — | Valor original |
 | `saldo` | `numeric(15,2)` | não | — | Em aberto |
-| `dias_atraso` | `integer` | não | `0` | Recalculado pela tarefa diária de `saldos_credito_pessoas`; o PDV recalcula pela data corrigida para juros/multa |
-| `inicio_juros` | `date` | sim | — | Início do período dos juros (`resumoBaixas.inicioJuros`, D309): a data da última baixa válida que abateu principal; nulo quando não há nenhuma (os juros correm do vencimento). O nulo é um valor definitivo, não "ainda não calculado", e a coluna nunca guarda o vencimento; a baixa que ficou só nos juros e na multa não muda o início. Desde a 0038 (F4-B21; README da API › decisão 331), calculada pela nuvem a partir do F4-B22 |
+| `dias_atraso` | `integer` | não | `0` | Vale no recálculo que gravou a linha (não é regravado todo dia: só junto com outra coluna); o PDV recalcula pela data corrigida para juros/multa |
+| `inicio_juros` | `date` | sim | — | Início do período dos juros (`resumoBaixas.inicioJuros`, D309): a data da última baixa válida que abateu principal; nulo quando não há nenhuma (os juros correm do vencimento). O nulo é um valor definitivo, não "ainda não calculado", e a coluna nunca guarda o vencimento; a baixa que ficou só nos juros e na multa não muda o início. Desde a 0038 (F4-B21; README da API › decisão 331); calculada pela nuvem desde o F4-B22 (decisão 332), pelo `resumoBaixas` das baixas da parcela, no recálculo que a baixa e o estorno chamam na transação deles |
 | `juros_pagos_periodo` | `numeric(15,2)` | não | `0` | `resumoBaixas.jurosPagosPeriodo`: os juros das baixas válidas sem principal datadas depois de `inicio_juros` (todas, com ele nulo); a baixa que fica toda nos juros não fecha o período (D309) |
 | `multa_paga` | `numeric(15,2)` | não | `0` | `resumoBaixas.multaPaga`: a soma das multas das baixas válidas (a multa se cobra uma vez) |
 

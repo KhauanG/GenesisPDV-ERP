@@ -48,6 +48,7 @@ const FILAS_DA_PLATAFORMA = [
   FILAS.tarefasInterrompidas,
   FILAS.manutencaoOnline,
   FILAS.cobrancasRecorrentes,
+  FILAS.creditoAtraso,
 ];
 
 /** Backup lógico mais velho que isto (o diário roda uma vez por dia, com folga) vira aviso. */

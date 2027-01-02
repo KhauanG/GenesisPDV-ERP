@@ -4174,6 +4174,11 @@ ao mesmo tempo. Antes de lançar o pagamento `a_prazo`/`credito_funcionario`/`e_
 
 O que o PDV **não** sabe offline: vendas a prazo de outros caixas ainda não sincronizadas, parcelas que venceram
 depois do último cálculo de atraso, baixas feitas no ERP após o último pull. Por isso o limite local é uma estimativa.
+A nuvem refaz o `saldo_vencido` de quem teve parcela vencendo desde o `calculado_em` na tarefa diária das 04:43 de
+Brasília (F4-B22; README da API › decisão 332), e só dele: o atraso do item 5 cresce com os dias sem versão nova da
+linha, e o bloqueio é derivado (atraso > `financeiro.dias_bloqueio_atraso`) nos dois lados. A baixa e o estorno no
+escritório refazem o crédito na transação deles, com a base dos juros e da multa das parcelas
+(`parcelas_credito_pessoas.inicio_juros`, `juros_pagos_periodo`, `multa_paga`, modelo 3.5.5).
 
 ### 14.2 Riscos aceitos
 

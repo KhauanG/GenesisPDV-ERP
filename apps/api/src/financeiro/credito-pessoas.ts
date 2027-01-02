@@ -11,6 +11,12 @@
  * caixa): se a única diferença é o atraso que cresceu com os dias, nada é regravado (senão todo devedor ganharia versão
  * nova todo dia). O `dias_atraso` da parcela segue a mesma regra: regravado só junto com outra coluna da linha.
  *
+ * A base dos juros e da multa de cada parcela aberta (F4-B22; README da API › decisões 331 e 332): o `inicio_juros`, o
+ * `juros_pagos_periodo` e a `multa_paga` da linha da parcela saem do `resumoBaixas` do shared (as baixas da parcela, a
+ * mesma conta da sugestão do ERP), no mesmo recálculo que a baixa e o estorno já chamam na transação deles; o caixa os
+ * usa no `alocarRecebimento` sem cobrar de novo os juros e a multa da parcela com baixa parcial. Não dependem do dia:
+ * mudam só com uma baixa ou um estorno.
+ *
  * Travas (plano da Fase 4 › Padrões, "Ordem das travas"): a 7300001 já presa (assertiva), depois a linha da pessoa com
  * `for no key update` (dois recálculos da mesma pessoa se enfileiram, e a FK das filhas não espera) antes de ler as
  * parcelas.
@@ -21,11 +27,23 @@
  * mesmo fuso, o atraso que só cresceu com os dias bate com a estimativa a qualquer hora, mesmo com lojas de fusos
  * diferentes (contado no fuso de cada loja, a hora entre as duas meias-noites regravaria a linha só pelo atraso).
  */
-import { atrasoCredito, atrasoParcela, dec, decTexto, saldoParcela } from '@genesis/shared';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  atrasoCredito,
+  atrasoParcela,
+  dec,
+  decTexto,
+  resumoBaixas,
+  saldoParcela,
+  type BaixaResumo,
+} from '@genesis/shared';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { fusoDaEmpresa, hojeNaEmpresa, hojeNaLoja } from '../comum/fuso.js';
 import { lerConfiguracao } from '../configuracoes/valores.js';
-import { parcelasCreditoPessoas, saldosCreditoPessoas } from '../database/empresa/schema/index.js';
+import {
+  baixasFinanceiras,
+  parcelasCreditoPessoas,
+  saldosCreditoPessoas,
+} from '../database/empresa/schema/index.js';
 import { recalcularRelevancia } from '../pessoas/relevancia.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { cortar, exigirTravaVersao, type DepsFinanceiro } from './comum.js';
@@ -38,6 +56,16 @@ export const FORMA_DE_CREDITO = sql`(f.a_prazo or f.credito_funcionario or f.e_b
 
 /** As situações gravadas em que a parcela ainda deve (a Atrasada é derivada delas). */
 const SITUACOES_ABERTAS = sql`('em_aberto', 'parcial', 'boleto_enviado')`;
+
+/**
+ * A parcela a receber de forma de crédito ainda aberta (SQL; `p` é `parcelas_financeiras`, `c` a conta dela e `f` a
+ * forma efetiva): a regra única do que entra no crédito do cliente, usada pelo `recalcularCreditoPessoa` e pelas
+ * consultas da tarefa diária e da reconstrução (`credito-atraso.ts`), para a tarefa escolher exatamente as pessoas
+ * cujo vencido o recálculo muda.
+ */
+export const PARCELA_DE_CREDITO_ABERTA = sql`
+  c.tipo = 'receber' and c.pessoa_id is not null and c.excluido_em is null and p.excluido_em is null
+  and p.situacao in ${SITUACOES_ABERTAS} and p.valor_liquido > p.valor_pago and ${FORMA_DE_CREDITO}`;
 
 /**
  * As pessoas cujo crédito uma conta a receber move: a da conta, se alguma parcela é de forma de crédito. Quem muda a
@@ -65,6 +93,15 @@ export interface CreditoRecalculado {
   maiorAtrasoDias: number;
   parcelasAbertas: number;
 }
+
+/**
+ * O `calculado_em` gravado: o `now()` do Postgres, o mesmo instante (o início da transação) do `hoje_loja` e do
+ * `hoje_empresa` que decidiram o vencido e o atraso. Com o relógio da aplicação, a transação que começa antes da
+ * meia-noite da loja e grava depois (a espera pela 7300001, sem limite no push e nas tarefas) gravaria o dia seguinte
+ * ao "hoje" da conta, e a parcela que vencia naquele dia nunca viraria candidata da tarefa diária
+ * (`PESSOAS_COM_PARCELA_QUE_VENCEU` pede `vencimento >=` o dia do `calculado_em`). README da API › decisão 332.
+ */
+const CALCULADO_EM = sql`now()`;
 
 type ParcelaAberta = {
   id: string;
@@ -99,9 +136,37 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
       join contas_financeiras c on c.id = p.conta_id
       join formas_pagamento f on f.id = coalesce(p.forma_pagamento_id, c.forma_pagamento_id)
       left join vendas v on v.id = c.venda_id
-     where c.pessoa_id = ${pessoaId} and c.tipo = 'receber' and c.excluido_em is null and p.excluido_em is null
-       and p.situacao in ${SITUACOES_ABERTAS} and p.valor_liquido > p.valor_pago and ${FORMA_DE_CREDITO}
+     where c.pessoa_id = ${pessoaId} and ${PARCELA_DE_CREDITO_ABERTA}
      order by p.vencimento, c.codigo, p.numero`);
+
+  // As baixas das parcelas abertas (todas: o resumo separa as válidas), numa consulta só, para a base dos juros e da multa.
+  const baixasPorParcela = new Map<string, BaixaResumo[]>();
+  if (abertas.length) {
+    const baixas = await tx
+      .select({
+        parcelaId: baixasFinanceiras.parcelaId,
+        dataPagamento: baixasFinanceiras.dataPagamento,
+        valorPago: baixasFinanceiras.valorPago,
+        juros: baixasFinanceiras.juros,
+        multa: baixasFinanceiras.multa,
+        desconto: baixasFinanceiras.desconto,
+        estornada: baixasFinanceiras.estornada,
+        estornoDeId: baixasFinanceiras.estornoDeId,
+      })
+      .from(baixasFinanceiras)
+      .where(
+        inArray(
+          baixasFinanceiras.parcelaId,
+          abertas.map((p) => p.id),
+        ),
+      )
+      .orderBy(asc(baixasFinanceiras.id));
+    for (const { parcelaId, ...b } of baixas) {
+      const lista = baixasPorParcela.get(parcelaId);
+      if (lista) lista.push(b);
+      else baixasPorParcela.set(parcelaId, [b]);
+    }
+  }
 
   // O limite efetivo: o da pessoa, senão o padrão da empresa (`financeiro.limite_credito_padrao`).
   const limite = decTexto(
@@ -120,6 +185,7 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
       // Vencida na loja; os dias, no fuso da empresa (o da estimativa pelo `calculado_em`).
       maiorAtraso = Math.max(maiorAtraso, atrasoParcela(p.vencimento, p.hoje_empresa));
     }
+    const resumo = resumoBaixas(p.valor_liquido, baixasPorParcela.get(p.id) ?? []);
     return {
       parcelaFinanceiraId: p.id,
       documento: cortar(p.documento, 40),
@@ -128,6 +194,9 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
       valor: decTexto(p.valor_liquido, 2),
       saldo,
       diasAtraso: atraso,
+      inicioJuros: resumo.inicioJuros,
+      jurosPagosPeriodo: resumo.jurosPagosPeriodo,
+      multaPaga: resumo.multaPaga,
     };
   });
   const novo = {
@@ -173,13 +242,13 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
     if (!igual) {
       await tx
         .update(saldosCreditoPessoas)
-        .set({ ...novo, excluidoEm: null, calculadoEm: new Date(), atualizadoEm: new Date() })
+        .set({ ...novo, excluidoEm: null, calculadoEm: CALCULADO_EM, atualizadoEm: new Date() })
         .where(eq(saldosCreditoPessoas.id, atual.id));
       saldoGravado = true;
     }
   } else if (linhas.length > 0 || dec(pessoa.limite_compras).gt(0)) {
     // Sem nada aberto e sem limite próprio a pessoa não precisa da linha (o caixa usa o padrão da empresa).
-    await tx.insert(saldosCreditoPessoas).values({ pessoaId, ...novo, calculadoEm: new Date() });
+    await tx.insert(saldosCreditoPessoas).values({ pessoaId, ...novo, calculadoEm: CALCULADO_EM });
     saldoGravado = true;
   }
 
@@ -231,7 +300,10 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
       e.numero !== l.numero ||
       e.vencimento !== l.vencimento ||
       !dec(e.valor).eq(dec(l.valor)) ||
-      !dec(e.saldo).eq(dec(l.saldo));
+      !dec(e.saldo).eq(dec(l.saldo)) ||
+      (e.inicioJuros ?? null) !== l.inicioJuros ||
+      !dec(e.jurosPagosPeriodo).eq(dec(l.jurosPagosPeriodo)) ||
+      !dec(e.multaPaga).eq(dec(l.multaPaga));
     if (mudou) {
       await tx
         .update(parcelasCreditoPessoas)
