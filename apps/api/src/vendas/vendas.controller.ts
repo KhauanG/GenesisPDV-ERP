@@ -73,7 +73,7 @@ import {
   volumesDoBanco,
 } from './rascunho-erp.js';
 import {
-  alertaDaLinha,
+  alertaDaLinhaNasLojas,
   alertasDaVendaSql,
   cienteAlertaVendas,
   lerAlertasVendas,
@@ -310,7 +310,12 @@ export class VendasController {
            where pg.venda_id = ${vendaId} and pg.excluido_em is null order by pg.sequencia`),
         v.cancelamento_origem === 'erp' ? formaDevolucaoGravada(db, vendaId) : Promise.resolve(null),
         lerTrocas(db, { vendaId }, visivelTroca),
-        lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
+        // O `LIMITE_CREDITO_EXCEDIDO` da pessoa (F4-B24) só com `contas_receber.ver` (D306), e só com as vendas das
+        // lojas da sessão.
+        lerAlertasVendas(
+          db,
+          alertasDaVendaSql(vendaId, { limiteCredito: sessao.permissoes.has('contas_receber.ver') }),
+        ),
         rascunhoErp ? formularioRascunhoGravado(db, vendaId) : Promise.resolve(null),
         // A venda do ERP convertida de um orçamento (F3-B62): a escolha de preços e o desconto do item dele.
         v.canal === 'erp' && v.orcamento_id ? lerOrcamentoDaVenda(db, vendaId) : Promise.resolve(null),
@@ -488,7 +493,7 @@ export class VendasController {
         },
         transportadoraNome: texto(v.transportadora_nome),
         trocas,
-        alertas: alertas.map(alertaDaLinha),
+        alertas: alertas.map(alertaDaLinhaNasLojas(sessao.lojas)),
         contas: contas.filter(contaVisivel(sessao)).map((c) => ({
           id: c.id as string,
           codigo: Number(c.codigo),

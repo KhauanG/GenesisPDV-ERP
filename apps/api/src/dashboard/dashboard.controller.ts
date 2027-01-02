@@ -2,6 +2,7 @@ import { Controller, Get, Inject, Query } from '@nestjs/common';
 import {
   ALERTA_EVENTO_COM_ERRO,
   ALERTA_FINANCEIRO_PENDENTE,
+  ALERTA_LIMITE_CREDITO_EXCEDIDO,
   ALERTAS_PAINEL_VENDAS,
   ALERTA_EVENTO_DESCARTADO,
   ALERTA_EVENTO_DIVERGENTE,
@@ -166,6 +167,11 @@ const diasNoMes = (mes: string) => {
  * (a mesma Atrasada derivada da listagem). E o painel **"Contas vencendo hoje"** (com `contas_receber.ver` /
  * `contas_pagar.ver`, cada tipo pela sua): as parcelas com saldo que vencem hoje no fuso da loja da conta, de qualquer
  * mês, com o total, o saldo e as 10 de maior saldo. A chave do cache leva as duas permissões.
+ *
+ * Desde o F4-B24 (SYNC 14.3; README da API › decisão 335), o painel **"Clientes acima do limite de crédito"** (com
+ * `contas_receber.ver`): os `LIMITE_CREDITO_EXCEDIDO` abertos (o `aviso` e o `info`, que o painel de críticos não
+ * mostra), o `aviso` primeiro, com o link ao cadastro da pessoa, onde se decide. É o ponto de descoberta do alerta da
+ * corrida dos caixas offline (D9): sem ele, só quem abrisse a venda ou o cadastro certo o veria.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -283,6 +289,7 @@ export class DashboardController {
         sessoesAntigas,
         contasMes,
         vencendoHoje,
+        acimaDoLimite,
       ] = await Promise.all([
         db.execute<{ ativas: number; novas: number }>(sql`
           select count(*) filter (where ativa)::int as ativas,
@@ -489,6 +496,32 @@ export class DashboardController {
                where x.ordem <= ${MAXIMO_ITENS_PAINEL_DASHBOARD}
                order by x.tipo, x.ordem`)
           : null,
+        // F4-B24 (SYNC 14.3): os clientes com o `LIMITE_CREDITO_EXCEDIDO` aberto, com `contas_receber.ver` (o portão do
+        // bloco Crédito do cadastro, D306). O alerta é da pessoa em todas as lojas (o crédito é um só): sem o filtro de
+        // loja. O `aviso` (a venda sem liberação, D9) primeiro, depois o maior excedido.
+        verReceber
+          ? db.execute<{
+              id: string;
+              pessoa_id: string;
+              pessoa_nome: string | null;
+              severidade: string;
+              limite: string | null;
+              saldo_aberto: string | null;
+              excedido: string | null;
+              atualizado_em: Date | string;
+              total: number;
+            }>(sql`
+              select a.id, a.registro_id as pessoa_id, coalesce(pe.nome, a.dados ->> 'pessoa_nome') as pessoa_nome,
+                     a.severidade, a.dados ->> 'limite' as limite, a.dados ->> 'saldo_aberto' as saldo_aberto,
+                     a.dados ->> 'excedido' as excedido, a.atualizado_em, count(*) over ()::int as total
+                from alertas a
+                left join pessoas pe on pe.id = a.registro_id
+               where a.tipo = ${ALERTA_LIMITE_CREDITO_EXCEDIDO} and a.entidade = 'pessoas'
+                 and a.resolvido_em is null and a.excluido_em is null
+               order by (a.severidade = 'aviso') desc, (a.dados ->> 'excedido')::numeric desc nulls last,
+                        a.atualizado_em desc, a.id
+               limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
+          : null,
       ]);
       // F3-B52c (D239): os caixas ativos abaixo da versão de um recurso com trava já ligado, das lojas do filtro (ou das
       // permitidas), com a de treino junto como os PDVs. Calculado na hora: some quando o caixa atualiza.
@@ -584,6 +617,21 @@ export class DashboardController {
                 })),
               }
             : null,
+        clientesAcimaDoLimite: acimaDoLimite
+          ? {
+              total: acimaDoLimite.rows[0]?.total ?? 0,
+              recentes: acimaDoLimite.rows.map((r) => ({
+                alertaId: r.id,
+                pessoaId: r.pessoa_id,
+                pessoaNome: r.pessoa_nome,
+                severidade: r.severidade === 'aviso' ? 'aviso' : 'info',
+                limite: r.limite,
+                saldoAberto: r.saldo_aberto,
+                excedido: r.excedido,
+                atualizadoEm: new Date(r.atualizado_em).toISOString(),
+              })),
+            }
+          : null,
         sessoesAntigas: sessoesAntigas
           ? {
               total: sessoesAntigas.rows[0]?.total ?? 0,

@@ -21,6 +21,10 @@
  * `for no key update` (dois recálculos da mesma pessoa se enfileiram, e a FK das filhas não espera) antes de ler as
  * parcelas.
  *
+ * O alerta `LIMITE_CREDITO_EXCEDIDO` (F4-B24; SYNC 14.3): o recálculo confere o saldo em aberto contra o limite efetivo
+ * de agora e fecha o alerta aberto da pessoa quando ele cabe (`fecharAlertaLimiteCredito`, pela chave do alerta); quem
+ * o abre é a venda aplicada (`alertarLimiteCreditoExcedido`).
+ *
  * Fusos: a parcela vence (entra no saldo vencido e no `dias_atraso` da linha dela) no fuso da loja da conta. O
  * `maior_atraso_dias` da linha do saldo conta os dias das parcelas já vencidas no fuso da **empresa**, o mesmo da
  * estimativa (o dia do `calculado_em` e o hoje), porque o crédito é da pessoa em todas as lojas: com os dois lados no
@@ -47,6 +51,7 @@ import {
 import { recalcularRelevancia } from '../pessoas/relevancia.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { cortar, exigirTravaVersao, type DepsFinanceiro } from './comum.js';
+import { fecharAlertaLimiteCredito } from './integracao/limite-credito.js';
 
 /**
  * A forma de crédito (SQL): a parcela entra no crédito do cliente quando a forma dela (ou a da conta) é a prazo, crédito
@@ -314,6 +319,8 @@ export async function recalcularCreditoPessoa(tx: DbEmpresa, pessoaId: string): 
   }
 
   await recalcularRelevancia(tx, [pessoaId]);
+  // F4-B24 (SYNC 14.3): o saldo que voltou para dentro do limite fecha o `LIMITE_CREDITO_EXCEDIDO` aberto da pessoa.
+  await fecharAlertaLimiteCredito(tx, pessoaId, { saldoAberto: novo.saldoAberto, limite: novo.limite });
   return { saldoGravado, parcelasGravadas, ...novo };
 }
 

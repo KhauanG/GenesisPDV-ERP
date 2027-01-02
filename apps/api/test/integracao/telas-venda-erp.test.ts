@@ -515,7 +515,7 @@ describe('prévia do formulário (POST /vendas/previa)', () => {
     expect(p.produtos.find((x) => x.id === generico)!.pedePreco).toBe(true);
   });
 
-  it('o aviso do limite de crédito antes do Finalizar (D246): a prazo acima do limite do cliente; abaixo, nada', async () => {
+  it('o aviso do limite de crédito antes do Finalizar (F4-B24): a prazo acima do disponível do cliente; abaixo, nada', async () => {
     const [{ id: caderneta }] = (await consultar<{ id: string }>(
       emp.nomeBanco,
       "select id from formas_pagamento where descricao = 'Caderneta' and excluido_em is null",
@@ -537,8 +537,17 @@ describe('prévia do formulário (POST /vendas/previa)', () => {
     const acima = await previa('20.00');
     expect(acima.status, JSON.stringify(acima.body)).toBe(200);
     expect((acima.body as PreviaVendaErp).avisos).toEqual([
-      { codigo: 'limite_credito', mensagem: expect.stringContaining('A venda pode ser finalizada') },
+      { codigo: 'limite_credito', mensagem: expect.stringContaining('A venda não finaliza assim') },
     ]);
+    // F4-B24: a prévia traz o crédito do cliente (o vendedor não tem `pessoas.editar_credito` nem
+    // `contas_receber.ver`: sem o saldo em aberto, D306).
+    expect((acima.body as PreviaVendaErp).credito).toMatchObject({
+      limite: '10.00',
+      saldoAberto: null,
+      disponivel: '10.00',
+      aPrazo: '20.00',
+      motivo: 'limite',
+    });
     const abaixo = await previa('10.00');
     expect((abaixo.body as PreviaVendaErp).avisos).toEqual([]);
   });

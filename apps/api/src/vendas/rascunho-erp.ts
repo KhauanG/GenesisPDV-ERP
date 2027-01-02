@@ -563,8 +563,8 @@ async function conferirPagamentos(
   const ids = [...new Set(entrada.map((p) => p.formaPagamentoId))];
   const { rows } = await tx.execute<Record<string, unknown>>(sql`
     select f.id, f.descricao, f.tipo_forma, f.meio_pagamento_fiscal, f.integracao, f.lanca_quitada, f.exige_pessoa,
-           f.a_prazo, f.ativa, f.permite_parcelar, f.parcelas_maximo, f.parcela_valor_minimo::text as parcela_valor_minimo,
-           f.taxa_pct::text as taxa_pct,
+           f.a_prazo, f.credito_funcionario, f.e_boleto, f.ativa, f.permite_parcelar, f.parcelas_maximo,
+           f.parcela_valor_minimo::text as parcela_valor_minimo, f.taxa_pct::text as taxa_pct,
            exists (select 1 from formas_pagamento_lojas fl where fl.forma_pagamento_id = f.id and fl.excluido_em is null
                     and (fl.loja_id is null or fl.loja_id = ${lojaId})) as na_loja
       from formas_pagamento f

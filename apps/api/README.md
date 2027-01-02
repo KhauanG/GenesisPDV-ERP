@@ -13942,6 +13942,95 @@ pela recomendação, aval do dono de 24/12/2026).
        com a auditoria da cancelada; a venda com o financeiro pendente sem consumir, a reserva no reservado e a recusa
        do outro caixa, e o retroativo consumindo; a chave desligada com a v1 e a v2 consumindo) e o `contratos.spec.ts`
        (o campo opcional, o máximo e o uuid).
+335. **O limite de crédito depois da venda: o `LIMITE_CREDITO_EXCEDIDO` e o bloqueio na venda do ERP** (Fase 4,
+     F4-B24; SYNC 14.3; ERP 7.2 e 15.4; F4-Q2 = D9, F4-Q11 = D304; sem migração; `financeiro/integracao/limite-credito.ts`,
+     `sync/handlers/vendas.ts`, `vendas/{finalizar-erp,formulario-erp,rascunho-erp,vales-erp,vendas.controller}.ts`,
+     `financeiro/credito-pessoas.ts`, `pessoas/{pessoas.controller,resumo-financeiro}.ts`,
+     `dashboard/dashboard.controller.ts` e, no shared, `vendas.ts`, `vales-erp.ts`, `pessoas.ts` e `dashboard.ts`; README
+     do ERP › decisão 155).
+     - **A reconciliação do push** (`alertarLimiteCreditoExcedido`): no `venda.finalizada` (qualquer versão) com o
+       financeiro da venda `gerado`, depois do consumo das reservas (decisão 334), cada pessoa das contas a receber da
+       venda em forma de crédito (`a_prazo`, `credito_funcionario`, `e_boleto`, a mesma condição do recálculo) cujo
+       `saldo_aberto` da projeção passou do limite efetivo lido na hora (`limite_compras ?? financeiro.limite_credito_padrao`)
+       ganha o alerta. **Nunca recusa** (P6): só lê a projeção, já refeita na mesma transação com a linha da pessoa presa
+       (7300001 → pessoa), e grava o alerta; sem lock novo. Com a chave desligada ou o financeiro `pendente` não há saldo
+       para conferir, e o alerta não sai (o retroativo do F4-B19 também não o gera: ele confere só o fechamento, abaixo).
+     - **Um alerta aberto por pessoa** (`entidade = 'pessoas'`, `registro_id` = a pessoa, `chave_deduplicacao =
+       limite_credito_excedido:<pessoa>`, o índice único parcial dos abertos): a venda seguinte acima do limite com ele
+       aberto entra em `dados.vendas` (sem repetir, as 20 mais recentes, `VENDAS_NO_ALERTA_LIMITE`: `venda_id`,
+       `numero_exibicao`, `loja_id`, `numero_caixa` (0 = ERP), `terminal_id`, `liberada`, `com_reserva`, `valor`,
+       `registrada_em`) e refaz `limite`, `saldo_aberto`, `excedido`, o título e a mensagem; o resultado do push leva o
+       tipo em `alertas` só quando o alerta é novo. O plano falava em um alerta por venda; por pessoa, o escritório vê um
+       item por cliente a resolver (a decisão do SYNC 14.3 é sobre o cliente: cobrar, ajustar o limite, bloquear), e o
+       fechamento automático fica um `update` pela chave. **Severidade**: `info` enquanto todas as vendas que entraram
+       no alerta vieram com a liberação `limite_credito` do caixa (ou com a confirmação do ERP), `aviso` a partir da
+       primeira sem ela (a corrida offline, D9), guardado em `dados.alguma_sem_liberacao` (cumulativo: a lista guarda só
+       as 20 últimas, e a venda sem liberação que sai dela não faz o alerta voltar a `info`; o aberto gravado antes do
+       indicador cai na lista que tem); `com_reserva` marca a venda que consumiu a reserva online (a corrida de dois
+       caixas, a mensagem não fala em "sem internet" nela).
+     - **O fechamento automático** (`fecharAlertaLimiteCredito`): o `recalcularCreditoPessoa` (a baixa, o estorno, o
+       cancelamento e a devolução, a renegociação, a tarefa do atraso, o retroativo) confere o saldo novo contra o limite
+       e fecha o aberto pela chave quando ele cabe (`resolvido_em`, `resolucao` "O saldo em aberto do cliente voltou
+       para dentro do limite de crédito."); o `PUT /pessoas/:id` que muda o `limiteCompras` confere também. Quando ainda
+       não cabe (a baixa parcial, o estorno, o limite novo que não cobre o saldo), o aberto fica, com o `limite`, o
+       `saldo_aberto`, o `excedido`, o título e a mensagem de agora (a frase é do presente, "está acima do limite … em
+       R$ X. Passou do limite na venda …"; a severidade e as vendas não mudam; sem `update` quando nada mudou): a tela
+       não mostra ao lado do "Em aberto" real um saldo que já não vale. Leitura e `update` pelo índice da chave, sem
+       percorrer `alertas`. **Fica de fora**: mudar o `financeiro.limite_credito_padrao` não
+       recalcula ninguém (decisão 332), então o alerta de quem usa o padrão fecha no próximo recálculo da pessoa; baixar
+       o limite no cadastro não abre alerta (ele nasce da venda, SYNC 14.3); o "Cancelar e refazer" não abre outro (a
+       venda refeita passa pelo Finalizar, abaixo).
+     - **A venda do ERP** (F4-Q11 = D304, antes só aviso pela D246): o Finalizar, com a 7300001 já presa, trava a linha
+       da pessoa (`for no key update`, a ordem do push e da reserva online) e lê o crédito da consulta do caixa
+       (`creditoDa` do `credito-online.ts`, decisão 333: o limite efetivo, o saldo, as reservas vivas dos caixas, o
+       atraso) contra o que a venda põe nas formas de crédito (`creditoParaVenda`). Recusa (422
+       `detalhes.codigo = 'limite_credito_excedido'`, `credito: CreditoVendaErp`, `podeLiberar`) quando o crédito está
+       bloqueado no cadastro (`motivo: 'manual'`), em atraso além do `financeiro.dias_bloqueio_atraso` (`'atraso'`) ou o
+       valor passa do disponível (`'limite'`): o mesmo que o caixa recusa (PDV 16.8; ERP 7.2, o bloqueio impede a venda a
+       prazo). Quem tem `pessoas.editar_credito` passa com `confirmarLimite: true`: a venda leva o aviso `limite_credito`
+       (como antes), a auditoria própria `liberacao` ("Vendas › Venda › Vender assim mesmo", `depois` com `acao:
+       'limite_credito'`, a pessoa, o motivo, o limite, o saldo, o reservado, o disponível, o a prazo, o atraso e se
+       abriu alerta) e, com o saldo acima do limite, o alerta `info` do caixa 0. A confirmação sobrando (dentro do
+       disponível) não audita nada. O código vai em minúsculas, como os outros de `RECUSAS_FINALIZAR_VENDA` (o plano
+       escrevia em maiúsculas), e o campo é `confirmarLimite`, no padrão do corpo do ERP (o plano escrevia
+       `confirmar_limite`). A **prévia** (`POST /vendas/previa`) traz o `credito` e o aviso do que o Finalizar vai fazer
+       (sem travar). O `conferirPagamentos` do rascunho passa a ler também o `credito_funcionario` e o `e_boleto` das
+       formas (o `valorDeCredito` soma as três; a condição de forma de crédito existe em três cópias, o `FORMA_DE_CREDITO`
+       do recálculo, a cópia em SQL do alerta e essa em JS, cada uma com o comentário apontando as outras: o ciclo de
+       importação impede uma constante única). O motivo do bloqueio é o `motivoBloqueio` do caixa (`credito-online.ts`),
+       o mesmo nos dois (a pessoa inativa, que o rascunho já recusa, cairia como `manual`).
+     - **O crédito na prévia e no 422 segue o `contas_receber.ver`** (D306, o portão do bloco Crédito do resumo da pessoa):
+       sem ela (o Vendedor padrão, que lança venda), o `CreditoVendaErp` vem com o `saldoAberto`, o `reservado` e o
+       `atraso` nulos (`creditoVisivel`) e a frase (`textoLimiteCredito`) não cita o em aberto, o reservado nem os dias
+       ("vencida há mais que os 30 dia(s)"); o limite, o disponível, o que a venda põe e o motivo continuam (é com eles que
+       a tela decide). A auditoria `liberacao` guarda o crédito inteiro.
+     - **Onde o alerta aparece**: não há tela geral de alertas no ERP (o painel completo é da Fase 5), e a "tela de
+       Alertas" do plano virou três lugares. O **ponto de descoberta** é o painel **"Clientes acima do limite de
+       crédito"** do Dashboard (`clientesAcimaDoLimite`, com `contas_receber.ver`): os abertos, o `aviso` primeiro e, dentro
+       dele, o maior excedido, o total e os 10 primeiros, cada um com o link ao cadastro; é da pessoa em todas as lojas,
+       então não segue o filtro de loja (opcional no contrato: a API anterior não o manda). Sem ele, o `aviso` da corrida
+       offline (D9) só seria visto por quem abrisse por acaso a venda ou o cadastro certo, e o painel de críticos não o
+       mostra (é `aviso`/`info`). Além dele, o alerta entra no detalhe de cada venda da lista (`alertasDaVendaSql`
+       procura também `dados.vendas @> [{venda_id}]`) **só com `contas_receber.ver`** (a mensagem traz o saldo de todas
+       as lojas, o mesmo portão do bloco Crédito), e no bloco Crédito do Resumo financeiro da pessoa
+       (`credito.alertaLimite`, o aberto pela chave), com `pessoa` e `vendas` (`AlertaVendasErp`) para os links. Para a
+       sessão restrita a lojas (`alertaDaLinhaNasLojas`), as `vendas` são só as das lojas dela e o `lojaNome` some quando
+       o alerta é de outra loja. Não tem "Ciente": fecha sozinho pelo saldo.
+     - **Nada muda no caixa instalado** (o push continua igual; a liberação `limite_credito` é a do F4-B21, que os caixas
+       publicados não mandam, então o alerta deles é `aviso`); sem migração; nenhuma pergunta nova ao dono.
+     - **Os testes**: `limite-credito.test.ts` (o push offline acima do limite, `aviso`; com a liberação, `info`; dentro
+       do limite, nada; a segunda venda no mesmo alerta virando `aviso`; a reserva consumida com `com_reserva`; o
+       fechamento pelo recálculo e pelo `PUT /pessoas`, e o alerta novo depois do fechado; o detalhe da venda e o resumo
+       da pessoa; o saldo ainda acima refeito no alerta pelo recálculo e pelo cadastro; o `aviso` cumulativo depois de a
+       lista girar; o detalhe da venda sem `contas_receber.ver` sem o alerta e o Financeiro de uma loja sem a venda e o
+       nome da outra; o painel do Dashboard, o `aviso` primeiro, nulo sem a permissão e sem o fechado; a venda do ERP com
+       o saldo do caixa: a prévia, o vendedor recusado com e sem a confirmação e sem o saldo em aberto, o Master sem e com
+       ela, a auditoria e o alerta `info`; o boleto e o crédito de funcionário acima do disponível; o atraso além de
+       `financeiro.dias_bloqueio_atraso` com e sem os dias; dentro do disponível sem aviso, o bloqueio no cadastro e a
+       venda em dinheiro do bloqueado) e `finalizar-venda-erp.test.ts` (a recusa do bloqueado e acima do disponível, a confirmação
+       e a auditoria `liberacao`); ajustados ao bloqueio o `financeiro-venda.test.ts` (o Master finaliza com a
+       confirmação), o `telas-venda-erp.test.ts` (o texto e o `credito` da prévia) e o
+       `pessoas-resumo-financeiro.test.ts` (o `alertaLimite`).
 
 ## O que ainda não foi feito (Fase 0)
 

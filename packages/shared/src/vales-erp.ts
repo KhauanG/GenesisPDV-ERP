@@ -202,6 +202,13 @@ export interface AlertaVendasErp {
   resolvidoEm: string | null;
   resolvidoPorNome: string | null;
   resolucao: string | null;
+  /**
+   * A pessoa do alerta (`dados.pessoa_id`), para o link ao cadastro: hoje, o `LIMITE_CREDITO_EXCEDIDO` (F4-B24).
+   * Ausente ou nulo nos outros.
+   */
+  pessoa?: { id: string; nome: string | null } | null;
+  /** As vendas citadas no alerta (`dados.vendas`), para o link a cada uma: hoje, o `LIMITE_CREDITO_EXCEDIDO`. */
+  vendas?: { id: string; numeroExibicao: string | null }[];
 }
 
 export interface ValeDetalhe extends ValeResumo {
@@ -318,6 +325,22 @@ export const ALERTA_BAIXA_INTERNA_MISTURADA = 'BAIXA_INTERNA_MISTURADA';
 export const ALERTA_FINANCEIRO_PENDENTE = 'FINANCEIRO_PENDENTE';
 
 /**
+ * Aviso ou informação (F4-B24; SYNC 14.3; F4-Q2 = D9): depois de aplicar uma venda com pagamento nas formas de crédito
+ * (a prazo, crédito de funcionário, boleto), o saldo em aberto do cliente (`saldos_credito_pessoas`) passou do limite
+ * efetivo dele (`pessoas.limite_compras ?? financeiro.limite_credito_padrao`). A nuvem **nunca recusa** a venda: o ERP
+ * decide (cobrar, ajustar o limite, bloquear o crédito). **Um aberto por pessoa** (`limite_credito_excedido:<pessoa>`,
+ * `entidade = 'pessoas'`), com as vendas envolvidas em `dados.vendas` (o terminal, se houve a liberação `limite_credito`
+ * e se havia reserva online); `info` quando todas vieram com a liberação (ou com a confirmação do ERP), `aviso` quando
+ * alguma não veio (a corrida dos caixas offline). Fecha sozinho quando o saldo volta para dentro do limite (o
+ * recálculo do crédito, ou o limite da pessoa aumentado no cadastro). Sem "Ciente".
+ */
+export const ALERTA_LIMITE_CREDITO_EXCEDIDO = 'LIMITE_CREDITO_EXCEDIDO';
+
+/** A chave de deduplicação do `LIMITE_CREDITO_EXCEDIDO` (um aberto por pessoa). */
+export const chaveLimiteCreditoExcedido = (pessoaId: string) =>
+  `limite_credito_excedido:${pessoaId.toLowerCase()}`;
+
+/**
  * Os críticos de Vendas no painel do Dashboard (D231): para quem tem `vendas.ver`, com o link ao vale ou à venda. Os
  * dos terminais continuam com `terminais.ver`. Desde o F3-B51 (D233), também a baixa interna misturada; desde o F3-B60,
  * o orçamento convertido duas vezes (o link à segunda venda); desde o F4-B15b, o financeiro pendente da venda.
@@ -345,7 +368,8 @@ export const ALERTAS_CIENTE_VENDAS: readonly string[] = [
 
 /**
  * Os alertas que o detalhe da venda mostra: os do "Ciente" e o `FINANCEIRO_PENDENTE` (F4-B15b), que não tem "Ciente"
- * (fecha quando o financeiro da venda é gerado).
+ * (fecha quando o financeiro da venda é gerado). O `LIMITE_CREDITO_EXCEDIDO` (F4-B24) também aparece no detalhe da
+ * venda citada nele, mas é da pessoa (`entidade = 'pessoas'`): a API o procura pelas `dados.vendas`.
  */
 export const ALERTAS_DA_VENDA: readonly string[] = [...ALERTAS_CIENTE_VENDAS, ALERTA_FINANCEIRO_PENDENTE];
 
@@ -364,6 +388,7 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO]: 'Orçamento cancelado ou excluído convertido no caixa',
   [ALERTA_ORCAMENTO_DESCONHECIDO]: 'Venda com orçamento desconhecido',
   [ALERTA_FINANCEIRO_PENDENTE]: 'Financeiro pendente (venda ou caixa)',
+  [ALERTA_LIMITE_CREDITO_EXCEDIDO]: 'Cliente acima do limite de crédito',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

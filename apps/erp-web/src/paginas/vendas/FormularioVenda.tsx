@@ -15,6 +15,7 @@ import {
   type AlterarComplementosVendaEntrada,
   type CriarRascunhoVendaEntrada,
   type DescontoInformadoVenda,
+  type DetalhesLimiteCreditoExcedido,
   type FaltaEstoqueFinalizar,
   type ItemCalculoVenda,
   type ItemRascunhoVenda,
@@ -580,6 +581,8 @@ export function vencimentosGerados(
 interface Recusa {
   mensagem: string;
   faltas: FaltaEstoqueFinalizar[];
+  /** O limite de crédito (F4-B24): com `podeLiberar`, a recusa oferece o "Vender assim mesmo". */
+  limite?: DetalhesLimiteCreditoExcedido | null;
 }
 
 function recusaDoErro(e: unknown): Recusa {
@@ -591,6 +594,10 @@ function recusaDoErro(e: unknown): Recusa {
         e.corpo.detalhes?.codigo === 'sem_estoque' && Array.isArray(itens)
           ? (itens as FaltaEstoqueFinalizar[])
           : [],
+      limite:
+        e.corpo.detalhes?.codigo === 'limite_credito_excedido'
+          ? (e.corpo.detalhes as unknown as DetalhesLimiteCreditoExcedido)
+          : null,
     };
   }
   return { mensagem: (e as Error).message, faltas: [] };
@@ -838,13 +845,15 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
   });
   // O rascunho que o Finalizar da venda nova criou: se o /finalizar recusar, a tela passa a ser dele (abaixo).
   const criadaNoFinalizar = useRef<VendaDetalhe | null>(null);
+  // F4-B24 (F4-Q11 = D304): `confirmarLimite` é o "Vender assim mesmo" de quem tem `pessoas.editar_credito`.
   const finalizar = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (confirmarLimite: boolean) => {
       criadaNoFinalizar.current = null;
       const base = venda ?? (criadaNoFinalizar.current = await criar());
       return apiErp.post<RespostaFinalizarVenda>(`/vendas/${segmento(base.id)}/finalizar`, {
         versao: base.versao,
         ...corpoCompleto(),
+        ...(confirmarLimite ? { confirmarLimite: true } : {}),
       });
     },
     onSuccess: (r) => {
@@ -1272,6 +1281,24 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
           data-testid="recusa-venda"
         >
           {recusa.mensagem}
+          {recusa.limite?.podeLiberar && pode('pessoas.editar_credito') && venda?.status === 'rascunho' && (
+            <Group mt="xs">
+              <Button
+                size="xs"
+                color="red"
+                variant="light"
+                loading={finalizar.isPending}
+                disabled={ocupado}
+                data-testid="vender-assim-mesmo"
+                onClick={() => finalizar.mutate(true)}
+              >
+                Vender assim mesmo
+              </Button>
+              <Text size="xs" c="dimmed">
+                Fica na auditoria; se o saldo do cliente passar do limite, abre o alerta no cadastro dele.
+              </Text>
+            </Group>
+          )}
           {recusa.faltas.length > 0 && (
             <Stack gap={2} mt="xs">
               {recusa.faltas.map((f) => (
@@ -1447,6 +1474,21 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
                 {a.mensagem}
               </Alert>
             ))}
+            {/* Sem `contas_receber.ver` (D306) a API não manda o em aberto nem o reservado: fica o disponível. */}
+            {resposta?.credito && (
+              <Text size="sm" c={resposta.credito.motivo ? 'red' : 'dimmed'} data-testid="credito-cliente">
+                Crédito do cliente: disponível <b>{reais(resposta.credito.disponivel)}</b> (limite{' '}
+                {reais(resposta.credito.limite)}
+                {resposta.credito.limiteProprio ? '' : ', o padrão da empresa'}
+                {resposta.credito.saldoAberto !== null
+                  ? `; em aberto ${reais(resposta.credito.saldoAberto)}`
+                  : ''}
+                {resposta.credito.reservado !== null && Number(resposta.credito.reservado) > 0
+                  ? `; reservado nos caixas ${reais(resposta.credito.reservado)}`
+                  : ''}
+                ). Esta venda põe {reais(resposta.credito.aPrazo)} no crédito.
+              </Text>
+            )}
             <SimpleGrid cols={{ base: 1, md: 4 }}>
               <TextInput
                 label="Desconto no total"
@@ -1647,7 +1689,7 @@ export function FormularioVenda({ venda }: { venda: VendaDetalhe | null }) {
             <Button variant="default" onClick={() => setConfirmarFinalizar(false)}>
               Voltar
             </Button>
-            <Button loading={finalizar.isPending} onClick={() => finalizar.mutate()}>
+            <Button loading={finalizar.isPending} onClick={() => finalizar.mutate(false)}>
               Confirmar e finalizar
             </Button>
           </Group>

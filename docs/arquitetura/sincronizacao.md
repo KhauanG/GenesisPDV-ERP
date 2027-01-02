@@ -4212,6 +4212,17 @@ escritório refazem o crédito na transação deles, com a base dos juros e da m
    severidade `info`; sem liberação (corrida offline) → `aviso`.
 3. O ERP decide (cobrar, ajustar limite, marcar `bloqueada_credito`). A nuvem não bloqueia sozinha.
 
+**Implementado no F4-B24 (README da API › decisão 335).** Um alerta aberto **por pessoa** (`entidade = 'pessoas'`,
+`chave_deduplicacao = limite_credito_excedido:<pessoa_id>`): a venda seguinte acima do limite com ele aberto entra em
+`dados.vendas` (as 20 mais recentes: venda, número, loja, caixa, terminal, `liberada`, `com_reserva`, valor e hora) e
+refaz o limite, o saldo e o excedido, sem alerta novo no resultado do push; a severidade é `info` só enquanto todas as
+vendas que entraram no alerta vieram com a liberação `limite_credito` (ou, do ERP, com a confirmação), e `aviso` a
+partir da primeira sem ela (guardado em `dados.alguma_sem_liberacao`: não volta a `info` quando a lista das 20 gira). Vale só com o financeiro da venda `gerado` (com a chave desligada ou a venda pendente não há saldo para
+conferir). O alerta **fecha sozinho** (`resolvido_em`, a resolução escrita) quando o recálculo do crédito da pessoa
+deixa o saldo dentro do limite (a baixa, o estorno, o cancelamento, a tarefa do atraso) e quando o cadastro muda o
+limite da pessoa; quando o saldo ainda não cabe, os dois refazem no aberto o limite, o saldo, o excedido e a mensagem; mudar o `financeiro.limite_credito_padrao` não recalcula ninguém (decisão 332), então o alerta de quem
+usa o padrão fecha no próximo recálculo. A venda do ERP (caixa 0) entra no mesmo alerta (ERP 7.2).
+
 ### 14.4 Vale-compra
 
 ```mermaid

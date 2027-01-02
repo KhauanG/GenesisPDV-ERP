@@ -30,6 +30,7 @@ const RESUMO: ResumoFinanceiroPessoa = {
     bloqueadaCredito: false,
     bloqueadoPorAtraso: true,
     diasBloqueioAtraso: 30,
+    alertaLimite: null,
   },
   contasReceber: {
     quantidade: 1,
@@ -151,6 +152,41 @@ describe('ResumoFinanceiroDaPessoa (F4-B12)', () => {
       '/vendas/orcamentos/o1',
     );
     expect(screen.queryByTestId('entradas-pessoa')).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('o LIMITE_CREDITO_EXCEDIDO aberto (F4-B24) no bloco Crédito, com o link das vendas e sem o da própria pessoa', async () => {
+    api(['pessoas.ver', 'contas_receber.ver'], {
+      ...RESUMO,
+      credito: {
+        ...RESUMO.credito!,
+        alertaLimite: {
+          id: 'al1',
+          tipo: 'LIMITE_CREDITO_EXCEDIDO',
+          severidade: 'aviso',
+          titulo: 'Cliente Cliente Teste acima do limite de crédito',
+          mensagem: 'O saldo em aberto (R$ 600,00) passou do limite de crédito (R$ 500,00) em R$ 100,00.',
+          lojaNome: 'Loja 1 - Centro',
+          criadoEm: '2027-01-02T12:00:00.000Z',
+          resolvidoEm: null,
+          resolvidoPorNome: null,
+          resolucao: null,
+          pessoa: { id: PESSOA, nome: 'Cliente Teste' },
+          vendas: [{ id: 'v9', numeroExibicao: 'L01-C02-000090' }],
+        },
+      },
+    });
+    renderizarComSessao(<ResumoFinanceiroDaPessoa pessoaId={PESSOA} />);
+    const credito = await screen.findByTestId('credito-pessoa');
+    const alerta = within(credito).getByTestId('alertas-vendas');
+    expect(alerta).toHaveTextContent('Cliente acima do limite de crédito');
+    expect(alerta).toHaveTextContent('passou do limite de crédito (R$ 500,00) em R$ 100,00');
+    expect(within(alerta).getByRole('link', { name: 'L01-C02-000090' })).toHaveAttribute(
+      'href',
+      '/vendas/v9',
+    );
+    // O alerta fecha sozinho: sem "Ciente"; o cliente é a própria ficha, sem link.
+    expect(within(alerta).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+    expect(within(alerta).queryByRole('link', { name: /Cliente/ })).not.toBeInTheDocument();
   }, 30_000);
 
   it('sem as permissões: só as últimas vendas, sem o link da venda', async () => {

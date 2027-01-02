@@ -7,7 +7,7 @@ import type {
   SessaoCaixaDetalhe,
   VendaDetalhe,
 } from '@genesis/shared';
-import { ALERTA_FINANCEIRO_PENDENTE } from '@genesis/shared';
+import { ALERTA_FINANCEIRO_PENDENTE, ALERTA_LIMITE_CREDITO_EXCEDIDO } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1232,6 +1232,60 @@ describe('<DetalheVenda> com o financeiro da venda (F4-B15b; ERP 14.10)', () => 
       within(alertas).getByText(/Resolvido em .*: O financeiro da venda foi gerado\./),
     ).toBeInTheDocument();
     expect(within(alertas).queryByText(/Ciente/)).not.toBeInTheDocument();
+    expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('o LIMITE_CREDITO_EXCEDIDO (F4-B24): sem "Ciente", com o link ao cliente e só às outras vendas do alerta', async () => {
+    const OUTRA = '01928f3a-0000-7000-8000-0000000000d2';
+    simularApi(
+      ...rotasSessao({
+        permissoes: ['vendas.ver', 'vendas.cancelar', 'contas_receber.ver'],
+        lojas: LOJAS,
+        todasLojas: true,
+      }),
+      ({ url }) =>
+        url.pathname === `/api/vendas/${VENDA}`
+          ? {
+              corpo: {
+                ...DETALHE,
+                alertas: [
+                  {
+                    id: 'al4',
+                    tipo: ALERTA_LIMITE_CREDITO_EXCEDIDO,
+                    severidade: 'aviso',
+                    titulo: 'Cliente JOÃO DA SILVA acima do limite de crédito',
+                    mensagem:
+                      'O saldo em aberto (R$ 600,00) está acima do limite de crédito (R$ 500,00) em R$ 100,00.',
+                    lojaNome: 'Loja 1 - Centro',
+                    criadoEm: '2026-12-20T14:00:00.000Z',
+                    resolvidoEm: null,
+                    resolvidoPorNome: null,
+                    resolucao: null,
+                    pessoa: { id: 'pe1', nome: 'JOÃO DA SILVA' },
+                    vendas: [
+                      { id: OUTRA, numeroExibicao: 'L01-C02-000007' },
+                      { id: VENDA, numeroExibicao: 'L01-C01-000002' },
+                    ],
+                  },
+                ],
+              } satisfies VendaDetalhe,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const alertas = await screen.findByTestId('alertas-vendas');
+    expect(alertas).toHaveTextContent('está acima do limite de crédito');
+    const ligacoes = within(alertas).getByTestId('ligacoes-alerta');
+    expect(within(ligacoes).getByRole('link', { name: 'Cliente JOÃO DA SILVA' })).toHaveAttribute(
+      'href',
+      '/pessoas/pe1',
+    );
+    expect(within(ligacoes).getByRole('link', { name: 'L01-C02-000007' })).toHaveAttribute(
+      'href',
+      `/vendas/${OUTRA}`,
+    );
+    // A venda da tela fica sem link para ela mesma.
+    expect(within(ligacoes).queryByRole('link', { name: 'L01-C01-000002' })).not.toBeInTheDocument();
     expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
   }, 30_000);
 

@@ -14,8 +14,10 @@
  * Nenhuma consulta daqui lê o `conferencia_hash` além do `is not null` (D214).
  */
 import {
+  ALERTA_LIMITE_CREDITO_EXCEDIDO,
   ALERTAS_CIENTE_VENDAS,
   ALERTAS_DA_VENDA,
+  chaveLimiteCreditoExcedido,
   ALERTAS_TROCA,
   ALERTAS_VALE,
   CAIXA_ERP,
@@ -317,22 +319,79 @@ export async function emitirValeNoErp(
 
 /** As colunas do alerta para a tela (alias `a` = `alertas`, `la` = a loja do alerta, `ur` = quem resolveu). */
 const COLUNAS_ALERTA = sql`a.id, a.tipo, a.severidade, a.titulo, a.mensagem, la.nome as loja_nome, a.criado_em,
-  a.resolvido_em, ur.nome as resolvido_por_nome, a.resolucao, a.dados, a.registro_id`;
+  a.resolvido_em, ur.nome as resolvido_por_nome, a.resolucao, a.dados, a.registro_id, a.loja_id`;
 const JUNCOES_ALERTA = sql`left join lojas la on la.id = a.loja_id left join usuarios ur on ur.id = a.resolvido_por_id`;
 
-export function alertaDaLinha(r: Record<string, unknown>): AlertaVendasErp {
-  return {
-    id: r.id as string,
-    tipo: r.tipo as string,
-    severidade: r.severidade as string,
-    titulo: r.titulo as string,
-    mensagem: texto(r.mensagem),
-    lojaNome: texto(r.loja_nome),
-    criadoEm: iso(r.criado_em)!,
-    resolvidoEm: iso(r.resolvido_em),
-    resolvidoPorNome: texto(r.resolvido_por_nome),
-    resolucao: texto(r.resolucao),
+/**
+ * A pessoa e as vendas do `LIMITE_CREDITO_EXCEDIDO` (F4-B24), dos `dados` do alerta, para os links da tela. O alerta é
+ * da pessoa em todas as lojas: com `lojas` (as da sessão restrita), só as vendas dessas lojas (a de outra loja não
+ * aparece nem com o número, como na listagem de Vendas).
+ */
+function ligacoesDoAlerta(
+  r: Record<string, unknown>,
+  lojas: readonly string[] | null,
+): Pick<AlertaVendasErp, 'pessoa' | 'vendas'> {
+  if (r.tipo !== ALERTA_LIMITE_CREDITO_EXCEDIDO) return {};
+  const dados = (r.dados ?? {}) as {
+    pessoa_id?: string;
+    pessoa_nome?: string;
+    vendas?: { venda_id?: string; numero_exibicao?: string; loja_id?: string }[];
   };
+  return {
+    pessoa: dados.pessoa_id ? { id: dados.pessoa_id, nome: dados.pessoa_nome ?? null } : null,
+    vendas: (dados.vendas ?? []).flatMap((v) =>
+      v.venda_id && (lojas === null || (v.loja_id !== undefined && lojas.includes(v.loja_id)))
+        ? [{ id: v.venda_id, numeroExibicao: v.numero_exibicao ?? null }]
+        : [],
+    ),
+  };
+}
+
+/** O alerta para a tela, sem restrição de loja (o Master, as telas dos alertas da própria loja). */
+export function alertaDaLinha(r: Record<string, unknown>): AlertaVendasErp {
+  return alertaDaLinhaNasLojas(null)(r);
+}
+
+/**
+ * O alerta para a tela da sessão com as `lojas` dela (`sessao.lojas`; `null` = todas): o `LIMITE_CREDITO_EXCEDIDO`, que
+ * é da pessoa, leva só as vendas das lojas da sessão e o nome da loja do alerta só quando ela é uma delas (F4-B24).
+ */
+export const alertaDaLinhaNasLojas =
+  (lojas: readonly string[] | null) =>
+  (r: Record<string, unknown>): AlertaVendasErp => {
+    const foraDasLojas =
+      lojas !== null &&
+      r.tipo === ALERTA_LIMITE_CREDITO_EXCEDIDO &&
+      !(typeof r.loja_id === 'string' && lojas.includes(r.loja_id));
+    return {
+      id: r.id as string,
+      tipo: r.tipo as string,
+      severidade: r.severidade as string,
+      titulo: r.titulo as string,
+      mensagem: texto(r.mensagem),
+      lojaNome: foraDasLojas ? null : texto(r.loja_nome),
+      criadoEm: iso(r.criado_em)!,
+      resolvidoEm: iso(r.resolvido_em),
+      resolvidoPorNome: texto(r.resolvido_por_nome),
+      resolucao: texto(r.resolucao),
+      ...ligacoesDoAlerta(r, lojas),
+    };
+  };
+
+/**
+ * O `LIMITE_CREDITO_EXCEDIDO` aberto da pessoa (F4-B24), pela chave (o índice único dos abertos), para o bloco Crédito
+ * do cadastro: o saldo acima do limite e as vendas que passaram dele (só as das `lojas` da sessão). Nulo quando não há.
+ */
+export async function alertaLimiteCreditoAberto(
+  db: DbEmpresa,
+  pessoaId: string,
+  lojas: readonly string[] | null,
+): Promise<AlertaVendasErp | null> {
+  const { rows } = await db.execute<Record<string, unknown>>(sql`
+    select ${COLUNAS_ALERTA} from alertas a ${JUNCOES_ALERTA}
+     where a.chave_deduplicacao = ${chaveLimiteCreditoExcedido(pessoaId)}
+       and a.resolvido_em is null and a.excluido_em is null`);
+  return rows[0] ? alertaDaLinhaNasLojas(lojas)(rows[0]) : null;
 }
 
 /** Os alertas de Vendas com a condição dada: os abertos primeiro, depois os 20 últimos fechados. */
@@ -362,10 +421,17 @@ export const alertasDoValeSql = (valeId: string) =>
 
 /**
  * Os alertas do detalhe da venda: os do "Ciente" (o da venda trocada cancelada, os de troca no acerto e o vale
- * desconhecido) e o financeiro pendente (F4-B15b, sem "Ciente").
+ * desconhecido), o financeiro pendente (F4-B15b, sem "Ciente") e, com `limiteCredito` (a sessão com
+ * `contas_receber.ver`, o portão do bloco Crédito do cadastro, D306), o `LIMITE_CREDITO_EXCEDIDO` da pessoa que cita esta
+ * venda em `dados.vendas` (F4-B24; o alerta é da pessoa, um por vez, e traz o saldo em aberto dela em todas as lojas).
  */
-export const alertasDaVendaSql = (vendaId: string) =>
-  sql`a.entidade = 'vendas' and a.registro_id = ${vendaId} and ${tiposAlertaSql(ALERTAS_DA_VENDA)}`;
+export const alertasDaVendaSql = (vendaId: string, opcoes: { limiteCredito: boolean }) => {
+  const daVenda = sql`(a.entidade = 'vendas' and a.registro_id = ${vendaId} and ${tiposAlertaSql(ALERTAS_DA_VENDA)})`;
+  if (!opcoes.limiteCredito) return daVenda;
+  return sql`${daVenda}
+      or (a.tipo = ${ALERTA_LIMITE_CREDITO_EXCEDIDO} and a.entidade = 'pessoas'
+          and a.dados -> 'vendas' @> ${JSON.stringify([{ venda_id: vendaId.toLowerCase() }])}::jsonb)`;
+};
 
 /**
  * O "Ciente" de um alerta de vale, de troca ou da venda trocada cancelada (D231; `vendas.cancelar`): trava o alerta,

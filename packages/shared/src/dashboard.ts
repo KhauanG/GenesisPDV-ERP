@@ -60,6 +60,24 @@ export interface AlertaCriticoDashboard {
 }
 
 /**
+ * Um cliente com o `LIMITE_CREDITO_EXCEDIDO` aberto (F4-B24; SYNC 14.3) no painel "Clientes acima do limite de crédito":
+ * o saldo em aberto passou do limite numa venda aceita (o caixa offline, a liberação do supervisor, a confirmação do
+ * ERP), e o escritório decide (cobrar, ajustar o limite, bloquear o crédito) no cadastro dele, para onde o link leva.
+ */
+export interface ClienteAcimaDoLimiteDashboard {
+  alertaId: string;
+  pessoaId: string;
+  pessoaNome: string | null;
+  /** `aviso`: alguma venda passou do limite sem a liberação (a corrida dos caixas offline, D9); `info`: todas com ela. */
+  severidade: 'info' | 'aviso';
+  limite: string | null;
+  saldoAberto: string | null;
+  excedido: string | null;
+  /** A última mudança do alerta (a venda que entrou nele, a baixa que refez o saldo). */
+  atualizadoEm: string;
+}
+
+/**
  * Caixa ativo abaixo da versão de um recurso com trava já ligado na loja dele (F3-B52c; D239): as promoções ou o
  * comodato ligados, ou a forma de baixa interna oferecida no PDV. Ele cobra diferente dos caixas atualizados.
  */
@@ -158,6 +176,13 @@ export interface Dashboard {
     porTipo: Array<{ tipo: string; quantidade: number }>;
     recentes: AlertaCriticoDashboard[];
   } | null;
+  /**
+   * Os clientes com o `LIMITE_CREDITO_EXCEDIDO` aberto (F4-B24; SYNC 14.3), o `aviso` primeiro e, dentro dele, o maior
+   * excedido: o total e os 10 primeiros, com o link ao cadastro. É da pessoa em todas as lojas (o crédito é um só),
+   * então não segue o filtro de loja. `null` sem `contas_receber.ver` (D306, o mesmo portão do bloco Crédito do
+   * cadastro). Opcional: a API anterior ao F4-B24 não o manda.
+   */
+  clientesAcimaDoLimite?: { total: number; recentes: ClienteAcimaDoLimiteDashboard[] } | null;
   /**
    * Sessões de caixa ainda abertas há mais de `pdv.horas_alerta_sessao` (loja ?? empresa ?? 24 h) nas lojas filtradas,
    * da mais antiga para a mais nova: `null` sem `fechamentos_caixa.ver`.

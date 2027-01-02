@@ -376,6 +376,8 @@ describe('Pessoas › Vendas e Financeiro (GET /pessoas/:id/resumo-financeiro)',
       // 40 dias de atraso passam dos 30 do `financeiro.dias_bloqueio_atraso` (o padrão).
       bloqueadoPorAtraso: true,
       diasBloqueioAtraso: 30,
+      // F4-B24: o `LIMITE_CREDITO_EXCEDIDO` aberto da pessoa (nenhum: o saldo cabe no limite).
+      alertaLimite: null,
     });
     expect(r.contasReceber).toMatchObject({ quantidade: 2, saldo: '150.00', atrasado: '100.00' });
     expect(

@@ -13,8 +13,14 @@ import { garantirLoja } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
 import { lerConfiguracoes } from '../configuracoes/valores.js';
 import { estoquePermitido } from '../estoques/permitidos.js';
+import { creditoVisivel } from '../financeiro/integracao/limite-credito.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
-import { avisoLimiteCredito } from './finalizar-erp.js';
+import {
+  avisoLimiteCredito,
+  creditoDaVendaErp,
+  podeLiberarLimite,
+  veReceberDoCliente,
+} from './finalizar-erp.js';
 import { lerOrcamentoDaVenda, type OrcamentoDaVenda } from './orcamento-da-venda.js';
 import {
   alternativaOferecida,
@@ -298,14 +304,11 @@ export async function previaVendaErp(
     : null;
   try {
     const r = await calcular(db, dados.lojaId, conteudo, descontoClientePct, { orcamento });
-    const cfg = await lerConfiguracoes(db, ['financeiro.limite_credito_padrao'], dados.lojaId);
-    const aviso = await avisoLimiteCredito(
-      db,
-      dados.clienteId,
-      r,
-      String(cfg.get('financeiro.limite_credito_padrao') ?? '0.00'),
-      'previa',
-    );
+    // F4-B24: o crédito do cliente com o que a venda lança nele (o mesmo do Finalizar, sem trava), como a sessão pode
+    // vê-lo (sem `contas_receber.ver`, sem o saldo em aberto, o reservado e o atraso, D306).
+    const calculado = await creditoDaVendaErp(db, dados.clienteId, r, false);
+    const credito = calculado && creditoVisivel(calculado, veReceberDoCliente(sessao));
+    const aviso = avisoLimiteCredito(credito, 'previa', podeLiberarLimite(sessao));
     return {
       itens: r.linhasPorItem.map((linhas) => ({
         linhas: linhas.map((l) => ({
@@ -335,6 +338,7 @@ export async function previaVendaErp(
             }
           : null,
       avisos: aviso ? [aviso] : [],
+      credito,
     };
   } catch (e) {
     if (!(e instanceof ErroApi) || e.codigo !== 'REGRA_NEGOCIO') throw e;
@@ -348,6 +352,7 @@ export async function previaVendaErp(
         ? { ...resumoOrcamento, descontoOrcamento: '0.00', descontoItensOrcamento: [] }
         : null,
       avisos: [],
+      credito: null,
     };
   }
 }

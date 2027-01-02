@@ -120,7 +120,7 @@ interface Credito {
  * A pessoa do id (ou do alias) sem trava. `null` quando o id não é de pessoa nenhuma da empresa. A excluída e a inativa
  * voltam com `ativa = false` (o crédito delas fica bloqueado, motivo `inativa`).
  */
-async function lerPessoa(db: DbEmpresa, id: string): Promise<PessoaCredito | null> {
+export async function lerPessoa(db: DbEmpresa, id: string): Promise<PessoaCredito | null> {
   const { rows } = await db.execute<PessoaCredito>(sql`
     select p.id, (p.ativa and p.excluido_em is null) as ativa, p.bloqueada_credito,
            p.limite_compras::text as limite_compras,
@@ -143,14 +143,15 @@ const divergente = (mensagem: string, detalhes: Record<string, unknown>) =>
   new ErroSync('RESERVA_DIVERGENTE', mensagem, detalhes);
 
 /** O disponível sem sinal (acima do limite, ou já todo reservado, não tem disponível). */
-const semSinal = (v: string) => (dec(v).isNegative() ? '0.00' : decTexto(v, 2));
+export const semSinal = (v: string) => (dec(v).isNegative() ? '0.00' : decTexto(v, 2));
 
 /**
  * O crédito da pessoa: o limite efetivo (o dela, senão o padrão da empresa), a linha da projeção (lida, sem trava e sem
  * criar; sem linha = zeros), o atraso estimado hoje no fuso da empresa (o mesmo da projeção, `credito-pessoas.ts`) e o
  * reservado das reservas vivas, sem a do `excluirPagamento` quando dado. Na reserva, chamar com a pessoa travada.
+ * Também o do limite na venda do ERP (F4-B24, `financeiro/integracao/limite-credito.ts`): o mesmo crédito nos dois.
  */
-async function creditoDa(
+export async function creditoDa(
   db: DbEmpresa,
   pessoa: PessoaCredito,
   excluirPagamento: string | null,
@@ -204,8 +205,11 @@ async function creditoDa(
 const bloqueioSemTrava = (p: PessoaCredito): MotivoCreditoBloqueado | null =>
   !p.ativa ? 'inativa' : p.bloqueada_credito ? 'manual' : null;
 
-/** O motivo do bloqueio da pessoa (o primeiro de `MOTIVOS_CREDITO_BLOQUEADO`, sem o da forma), ou `null`. */
-const motivoBloqueio = (p: PessoaCredito, c: Credito): MotivoCreditoBloqueado | null =>
+/**
+ * O motivo do bloqueio da pessoa (o primeiro de `MOTIVOS_CREDITO_BLOQUEADO`, sem o da forma), ou `null`. Também o da
+ * venda do ERP (`creditoParaVenda`, F4-B24): a regra nova de bloqueio entra aqui e vale nos dois.
+ */
+export const motivoBloqueio = (p: PessoaCredito, c: Credito): MotivoCreditoBloqueado | null =>
   bloqueioSemTrava(p) ?? (bloqueadoPorAtraso(c.atraso, c.diasBloqueioAtraso) ? 'atraso' : null);
 
 function creditoBloqueado(pessoaId: string, motivo: MotivoCreditoBloqueado, c?: Credito): ErroSync {

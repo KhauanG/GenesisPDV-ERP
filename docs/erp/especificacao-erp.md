@@ -4678,10 +4678,23 @@ mesmo corpo do `PUT` (com a `versao`), grava o rascunho recalculado pelo cadastr
 segundo clique devolve a venda já finalizada (`jaFinalizada`), sem lançar de novo. As recusas voltam com o código em
 `detalhes.codigo` (sem itens; pagamentos diferentes do total, sem troco; vendedor obrigatório com
 `pdv.forca_escolha_vendedor`; modalidade do frete com `vendas.exige_tipo_frete`; a forma que exige o cliente; a falta de
-estoque com `vendas.valida_estoque`, com a lista do que falta), e o limite de crédito do cliente só avisa (`avisos`). A
+estoque com `vendas.valida_estoque`, com a lista do que falta), e o limite de crédito do cliente só avisa (`avisos`;
+desde o F4-B24 recusa, com a confirmação de quem tem `pessoas.editar_credito`, ver abaixo). A
 forma a prazo que chega sem vencimentos ganha as parcelas mensais a partir do dia da venda com
 `vendas.gera_datas_parcelamento` (o servidor só completa o que faltar; os vencimentos editáveis são da tela). O botão e a
 tela são do F3-B58.
+
+**Implementado no F4-B24 (F4-Q11 = D304; README da API › decisão 335, do ERP › decisão 155):** o Finalizar confere o
+crédito do cliente no que a venda põe nas formas de crédito (a prazo, crédito de funcionário, boleto), com a linha da
+pessoa travada: o disponível é o limite efetivo (o da pessoa ou o `financeiro.limite_credito_padrao`) menos o saldo em
+aberto (o do caixa conta) e o reservado pelos caixas online. Acima do disponível, com o crédito bloqueado no cadastro ou
+em atraso além do `financeiro.dias_bloqueio_atraso`, recusa com 422 `detalhes.codigo = 'limite_credito_excedido'`, o
+crédito (`limite`, `saldoAberto`, `reservado`, `disponivel`, `aPrazo`, `atraso`, `motivo` `limite`/`manual`/`atraso`)
+e `podeLiberar`. Quem tem `pessoas.editar_credito` finaliza com `confirmarLimite: true` ("Vender assim mesmo" na recusa
+da tela): a venda traz o aviso `limite_credito`, a auditoria `liberacao` ("Vendas › Venda › Vender assim mesmo", com o
+crédito de antes da venda) e, com o saldo acima do limite, o alerta `LIMITE_CREDITO_EXCEDIDO` `info` da pessoa (SYNC
+14.3). A prévia traz o `credito` e o aviso do que o Finalizar vai fazer; a aba Financeiro mostra o disponível. O alerta
+aparece no detalhe da venda e no bloco Crédito do Resumo financeiro da pessoa, com os links para a pessoa e as vendas.
 
 **Implementado no F3-B58 (as telas; README do ERP › decisão 128, da API › decisão 285):** `/vendas/nova` (registrada antes
 de `/vendas/:id/:aba?`; exige `vendas.ver` e `vendas.criar`, como o `POST /vendas`: pela D244, criar é só com
@@ -4697,7 +4710,8 @@ cálculo da gravação, que também marca a linha repetida com `vendas.permite_p
 calculados na hora pelo shared, sem esperar a rede. O desconto acima do limite do usuário (`usuarios.limite_desconto_pct`,
 a mesma conta da gravação) aparece como aviso no topo antes de gravar, salvo com `vendas.desconto_acima_limite`.
 **Complementos**: os campos da aba; depois de finalizada, continuam editáveis (`PUT /vendas/:id/complementos`), menos o
-valor do frete (só leitura). **Financeiro**: o aviso do limite de crédito (só aviso, D246), desconto e acréscimo no total,
+valor do frete (só leitura). **Financeiro**: o aviso do limite de crédito (só aviso, D246; desde o F4-B24 o disponível e
+a recusa, ver abaixo), desconto e acréscimo no total,
 o desconto do cliente (pode ser retirado), os totais e a grade de pagamentos só com as formas que a venda do ERP aceita na
 loja (`GET /vendas/opcoes-erp`); a forma a prazo, com `vendas.gera_datas_parcelamento` = Sim, gera os vencimentos mensais
 (a primeira parcela um mês depois, a sobra dos centavos na primeira), editáveis, e "Gerar vencimentos mensais" refaz;
@@ -4748,7 +4762,7 @@ pesos dos produtos), `transportadora_id` (→`pessoas` categoria Transportadora)
 | `desconto_total` (+ `desconto_total_pct`) | Desconto | dinheiro ou % (o % fica em `desconto_total_pct`) | rateado nos itens (`desconto_rateado`); `desconto_total_origem` = `operador`, `cliente` (desconto padrão da pessoa, 7.2) ou `orcamento` |
 | `endereco_faturamento_id` | Endereço de faturamento | →`pessoas_enderecos` | padrão: principal |
 | `qtd_parcelas` | Qtd. de parcelas | inteiro | com "Gera datas de parcelamento", gera vencimentos mensais |
-| Pagamentos **(Novo)** | grade: Forma de pagamento, Valor, Parcelas, Vencimentos | | soma = total líquido; formas com "Exige Pessoa" pedem cliente; limite de crédito do cliente nas formas a prazo: só aviso até a Fase 4 (sem contas a receber para somar), bloqueio depois; não aceita `vale`, `consumo_interno` nem forma com `integracao` `tef` ou `pix_dinamico` (D246); lançar pagamento em forma com Permite Parcelar e Parcelas > 1 aplica o preço parcelado nos itens (8.2.2, mostra o novo total para confirmar) e removê-lo volta os preços |
+| Pagamentos **(Novo)** | grade: Forma de pagamento, Valor, Parcelas, Vencimentos | | soma = total líquido; formas com "Exige Pessoa" pedem cliente; limite de crédito do cliente nas formas a prazo: só aviso até a Fase 4 (sem contas a receber para somar), bloqueio depois (F4-B24: o Finalizar recusa acima do disponível e com o crédito bloqueado; "Vender assim mesmo" só com `pessoas.editar_credito`); não aceita `vale`, `consumo_interno` nem forma com `integracao` `tef` ou `pix_dinamico` (D246); lançar pagamento em forma com Permite Parcelar e Parcelas > 1 aplica o preço parcelado nos itens (8.2.2, mostra o novo total para confirmar) e removê-lo volta os preços |
 | Totais | subtotal, acréscimo, desconto, frete, **total** | exibição | |
 | Lucro **(Novo)** | custo (soma do custo médio dos itens), lucro R$, margem % | exibição só com `vendas.ver_lucro` | |
 

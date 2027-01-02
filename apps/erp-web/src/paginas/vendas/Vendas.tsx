@@ -441,7 +441,12 @@ export function DetalheVenda() {
           totais e dos relatórios de venda. Motivo: {v.observacao ?? '—'}
         </Alert>
       )}
-      <ListaAlertasVendas alertas={v.alertas} base="/vendas" invalidar={[['venda', v.id]]} />
+      <ListaAlertasVendas
+        alertas={v.alertas}
+        base="/vendas"
+        invalidar={[['venda', v.id]]}
+        vendaAtualId={v.id}
+      />
       {!v.relogioConfiavel && (
         <Alert color="yellow" icon={<IconAlertTriangle size={18} />}>
           O relógio do caixa não estava confiável quando a venda foi feita: data e hora podem estar erradas.

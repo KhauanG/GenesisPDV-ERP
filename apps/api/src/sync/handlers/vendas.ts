@@ -13,7 +13,9 @@
  * venda cancelada do caixa (`conferirPagamentosV3`). A v1 e a v2 com pagamento em vale gravam o pagamento sem baixar
  * vale nenhum. A reserva de crédito do caixa online (F4-B23b; SYNC 14.1) de cada pagamento, em qualquer versão, passa a
  * `consumida` no fim, com a pessoa travada antes (`consumirReservasCredito`), salvo com o financeiro `pendente` (a
- * reserva fica `ativa`; o retroativo que gera a conta a consome).
+ * reserva fica `ativa`; o retroativo que gera a conta a consome). O limite de crédito (F4-B24; SYNC 14.3): a venda
+ * nunca é recusada; com o financeiro gerado, o saldo do cliente acima do limite abre ou atualiza o
+ * `LIMITE_CREDITO_EXCEDIDO` da pessoa (`financeiro/integracao/limite-credito.ts`).
  *
  * Regras do estoque (SYNC 10.2, com as decisões da 1C, README da API › decisão 133):
  * - estoque = `contexto.estoque_id` do envelope se ainda for válido e da loja do terminal (o atual ou um que ela já
@@ -92,6 +94,7 @@
 import {
   ALERTA_BAIXA_INTERNA_MISTURADA,
   ALERTA_FINANCEIRO_PENDENTE,
+  ALERTA_LIMITE_CREDITO_EXCEDIDO,
   ALERTA_ORCAMENTO_DESCONHECIDO,
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
   CODIGO_RENUMERACAO_SEM_NUMERO,
@@ -114,6 +117,7 @@ import { agruparEm } from '../../comum/colecoes.js';
 import { lancarComodato } from '../../estoques/comodato.js';
 import { compensarDefinir } from '../../estoques/compensacao.js';
 import { aplicarFinanceiroDaVenda, resumoFinanceiroDaVenda } from '../../financeiro/integracao/aplicar.js';
+import { alertarLimiteCreditoExcedido } from '../../financeiro/integracao/limite-credito.js';
 import {
   lancarDocumento,
   LINHAS_POR_COMANDO,
@@ -1813,6 +1817,22 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
           tx,
           p.pagamentos_venda.map((pg) => pg.id),
         );
+  // F4-B24 (SYNC 14.3; D9): a nuvem nunca recusa a venda acima do limite de crédito. Com as contas desta venda e o
+  // crédito recalculado, o saldo do cliente acima do limite abre (ou atualiza) o `LIMITE_CREDITO_EXCEDIDO` da pessoa:
+  // `info` com a liberação `limite_credito` do supervisor, `aviso` sem ela (o caixa offline sem reserva). Depois da
+  // reserva consumida, para o alerta saber se a venda passou pela reserva online.
+  if (
+    financeiro.situacao === 'gerado' &&
+    (await alertarLimiteCreditoExcedido(tx, {
+      vendaId: v.id,
+      numeroExibicao: v.numero_exibicao,
+      lojaId: terminal.lojaId,
+      numeroCaixa: terminal.numeroCaixa,
+      terminalId: terminal.terminalId,
+      liberada: p.liberacoes.some((l) => l.acao === 'limite_credito'),
+    }))
+  )
+    alertasGerados.push(ALERTA_LIMITE_CREDITO_EXCEDIDO);
   await registrarAuditoriaPdv(ctx, {
     entidade: 'vendas',
     registroId: v.id,

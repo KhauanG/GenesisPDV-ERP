@@ -14,6 +14,7 @@ import {
 } from './campos.js';
 import type { SituacaoParcelaExibida } from './financeiro/contratos.js';
 import type { SituacaoOrcamento } from './orcamentos-erp.js';
+import type { AlertaVendasErp } from './vales-erp.js';
 import { paginacaoQuerySchema } from './paginacao.js';
 import { normalizarCnpj, somenteDigitos, validarCnpj, validarCpf } from './validadores.js';
 import { FILTROS_TREINO } from './vendas.js';
@@ -397,6 +398,12 @@ export interface CreditoPessoa {
   /** O bloqueio derivado: atraso maior que `financeiro.dias_bloqueio_atraso` (PDV 16.8 item 4). */
   bloqueadoPorAtraso: boolean;
   diasBloqueioAtraso: number;
+  /**
+   * O `LIMITE_CREDITO_EXCEDIDO` aberto da pessoa (F4-B24; SYNC 14.3): o saldo passou do limite numa venda aceita (o
+   * caixa offline, a liberação do supervisor, a confirmação do ERP), com as vendas envolvidas. Fecha sozinho quando o
+   * saldo volta para dentro do limite. Nulo sem alerta aberto.
+   */
+  alertaLimite: AlertaVendasErp | null;
 }
 
 /** Uma parcela em aberto da pessoa (o link leva à conta, ERP 14.2). */

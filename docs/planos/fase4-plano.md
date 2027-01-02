@@ -1733,6 +1733,25 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   automático do alerta; a venda do ERP bloqueada, liberada com a permissão e com a confirmação); vitest do formulário.
 - **Pronto:** "LIMITE_CREDITO_EXCEDIDO" gerado e fechado nos testes; o escritório não vende fiado além do limite sem permissão.
 - **Depende de:** F4-B15b, F4-B23b.
+- **Feito (02/01/2027, PR-36; README da API › decisão 335, do ERP › decisão 155; sem migração, sem mudança no PDV).**
+  O alerta é **um aberto por pessoa** (`entidade = 'pessoas'`, chave `limite_credito_excedido:<pessoa>`), com as vendas
+  envolvidas em `dados.vendas` (as 20 mais recentes, com o caixa, o terminal, a liberação e a reserva consumida): a venda
+  seguinte acima do limite entra nele e refaz o saldo e o excedido; `info` enquanto todas vieram com a liberação (ou a
+  confirmação do ERP), `aviso` a partir da primeira sem ela (cumulativo, `dados.alguma_sem_liberacao`: não volta a
+  `info` quando a lista gira). Sai só com o financeiro da venda `gerado`. Fecha sozinho pelo `recalcularCreditoPessoa`
+  (a baixa, o estorno, o cancelamento, a tarefa do atraso, o retroativo) e pelo `PUT /pessoas` que muda o limite; quando
+  o saldo ainda não cabe, os dois refazem no aberto o limite, o saldo, o excedido e a mensagem. Na venda do ERP a recusa vale também para o crédito bloqueado no cadastro e o atraso além
+  do `financeiro.dias_bloqueio_atraso` (ERP 7.2, como o caixa), com o disponível das reservas vivas; o código ficou
+  `limite_credito_excedido` (minúsculas, como as outras recusas do Finalizar) e o campo `confirmarLimite` (o padrão do
+  corpo do ERP); a passagem tem a auditoria `liberacao` própria. Sem `contas_receber.ver` (D306), a prévia e o 422 não
+  trazem o saldo em aberto, o reservado nem os dias de atraso. Não há tela geral de Alertas no ERP (a entrega "na tela
+  de Alertas" acima): o ponto de descoberta é o painel **"Clientes acima do limite de crédito"** do Dashboard (com
+  `contas_receber.ver`, o `aviso` primeiro), e o alerta aparece também no detalhe de cada venda da lista (só com
+  `contas_receber.ver`, e as vendas só das lojas da sessão) e no bloco Crédito do Resumo financeiro da pessoa, com os
+  links. **Fica de fora**:
+  mudar o `financeiro.limite_credito_padrao` não fecha o alerta de quem usa o padrão até o próximo recálculo (o padrão
+  não recalcula ninguém, decisão 332); baixar o limite não abre alerta (ele nasce da venda); o retroativo do F4-B19 não
+  gera o alerta das vendas do passado.
 
 #### F4-B25 – Handler do recebimento de crediário (SYNC 9.25, 10.1; PDV 16.13; F4-Q10)
 - **Tamanho:** M/G · **Rigor:** completo (sincronização, dinheiro)

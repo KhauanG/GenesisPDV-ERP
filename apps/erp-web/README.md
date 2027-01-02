@@ -3196,6 +3196,33 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      lista e o Exportar CSV; com diferenças, sem o Exportar para quem não exporta ou não confere; o texto das 5.000
      primeiras; o `detalheOculto` e o aviso das lojas; sem "Configurações: Ver", sem o Conferir; a conferência andando
      com a barra e os dois botões desabilitados).
+155. **O limite de crédito na venda e o alerta do cliente acima do limite** (Fase 4, F4-B24; ERP 7.2 e 15.4; F4-Q11 =
+     D304; README da API › decisão 335).
+     - **Formulário da venda** (`FormularioVenda.tsx`): a aba Financeiro mostra o crédito do cliente que a prévia traz
+       (`credito-cliente`: disponível, limite, em aberto, reservado pelos caixas e o que esta venda põe no crédito; o em
+       aberto e o reservado só para quem tem "Contas a receber: Ver", D306: sem ela a API os manda nulos e a linha fica
+       com o disponível, o limite e o desta venda). O
+       Finalizar recusado pelo limite (`limite_credito_excedido`) mostra a recusa com o botão **"Vender assim mesmo"**
+       só para quem tem "Pessoas: Editar crédito" (o `podeLiberar` da API e o `pode` da sessão) e com a venda ainda em
+       rascunho; o clique refaz o Finalizar com `confirmarLimite: true`. Quem não pode vê a recusa sem o botão.
+     - **O alerta** (`AlertasVendas.tsx`): o `LIMITE_CREDITO_EXCEDIDO` ("Cliente acima do limite de crédito") aparece no
+       detalhe da venda e no bloco Crédito do Resumo financeiro da pessoa, com os links (`ligacoes-alerta`) para o
+       cadastro do cliente e as vendas da lista, sem o link da própria venda ou da própria pessoa da tela; a severidade
+       `info` em azul. Não tem "Ciente" (fecha sozinho quando o saldo volta para dentro do limite). No detalhe da venda
+       ele só vem para quem tem "Contas a receber: Ver" (a API não o manda sem ela), e as vendas dos links são só as das
+       lojas da sessão.
+     - **O ponto de descoberta: o painel "Clientes acima do limite de crédito" do Dashboard** (`Dashboard.tsx`,
+       `painel-acima-do-limite`): a "tela de Alertas" do plano é da Fase 5, e sem o painel o `aviso` da venda offline
+       acima do limite só seria visto por quem abrisse a venda ou o cadastro certo (o painel de alertas críticos não o
+       mostra). Com "Contas a receber: Ver" e algum alerta aberto, a tabela lista os clientes (o `aviso` primeiro, com a
+       marca "sem liberação", e o maior excedido), o quanto passou, o em aberto e o limite, e o link ao cadastro (o
+       Resumo financeiro, onde o alerta aparece com as vendas). Não segue o filtro de loja (o crédito é da pessoa em
+       todas as lojas, D306); a API anterior, sem o campo, só não mostra o painel.
+     Testes: `FormularioVenda.test.tsx` (sem a permissão, sem o botão; com ela, o clique manda `confirmarLimite`; o em
+     aberto só com "Contas a receber: Ver"), `ResumoFinanceiroPessoa.test.tsx` (o alerta aberto no bloco Crédito, o link
+     da venda, sem "Ciente" e sem o link da própria pessoa), `Vendas.test.tsx` (no detalhe da venda, o link do cliente e
+     só o das outras vendas, o `vendaAtualId`, sem "Ciente") e `Importacao.test.tsx` (o painel do Dashboard com os
+     clientes, a marca e os links; sem o campo, sem o painel).
 
 ## O que ainda não foi feito (Fase 0)
 

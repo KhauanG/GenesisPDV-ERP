@@ -735,7 +735,15 @@ export type AlterarRascunhoVenda = z.infer<typeof alterarRascunhoVendaSchema>;
  * rascunho recalculado pelo cadastro (F3-B54) e finaliza na mesma transação: o Finalizar não confia numa gravação
  * anterior nem em conta pronta da tela. Na venda já finalizada (o segundo clique), o corpo é ignorado e volta o detalhe.
  */
-export const finalizarVendaSchema = alterarRascunhoVendaSchema;
+export const finalizarVendaSchema = alterarRascunhoVendaSchema.extend({
+  /**
+   * F4-Q11 = D304 (F4-B24): a venda a prazo acima do disponível do cliente (ou do cliente bloqueado para o crédito)
+   * finaliza assim mesmo. Só vale para quem tem `pessoas.editar_credito` (sem ela, o 422 `limite_credito_excedido`
+   * continua); a passagem fica na auditoria (`liberacao`) e, se o saldo do cliente passar do limite, no alerta
+   * `LIMITE_CREDITO_EXCEDIDO` (`info`). Fora do `PUT` do rascunho: é uma decisão do Finalizar, não do conteúdo.
+   */
+  confirmarLimite: z.boolean().default(false),
+});
 export type FinalizarVendaEntrada = z.input<typeof finalizarVendaSchema>;
 export type FinalizarVenda = z.infer<typeof finalizarVendaSchema>;
 
@@ -755,6 +763,12 @@ export const RECUSAS_FINALIZAR_VENDA = [
   'sem_estoque',
   /** F4-B15b: o financeiro da venda não fecha (a forma sem conta corrente ou sem plano…); `detalhes.pendencias`. */
   'financeiro_pendente',
+  /**
+   * F4-B24 (F4-Q11 = D304): o valor a prazo passa do disponível do cliente, ou o cliente está bloqueado para o crédito
+   * (no cadastro ou pelo atraso); `detalhes` com o {@link CreditoVendaErp} (`credito`) e `podeLiberar` (quem tem
+   * `pessoas.editar_credito` finaliza de novo com `confirmarLimite: true`).
+   */
+  'limite_credito_excedido',
 ] as const;
 export type RecusaFinalizarVenda = (typeof RECUSAS_FINALIZAR_VENDA)[number];
 
@@ -771,13 +785,57 @@ export interface FaltaEstoqueFinalizar {
 }
 
 /**
- * Aviso do Finalizar (não impede, D246): `limite_credito` — o valor a prazo da venda passa do limite de crédito do
- * cliente, ou o cliente está bloqueado para o crédito. Até o F4-B24 (D304) só avisa, sem somar o que o cliente já deve
- * (as contas a receber da venda nascem desde o F4-B15b, com a integração do financeiro ligada).
+ * Aviso do Finalizar (não impede): `limite_credito`. Desde o F4-B24 (F4-Q11 = D304) o limite **bloqueia** (o 422
+ * `limite_credito_excedido`), e o aviso fica para a prévia (a tela avisa antes de finalizar que o Finalizar vai recusar,
+ * ou pedir a confirmação de quem pode) e para a venda finalizada com a confirmação (`confirmarLimite`) de quem tem
+ * `pessoas.editar_credito`. Até o F4-B24 (D246) só avisava, sem somar o que o cliente já devia.
  */
 export interface AvisoFinalizarVenda {
   codigo: 'limite_credito';
   mensagem: string;
+}
+
+/**
+ * O motivo do limite na venda do ERP (F4-B24): `limite` (o valor a prazo passa do disponível), `manual`
+ * (`pessoas.bloqueada_credito`) e `atraso` (o atraso estimado hoje maior que `financeiro.dias_bloqueio_atraso`), os
+ * mesmos bloqueios do caixa (SYNC 14.1; `MOTIVOS_CREDITO_BLOQUEADO`).
+ */
+export const MOTIVOS_LIMITE_VENDA_ERP = ['limite', 'manual', 'atraso'] as const;
+export type MotivoLimiteVendaErp = (typeof MOTIVOS_LIMITE_VENDA_ERP)[number];
+
+/**
+ * O crédito do cliente na venda do ERP (F4-B24; F4-Q11 = D304), na prévia (`PreviaVendaErp.credito`) e nos `detalhes`
+ * do 422 `limite_credito_excedido`: o mesmo crédito da consulta do caixa (SYNC 14.1), com o que esta venda lança nele.
+ * O `limite` é o efetivo (`pessoas.limite_compras ?? financeiro.limite_credito_padrao`), o `saldoAberto` o da projeção
+ * (`saldos_credito_pessoas`, as contas a receber das formas de crédito de todas as lojas), o `reservado` as reservas
+ * vivas dos caixas online (F4-B23), e o `disponivel` = `limite − saldoAberto − reservado`, nunca abaixo de zero. Sem
+ * `contas_receber.ver` (D306, como o bloco Crédito do resumo financeiro da pessoa), o `saldoAberto`, o `reservado` e o
+ * `atraso` vêm nulos: a tela decide pelo disponível e pelo motivo.
+ */
+export interface CreditoVendaErp {
+  pessoaId: string;
+  limite: string;
+  limiteProprio: boolean;
+  /** Nulo sem `contas_receber.ver`. */
+  saldoAberto: string | null;
+  /** Nulo sem `contas_receber.ver`. */
+  reservado: string | null;
+  disponivel: string;
+  /** O que esta venda põe no crédito: a soma dos pagamentos nas formas de crédito (a prazo, funcionário, boleto). */
+  aPrazo: string;
+  /** Os dias da parcela vencida mais antiga (estimados hoje); nulo sem `contas_receber.ver`. */
+  atraso: number | null;
+  diasBloqueioAtraso: number;
+  /** Por que o Finalizar recusa (o primeiro que vale: `manual`, `atraso`, `limite`); nulo = cabe. */
+  motivo: MotivoLimiteVendaErp | null;
+}
+
+/** Os `detalhes` do 422 `limite_credito_excedido` do Finalizar (F4-B24). */
+export interface DetalhesLimiteCreditoExcedido {
+  codigo: 'limite_credito_excedido';
+  credito: CreditoVendaErp;
+  /** O usuário tem `pessoas.editar_credito`: o Finalizar com `confirmarLimite: true` passa. */
+  podeLiberar: boolean;
 }
 
 /** A resposta do `POST /vendas/:id/finalizar`: o detalhe da venda finalizada, os avisos e se ela já estava finalizada. */
@@ -936,10 +994,17 @@ export interface PreviaVendaErp {
    */
   orcamento: OrcamentoPreviaVenda | null;
   /**
-   * O aviso do limite de crédito da aba Financeiro (D246), antes do Finalizar: a mesma conta do Finalizar sobre os
-   * pagamentos a prazo da tela; vazio sem cliente, sem forma a prazo ou quando o cálculo recusa.
+   * O aviso do limite de crédito da aba Financeiro, antes do Finalizar: a mesma conta do Finalizar sobre os
+   * pagamentos nas formas de crédito da tela; vazio sem cliente, sem forma de crédito, dentro do disponível ou quando o
+   * cálculo recusa.
    */
   avisos: AvisoFinalizarVenda[];
+  /**
+   * O crédito do cliente com o que esta venda lança nele (F4-B24), para a tela mostrar o disponível e, acima dele, o
+   * "Vender assim mesmo" de quem tem `pessoas.editar_credito`; nulo sem cliente, sem forma de crédito ou quando o
+   * cálculo recusa.
+   */
+  credito: CreditoVendaErp | null;
 }
 
 /** {@link PreviaVendaErp.orcamento}. */

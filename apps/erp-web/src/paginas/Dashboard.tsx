@@ -29,6 +29,7 @@ import {
   IconClockExclamation,
   IconCash,
   IconChartBar,
+  IconCreditCard,
   IconDeviceDesktop,
   IconInfoCircle,
   IconReceipt,
@@ -122,6 +123,8 @@ export function Dashboard() {
   const alertas = d?.alertasCriticos?.total ? d.alertasCriticos : null;
   const sessoes = d?.sessoesAntigas?.total ? d.sessoesAntigas : null;
   const abaixoDeRecurso = d?.caixasAbaixoDeRecurso?.total ? d.caixasAbaixoDeRecurso : null;
+  // F4-B24: opcional (a API anterior não o manda); só aparece com cliente acima do limite.
+  const acimaDoLimite = d?.clientesAcimaDoLimite?.total ? d.clientesAcimaDoLimite : null;
 
   return (
     <Stack gap="lg">
@@ -343,13 +346,17 @@ export function Dashboard() {
           )}
 
           {/* Só aparecem com algo a resolver: sem alerta e sem caixa esquecido, o Dashboard fica como era. */}
-          {(alertas || sessoes || abaixoDeRecurso) && (
+          {(alertas || sessoes || abaixoDeRecurso || acimaDoLimite) && (
             <SimpleGrid
-              cols={{ base: 1, md: [alertas, sessoes, abaixoDeRecurso].filter(Boolean).length > 1 ? 2 : 1 }}
+              cols={{
+                base: 1,
+                md: [alertas, sessoes, abaixoDeRecurso, acimaDoLimite].filter(Boolean).length > 1 ? 2 : 1,
+              }}
             >
               {alertas && <PainelAlertas alertas={alertas} />}
               {sessoes && <PainelSessoes sessoes={sessoes} />}
               {abaixoDeRecurso && <PainelCaixasAbaixoDeRecurso caixas={abaixoDeRecurso} />}
+              {acimaDoLimite && <PainelClientesAcimaDoLimite clientes={acimaDoLimite} />}
             </SimpleGrid>
           )}
 
@@ -603,6 +610,63 @@ function PainelCaixasAbaixoDeRecurso({
               <Table.Td>
                 <Text size="sm">
                   {c.recursos.map((r) => `${r.nome} (pede o PDV ${r.versao})`).join(', ')}
+                </Text>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Paper>
+  );
+}
+
+/**
+ * Clientes acima do limite de crédito (F4-B24; SYNC 14.3): os `LIMITE_CREDITO_EXCEDIDO` abertos, com
+ * `contas_receber.ver`. A venda foi aceita (a nuvem nunca recusa a do caixa); o escritório decide no cadastro do
+ * cliente (cobrar, ajustar o limite, bloquear o crédito), para onde cada linha leva. O "sem liberação" (`aviso`) é a
+ * venda que passou do limite sem o supervisor nem a reserva online (a corrida dos caixas offline, D9). Some sozinho
+ * quando o saldo volta para dentro do limite.
+ */
+function PainelClientesAcimaDoLimite({
+  clientes,
+}: {
+  clientes: NonNullable<DadosDashboard['clientesAcimaDoLimite']>;
+}) {
+  const algumAviso = clientes.recentes.some((c) => c.severidade === 'aviso');
+  return (
+    <Paper p="md" data-testid="painel-acima-do-limite">
+      <Group gap="sm" mb="xs">
+        <ThemeIcon variant="light" color={algumAviso ? 'yellow' : 'blue'}>
+          <IconCreditCard size={18} />
+        </ThemeIcon>
+        <Text fw={600}>Clientes acima do limite de crédito ({formatarInteiro(clientes.total)})</Text>
+      </Group>
+      <Text size="xs" c="dimmed" mb="xs">
+        As vendas foram aceitas. Decida no cadastro do cliente: cobrar, ajustar o limite ou bloquear o
+        crédito. O aviso some sozinho quando o saldo volta para dentro do limite.
+      </Text>
+      <Table aria-label="Clientes acima do limite de crédito">
+        <Table.Tbody>
+          {clientes.recentes.map((c) => (
+            <Table.Tr key={c.alertaId}>
+              <Table.Td>
+                <Anchor component={Link} to={`/pessoas/${c.pessoaId}`} size="sm" fw={500}>
+                  {c.pessoaNome ?? 'Cliente'}
+                </Anchor>
+                {c.severidade === 'aviso' && (
+                  <Badge size="xs" variant="light" color="yellow" ml="xs">
+                    sem liberação
+                  </Badge>
+                )}
+              </Table.Td>
+              <Table.Td ta="right">
+                <Text size="sm" c={c.severidade === 'aviso' ? 'orange' : undefined}>
+                  {c.excedido !== null ? `${reais(c.excedido)} acima` : '—'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {c.saldoAberto !== null && c.limite !== null
+                    ? `em aberto ${reais(c.saldoAberto)} · limite ${reais(c.limite)}`
+                    : formatarDataHora(c.atualizadoEm)}
                 </Text>
               </Table.Td>
             </Table.Tr>

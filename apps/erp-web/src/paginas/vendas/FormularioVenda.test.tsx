@@ -132,6 +132,7 @@ function previaFalsa(corpo: CriarRascunhoVendaEntrada, parcelado = false): Previ
       },
     ],
     avisos: [],
+    credito: null,
   };
 }
 
@@ -881,6 +882,107 @@ describe('o formulário da venda do ERP (F3-B58; ERP 15.4.2)', () => {
     const recusa = await screen.findByTestId('recusa-venda');
     expect(recusa).toHaveTextContent('Sem estoque para finalizar a venda.');
     expect(recusa).toHaveTextContent('CERVEJA LATA: faltam 2');
+  }, 30_000);
+
+  it('o limite de crédito (F4-B24): o disponível na aba Financeiro; a recusa oferece "Vender assim mesmo" só a quem pode', async () => {
+    const CREDITO = {
+      pessoaId: 'c1',
+      limite: '50.00',
+      limiteProprio: true,
+      saldoAberto: '40.00',
+      reservado: '0.00',
+      disponivel: '10.00',
+      aPrazo: '20.00',
+      atraso: 0,
+      diasBloqueioAtraso: 30,
+      motivo: 'limite' as const,
+    };
+    const PAGAMENTO = {
+      id: 'pg1',
+      sequencia: 1,
+      formaPagamentoId: DINHEIRO,
+      descricaoForma: 'Dinheiro',
+      tipoForma: 'dinheiro',
+      valor: '20.00',
+      valorRecebido: null,
+      troco: '0.00',
+      parcelas: 1,
+      status: 'pendente',
+      bandeiraNome: null,
+      nsu: null,
+      autorizacao: null,
+      autorizadoPorNome: null,
+      vencimentos: [],
+    };
+    // Sem `contas_receber.ver` (D306), a API manda o crédito sem o em aberto, o reservado e o atraso.
+    const SEM_RECEBER = { ...CREDITO, saldoAberto: null, reservado: null, atraso: null };
+    const rotas = (permissoes: string[]) => [
+      ...rotasSessao({ permissoes, lojas: LOJAS, todasLojas: false }),
+      ({ url, metodo, corpo }: { url: URL; metodo: string; corpo: unknown }) =>
+        metodo === 'POST' && url.pathname === '/api/vendas/previa'
+          ? {
+              corpo: {
+                ...previaFalsa(corpo as CriarRascunhoVendaEntrada),
+                avisos: [{ codigo: 'limite_credito', mensagem: 'O valor a prazo passa do disponível.' }],
+                credito: permissoes.includes('contas_receber.ver') ? CREDITO : SEM_RECEBER,
+              },
+            }
+          : undefined,
+      ...rotasVendaErp({ ...RASCUNHO, pagamentos: [PAGAMENTO] }),
+      ({ url, metodo, corpo }: { url: URL; metodo: string; corpo: unknown }) =>
+        metodo === 'POST' && url.pathname === `/api/vendas/${VENDA}/finalizar`
+          ? (corpo as { confirmarLimite?: boolean }).confirmarLimite
+            ? { corpo: { ...RASCUNHO, status: 'finalizada', jaFinalizada: false, avisos: [] } }
+            : {
+                status: 422,
+                corpo: {
+                  codigo: 'REGRA_NEGOCIO',
+                  mensagem: 'O valor a prazo (R$ 20,00) passa do disponível do cliente (R$ 10,00).',
+                  detalhes: {
+                    codigo: 'limite_credito_excedido',
+                    credito: CREDITO,
+                    podeLiberar: permissoes.includes('pessoas.editar_credito'),
+                  },
+                },
+              }
+          : undefined,
+    ];
+
+    // Sem `pessoas.editar_credito`: a recusa, sem o botão.
+    const u = userEvent.setup();
+    simularApi(...rotas(['vendas.ver', 'vendas.editar']));
+    const { unmount } = renderizarComSessao(
+      <DetalheVenda />,
+      `/vendas/${VENDA}/financeiro`,
+      'vendas/:id/:aba?',
+    );
+    expect(await screen.findByTestId('credito-cliente')).toHaveTextContent('disponível R$ 10,00');
+    expect(screen.getByTestId('credito-cliente')).not.toHaveTextContent('em aberto');
+    expect(screen.getByTestId('aviso-limite')).toHaveTextContent('passa do disponível');
+    await u.click(screen.getByRole('button', { name: 'Finalizar' }));
+    await u.click(await screen.findByRole('button', { name: 'Confirmar e finalizar' }));
+    expect(await screen.findByTestId('recusa-venda')).toHaveTextContent('passa do disponível do cliente');
+    expect(screen.queryByTestId('vender-assim-mesmo')).not.toBeInTheDocument();
+    unmount();
+
+    // Com a permissão: o "Vender assim mesmo" finaliza de novo com a confirmação.
+    const { chamadas } = simularApi(
+      ...rotas(['vendas.ver', 'vendas.editar', 'pessoas.editar_credito', 'contas_receber.ver']),
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}/financeiro`, 'vendas/:id/:aba?');
+    expect(await screen.findByTestId('credito-cliente')).toHaveTextContent('em aberto R$ 40,00');
+    await u.click(screen.getByRole('button', { name: 'Finalizar' }));
+    await u.click(await screen.findByRole('button', { name: 'Confirmar e finalizar' }));
+    await u.click(await screen.findByTestId('vender-assim-mesmo'));
+    await waitFor(() =>
+      expect(
+        chamadas.some(
+          (c) =>
+            c.url.pathname === `/api/vendas/${VENDA}/finalizar` &&
+            (c.corpo as { confirmarLimite?: boolean }).confirmarLimite === true,
+        ),
+      ).toBe(true),
+    );
   }, 30_000);
 
   it('o rascunho de outro usuário, só com vendas.criar, abre só para leitura', async () => {
