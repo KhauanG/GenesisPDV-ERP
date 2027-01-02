@@ -1149,6 +1149,69 @@ public sealed class AplicadorPullTests
     }
 
     [Fact]
+    public async Task Pdv_017_descarta_a_base_dos_juros_da_parcela_e_a_CreditoParcelas_grava_a_mesma_versao_de_novo()
+    {
+        // F4-B21 (D313; SYNC 17.4.2): a API que calcula `inicio_juros`, `juros_pagos_periodo` e `multa_paga` (F4-B22)
+        // pode ir à produção antes do PDV 0.18.0. O 0.17.0 (banco até a `OrcamentosCaixa`) grava a parcela na versão
+        // da nuvem sem as três colunas, que não conhece, e o cursor avança. A `CreditoParcelas` volta o cursor do
+        // `pessoas` e a versão local da parcela a 0, e o app novo grava a MESMA versão, agora com a base dos juros: sem
+        // a versão a 0, o `excluded.versao > versao` a recusaria e o caixa cobraria de novo os juros e a multa.
+        using var amb = await AmbienteSync.CriarAteAsync("20261228231452_OrcamentosCaixa");
+        var parcela = Guid.CreateVersion7().ToString("D");
+        var pagina = Pagina(
+            "pessoas", 60,
+            ("pessoas_relevancia_loja", 1, new JsonObject
+            {
+                ["id"] = Guid.CreateVersion7().ToString("D"),
+                ["pessoa_id"] = Pessoa,
+                ["loja_id"] = null,
+                ["motivo"] = "compra",
+                ["ultima_ocorrencia_em"] = "2026-12-20T12:00:00.000Z",
+                ["excluido_em"] = null,
+            }),
+            ("pessoas", 2, new JsonObject { ["id"] = Pessoa, ["codigo"] = 42, ["nome"] = "JOÃO DO CAIXA", ["tipo"] = "PF", ["ativa"] = true }),
+            ("parcelas_credito_pessoas", 50, new JsonObject
+            {
+                ["id"] = parcela,
+                ["pessoa_id"] = Pessoa,
+                ["parcela_financeira_id"] = Guid.CreateVersion7().ToString("D"),
+                ["documento"] = "V-1045",
+                ["numero"] = 2,
+                ["vencimento"] = "2026-11-01",
+                ["valor"] = "150.00",
+                ["saldo"] = "90.00",
+                ["dias_atraso"] = 12,
+                ["inicio_juros"] = "2026-11-10",
+                ["juros_pagos_periodo"] = "2.40",
+                ["multa_paga"] = "3.00",
+                ["criado_em"] = "2026-11-01T12:00:00.000Z",
+                ["atualizado_em"] = "2026-11-25T12:00:00.000Z",
+                ["excluido_em"] = null,
+            }));
+        var antiga = await amb.Aplicador.AplicarAsync(pagina, ct: Ct);
+        Assert.Equal(3, antiga.Gravadas);
+        Assert.Equal(60L, await CursorAsync(amb, "pessoas"));
+        Assert.Equal(50L, amb.Escalar($"select versao from parcelas_credito_pessoas where id = '{parcela}'"));
+        Assert.Contains(amb.Log.Linhas, l => l.Contains("inicio_juros", StringComparison.Ordinal));
+
+        await amb.MigrarAsync();
+        Assert.Equal(0L, await CursorAsync(amb, "pessoas"));
+        Assert.Equal(0L, amb.Escalar($"select versao from parcelas_credito_pessoas where id = '{parcela}'"));
+
+        // O app novo é outro processo: outro aplicador, sem as colunas locais em cache da versão anterior.
+        var aplicador = new AplicadorPull(amb.Fabrica, amb.Relogio, NullLogger<AplicadorPull>.Instance);
+        var nova = await aplicador.AplicarAsync(pagina, ct: Ct);
+        // Só a parcela grava de novo: a pessoa e a relevância mantêm a versão local (a migração não mexe nelas), e a
+        // mesma versão da nuvem fica ignorada.
+        Assert.Equal((1, 2), (nova.Gravadas, nova.Ignoradas));
+        Assert.Equal(60L, await CursorAsync(amb, "pessoas"));
+        await using var db = amb.Fabrica.CreateDbContext();
+        var p = await db.Set<ParcelaCreditoPessoaRegistro>().SingleAsync(Ct);
+        Assert.Equal((new DateOnly(2026, 11, 10), 2.40m, 3.00m), (p.InicioJuros!.Value, p.JurosPagosPeriodo, p.MultaPaga));
+        Assert.Equal((150m, 90m, 50L), (p.Valor, p.Saldo, p.Versao));
+    }
+
+    [Fact]
     public async Task Ultima_pagina_de_pessoas_e_de_operacao_purga_o_que_saiu_da_janela_de_90_dias()
     {
         // F3-B7 (D90): a linha que sai da janela pelo relógio não desce (não ganha versão nova); a última página do fluxo

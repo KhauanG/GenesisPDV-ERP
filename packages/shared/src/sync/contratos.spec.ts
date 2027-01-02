@@ -8,6 +8,7 @@ import {
   ACAO_AUDITORIA_ORIGINAL_MAX,
   ACOES_AUDITORIA,
   ACOES_AUDITORIA_FASE3,
+  ACOES_AUDITORIA_FASE4,
   ACOES_AUDITORIA_SO_SERVIDOR,
   ehAcaoAuditoria,
   ehAcaoAuditoriaSoServidor,
@@ -26,6 +27,7 @@ import {
   LIMITE_RECUPERAR_MAXIMO,
   MAXIMO_IDS_EVENTOS_STATUS,
   MAXIMO_SEQUENCIAS_LACUNA,
+  MAX_RESERVAS_EM_USO_HEARTBEAT,
   payloadAuditoriaRegistrosSchema,
   PROFUNDIDADE_MAXIMA_PAYLOAD,
   profundidadeAte,
@@ -47,12 +49,19 @@ import {
   buscaVendasQuerySchema,
   codigoOrcamentoParamSchema,
   codigoValeParamSchema,
+  creditoPessoaQuerySchema,
   mascararDocumento,
+  MOTIVOS_CREDITO_BLOQUEADO,
+  RESERVA_CREDITO_TTL_MINUTOS,
+  RESERVA_VALE_TTL_MINUTOS,
+  reservarCreditoSchema,
   reservarValeSchema,
   respostaBuscaVendasSchema,
+  respostaConsultaCreditoSchema,
   respostaConsultaValeSchema,
   respostaEstadoVendaSchema,
   respostaOrcamentoOnlineSchema,
+  respostaReservaCreditoSchema,
   respostaReservaValeSchema,
 } from './consultas-online.js';
 import { chavesDescartadas, lerFixtureSync as ler, pastaFixturesSync as pasta } from './fixtures.teste.js';
@@ -202,6 +211,24 @@ describe('fixtures do protocolo de sincronização', () => {
     expect(`VC9999${VALE_NUMERO_MAXIMO}0`).toMatch(/^VC[0-9]{12}$/);
   });
 
+  it('heartbeat: reservas_credito_em_uso (F4-B23b) é opcional como a do vale, com o mesmo máximo', () => {
+    const hb = ler('heartbeat.requisicao.json') as Record<string, unknown>;
+    // O caixa instalado não manda o campo: a lista vazia.
+    const { reservas_credito_em_uso: _ausente, ...semCampo } = hb;
+    expect(heartbeatSchema.parse(semCampo).reservas_credito_em_uso).toEqual([]);
+    const ids = (n: number) =>
+      Array.from({ length: n }, (_, i) => `0190a5b2-0000-7000-8000-${String(i).padStart(12, '0')}`);
+    expect(
+      heartbeatSchema.parse({ ...hb, reservas_credito_em_uso: ids(MAX_RESERVAS_EM_USO_HEARTBEAT) })
+        .reservas_credito_em_uso,
+    ).toHaveLength(MAX_RESERVAS_EM_USO_HEARTBEAT);
+    expect(
+      heartbeatSchema.safeParse({ ...hb, reservas_credito_em_uso: ids(MAX_RESERVAS_EM_USO_HEARTBEAT + 1) })
+        .success,
+    ).toBe(false);
+    expect(heartbeatSchema.safeParse({ ...hb, reservas_credito_em_uso: ['nao-e-uuid'] }).success).toBe(false);
+  });
+
   it('chave com nome errado numa requisição é apontada (o zod só a descartaria)', () => {
     const hb = ler('heartbeat.requisicao.json') as Record<string, unknown>;
     const errado = { ...hb, nfce_contingencia_mais_antiga: hb.nfce_contingencia_mais_antiga_em };
@@ -303,9 +330,14 @@ describe('fixtures do protocolo de sincronização', () => {
     expect(
       ehAcaoAuditoria(payloadAuditoriaRegistrosSchema.parse(comAcaoForaDoCatalogo).registros[0]!.acao),
     ).toBe(false);
-    // Fase 3 (F3-B3): as ações novas do caixa já são aceitas pela nuvem, antes de qualquer PDV que as grave, e nenhuma
-    // é reservada ao servidor (o push recusaria o lote do caixa que a trouxesse).
-    for (const a of ACOES_AUDITORIA_FASE3) {
+    // Fase 3 (F3-B3) e Fase 4 (F4-B21): as ações novas do caixa já são aceitas pela nuvem, antes de qualquer PDV que as
+    // grave, e nenhuma é reservada ao servidor (o push recusaria o lote do caixa que a trouxesse).
+    expect(ACOES_AUDITORIA_FASE4).toEqual([
+      'limite_credito_liberado',
+      'senha_cliente_bloqueada',
+      'recebimento_crediario_cancelado',
+    ]);
+    for (const a of [...ACOES_AUDITORIA_FASE3, ...ACOES_AUDITORIA_FASE4]) {
       expect(ehAcaoAuditoria(a), a).toBe(true);
       expect(ehAcaoAuditoriaSoServidor(a), a).toBe(false);
       expect(a.length, a).toBeLessThanOrEqual(40);
@@ -461,6 +493,106 @@ describe('fixtures do protocolo de sincronização', () => {
     expect(
       respostaConsultaValeSchema.safeParse({ ...vale, saldo: '-1.50', disponivel: '0.00' }).success,
     ).toBe(true);
+  });
+
+  it('consulta e reserva de crédito online (F4-B23): o pedido do vale sem a conferência, a forma opcional, o disponível sem sinal', () => {
+    const pedido = {
+      venda_id: '01A1878F-BFB9-7958-8CD6-20C20EA2622B',
+      pagamento_venda_id: '01a1878f-bfb9-7958-8cd6-20c20ea2622c',
+      valor: '150.00',
+    };
+    expect(reservarCreditoSchema.parse(pedido)).toEqual({
+      ...pedido,
+      venda_id: '01a1878f-bfb9-7958-8cd6-20c20ea2622b',
+    });
+    const forma = '01a1878f-bfb9-7958-8cd6-20c20ea2622d';
+    expect(reservarCreditoSchema.parse({ ...pedido, forma_pagamento_id: forma }).forma_pagamento_id).toBe(
+      forma,
+    );
+    expect(
+      reservarCreditoSchema.parse({ ...pedido, forma_pagamento_id: null }).forma_pagamento_id,
+    ).toBeNull();
+    for (const ruim of [
+      { valor: '0.00' },
+      { valor: '-1.00' },
+      { valor: '1.5' },
+      { valor: 150 },
+      { venda_id: 'x' },
+      { pagamento_venda_id: undefined },
+      { forma_pagamento_id: 'dinheiro' },
+    ]) {
+      expect(reservarCreditoSchema.safeParse({ ...pedido, ...ruim }).success, JSON.stringify(ruim)).toBe(
+        false,
+      );
+    }
+    expect(creditoPessoaQuerySchema.parse({})).toEqual({});
+    expect(creditoPessoaQuerySchema.parse({ pagamento_venda_id: pedido.venda_id }).pagamento_venda_id).toBe(
+      '01a1878f-bfb9-7958-8cd6-20c20ea2622b',
+    );
+    expect(creditoPessoaQuerySchema.safeParse({ pagamento_venda_id: '1' }).success).toBe(false);
+
+    const consulta = {
+      agora_servidor: '2027-01-02T12:00:00.000Z',
+      pessoa_id: '01a1878f-bfb9-7958-8cd6-20c20ea2622e',
+      limite: '500.00',
+      limite_proprio: true,
+      saldo_aberto: '620.00',
+      reservado: '0.00',
+      disponivel: '0.00',
+      saldo_vencido: '120.00',
+      maior_atraso_dias: 12,
+      atraso: 31,
+      dias_bloqueio_atraso: 30,
+      bloqueada: true,
+      motivo_bloqueio: 'atraso',
+      calculado_em: '2026-12-14T07:43:00.000Z',
+      versao: 812,
+    };
+    expect(respostaConsultaCreditoSchema.parse(consulta)).toEqual(consulta);
+    // A pessoa sem a linha do saldo: zeros, o `calculado_em` e a versão nulos, sem bloqueio.
+    expect(
+      respostaConsultaCreditoSchema.safeParse({
+        ...consulta,
+        saldo_aberto: '0.00',
+        saldo_vencido: '0.00',
+        maior_atraso_dias: 0,
+        atraso: 0,
+        bloqueada: false,
+        motivo_bloqueio: null,
+        calculado_em: null,
+        versao: null,
+      }).success,
+    ).toBe(true);
+    // Acima do limite o disponível fica em zero (nunca negativo); nada além do contrato; o motivo do catálogo.
+    expect(respostaConsultaCreditoSchema.safeParse({ ...consulta, disponivel: '-120.00' }).success).toBe(
+      false,
+    );
+    expect(respostaConsultaCreditoSchema.safeParse({ ...consulta, senha_hash: 'x' }).success).toBe(false);
+    expect(respostaConsultaCreditoSchema.safeParse({ ...consulta, motivo_bloqueio: 'limite' }).success).toBe(
+      false,
+    );
+    expect(MOTIVOS_CREDITO_BLOQUEADO).toEqual(['inativa', 'manual', 'atraso', 'nao_funcionario']);
+
+    const reserva = {
+      reserva_id: '01a1878f-bfb9-7958-8cd6-20c20ea2622f',
+      pessoa_id: consulta.pessoa_id,
+      venda_id: pedido.pagamento_venda_id,
+      pagamento_venda_id: pedido.pagamento_venda_id,
+      valor: '150.00',
+      status: 'ativa',
+      expira_em: '2027-01-02T12:10:00.000Z',
+      em_uso_desde: null,
+      limite: '500.00',
+      saldo_aberto: '200.00',
+      reservado: '150.00',
+      disponivel: '150.00',
+    };
+    expect(respostaReservaCreditoSchema.parse(reserva)).toEqual(reserva);
+    expect(respostaReservaCreditoSchema.safeParse({ ...reserva, status: 'em_uso' }).success).toBe(false);
+    expect(
+      respostaReservaCreditoSchema.safeParse({ ...reserva, terminal_id: reserva.reserva_id }).success,
+    ).toBe(false);
+    expect(RESERVA_CREDITO_TTL_MINUTOS).toBe(RESERVA_VALE_TTL_MINUTOS);
   });
 
   it('busca da venda para a troca (F3-B45, D223): um modo só, o número com a loja e o caixa, o CPF válido', () => {

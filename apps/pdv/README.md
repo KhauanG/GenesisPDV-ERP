@@ -7462,3 +7462,25 @@ reimpresso continua o original, com o número do caixa.
        migração fechou na R4 (F3-B52c); o canal beta e a atualização automática ficam pendentes do PR-22, e as releases
        seguem pelo instalador atual (decisões 93 e 94). O protótipo `instalador/velopack-spike/` fica: a F3-Q33 foi
        respondida (A) Velopack (D293) e não volta ao dono.
+152. **A base dos juros da parcela no espelho e os contratos do crédito no caixa** (Fase 4, F4-B21; MD 3.5.5; SYNC 9.25;
+     PDV 16.13; README da API › decisão 331; D313, padrão até a confirmação do dono):
+     - **O espelho `parcelas_credito_pessoas`** ganha `InicioJuros` (data, nula), `JurosPagosPeriodo` e `MultaPaga`
+       (escala 2, em centavos no SQLite), que a nuvem calcula das baixas (F4-B22) e o recebimento no caixa (F4-B28) lê
+       para não cobrar de novo os juros e a multa da parcela que já teve baixa parcial. Migração EF `CreditoParcelas`
+       (sem pacote NuGet novo; vai às lojas na R7, 0.18.0): as colunas com nulo e zeros, a versão local das parcelas a 0
+       e o cursor do `pessoas` a 0, como a `LogotipoLoja` fez com a loja (o PDV anterior descartou as colunas
+       desconhecidas, e a linha não ganha versão nova só por elas). Nada local é apagado e a venda segue.
+     - **Os testes de atualização** das releases publicadas passam a esperar as migrações da árvore depois delas
+       (`MigracoesDepoisDa0161` no `AtualizacaoPdv0161Tests`, `MigracoesDepoisDa0170` no `AtualizacaoPdv0170Tests`, com a
+       cópia de antes), e o `MigracaoTrocasValesTests` e o `MigracaoLogotipoLojaTests` olham o cursor do `operacao` para
+       mostrar que a migração deles não volta cursor (o `pessoas` volta sempre, pela `CreditoParcelas`; o
+       `MigracaoLogotipoLojaTests` para na `LogotipoLoja` para conferir que ela mesma deixa o `pessoas` em paz).
+     - **A `CreditoParcelas` tem teste próprio:** o `MigracaoCreditoParcelasTests` (sobre o banco do 0.17.0: a versão
+       local da parcela a 0, os dados dela iguais, as colunas novas com nulo e zeros, só o `pessoas` de volta a 0) e, no
+       `AplicadorPullTests`, o 0.17.0 que gravou a parcela na versão da nuvem sem as três colunas e o app novo que, depois
+       da migração, grava a **mesma versão** com a base dos juros (sem o `update ... versao = 0` ela seria recusada).
+     - **Os contratos** (só os contratos, sem fluxo no caixa ainda): a liberação `AcaoLiberacao.LimiteCredito`
+       (`limite_credito`, conferida com o `eventos.conferencias.json`), as fixtures `crediario.recebido` e
+       `crediario.recebimento_cancelado` com o `payload_sha256` no `ContratosEventosTests` (a fábrica do evento vem no
+       F4-B28) e, no `CicloOnlineTests`, as ações da Fase 4 (`ACOES_AUDITORIA_FASE4`) espalhadas no catálogo da nuvem e
+       fora do `CatalogosNuvem.AcoesAuditoria` (o caixa só as grava com o recurso da R7, F4-B29).

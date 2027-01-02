@@ -252,6 +252,9 @@ export const ROTULOS_ACAO_AUDITORIA: Record<AcaoAuditoria, string> = {
   limite_valor_liberado: 'Limite de valor liberado',
   comodato_emprestado: 'Comodato emprestado',
   vale_conferencia_bloqueada: 'Vale bloqueado por erros na conferência',
+  limite_credito_liberado: 'Limite de crédito liberado',
+  senha_cliente_bloqueada: 'Senha do cliente bloqueada',
+  recebimento_crediario_cancelado: 'Recebimento de crediário cancelado',
 };
 
 export const ROTULOS_ORIGEM_AUDITORIA: Record<OrigemAuditoria, string> = {
@@ -316,6 +319,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   produtos_codigos_barras: 'Códigos de barras',
   promocoes: 'Promoções',
   recebimentos: 'Recebimentos',
+  recebimentos_crediario: 'Recebimentos de crediário (caixa)',
   restricoes_horario_venda: 'Restrições de horário',
   saldos_estoque: 'Saldos de estoque',
   sessoes_admin: 'Sessões do suporte',

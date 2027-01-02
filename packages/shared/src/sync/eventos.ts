@@ -219,8 +219,12 @@ export const TIPOS_ALERTA_CADASTRO = [
  * nulos; PDV 29.3) e, desde o F3-B40, `comodato` (o empréstimo de cascos acima de
  * `pdv.vasilhame_comodato_max_por_cliente`, ou sem `pdv.vasilhame.comodato`, liberado pelo PIN de quem tem as duas; com o
  * item cheio, % nulo; PDV 10.12 [PDV-2]) e, desde o F3-B52, `consumo_interno` (a baixa interna lançada pelo operador sem
- * `pdv.pagamento.consumo_interno`, liberada pelo PIN de quem a tem; da venda toda, item e % nulos; PDV 16.14). O campo é texto livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda
- * inteira (é só registro, não muda estoque nem valor).
+ * `pdv.pagamento.consumo_interno`, liberada pelo PIN de quem a tem; da venda toda, item e % nulos; PDV 16.14) e, desde
+ * o F4-B21, `limite_credito` (o crediário acima do disponível do cliente, do cliente em atraso ou com a senha do cliente
+ * sem o hash no caixa, liberado pelo PIN de quem tem `pdv.pagamento.exceder_limite_credito`; do pagamento, item e %
+ * nulos; PDV 16.8, 16.9; o PDV já tem a constante e só a gera com o recurso `CrediarioR7`, F4-B27). O campo é texto
+ * livre no contrato: uma ação nova num PDV mais novo não pode recusar a venda inteira (é só registro, não muda estoque
+ * nem valor).
  */
 export const ACOES_LIBERACAO_VENDA = [
   'desconto_item',
@@ -235,6 +239,7 @@ export const ACOES_LIBERACAO_VENDA = [
   'limite_valor',
   'comodato',
   'consumo_interno',
+  'limite_credito',
 ] as const;
 
 /**
@@ -1608,6 +1613,176 @@ export const payloadOrcamentoConvertidoSchema = z.object({
 export type PayloadOrcamentoConvertido = z.infer<typeof payloadOrcamentoConvertidoSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// Crediário no caixa (SYNC 9.25; PDV 16.13; MD 3.12.5; Fase 4, F4-B21)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Formas do recebimento de crediário no caixa (PDV 16.13 item 4; SYNC 9.25): dinheiro, PIX e cartão, sem crediário nem
+ * vale (o recebimento não vira outra dívida). A mesma lista do `ck_pagamentos_recebimento_crediario_tipo_forma` (0038).
+ */
+export const TIPOS_FORMA_RECEBIMENTO_CREDIARIO = [
+  'dinheiro',
+  'pix',
+  'cartao_credito',
+  'cartao_debito',
+] as const satisfies readonly (typeof TIPOS_FORMA_PAGAMENTO)[number][];
+
+/**
+ * Uma linha do `recebimentos_crediario.parcelas` (o `ParcelaAlocada` do `alocarRecebimento`, F4-B2): a parcela, o
+ * principal, os juros e a multa que o caixa alocou nela, na ordem do caixa (a nuvem aplica nesta ordem, sem recalcular).
+ */
+const parcelaRecebimentoCrediario = z
+  .object({
+    parcela_financeira_id: uuid,
+    valor_principal: dinheiro,
+    juros: dinheiro,
+    multa: dinheiro,
+  })
+  .refine(
+    (l) => Number(l.valor_principal) + Number(l.juros) + Number(l.multa) > 0,
+    'parcela sem valor recebido',
+  );
+
+/** Linha de `recebimentos_crediario` do `crediario.recebido` (MD 3.12.5), ainda sem cancelamento. */
+const recebimentoCrediario = z.object({
+  id: uuid,
+  sessao_caixa_id: uuid,
+  loja_id: uuid,
+  caixa_id: uuid,
+  terminal_id: uuid,
+  operador_id: uuid,
+  pessoa_id: uuid,
+  valor_total: maiorQueZero(dinheiro),
+  valor_juros: dinheiro.optional(),
+  valor_multa: dinheiro.optional(),
+  valor_desconto: dinheiro.optional(),
+  parcelas: z.array(parcelaRecebimentoCrediario).min(1),
+  ocorrido_em: instante,
+  // O cancelamento sobe no `crediario.recebimento_cancelado`: aqui o recebimento nasce sem ele (como o exemplo da 9.25).
+  cancelado: z.literal(false).optional(),
+  cancelado_em: z.null().optional(),
+  cancelado_por_id: z.null().optional(),
+  motivo_cancelamento: z.null().optional(),
+});
+
+/**
+ * Linha de `pagamentos_recebimento_crediario` (MD 3.12.5): as colunas de `pagamentos_venda` com
+ * `recebimento_crediario_id` no lugar de `venda_id`, só nas formas do recebimento. `status` só `pendente` ou `aprovado`
+ * (o estornado vem no cancelamento).
+ */
+const pagamentoRecebimentoCrediario = pagamentoVenda.omit({ venda_id: true }).extend({
+  recebimento_crediario_id: uuid,
+  tipo_forma: z.enum(TIPOS_FORMA_RECEBIMENTO_CREDIARIO),
+  status: z.literal(['pendente', 'aprovado']).optional(),
+});
+
+/**
+ * `crediario.recebido` v1 (SYNC 9.25; PDV 16.13): agregado `recebimento_crediario`, depende da sessão e, se for o caso,
+ * da pessoa local (SYNC 8.5). O recebimento com as parcelas na ordem do caixa, os pagamentos (dinheiro com o troco, PIX
+ * ou cartão) e o `saldo_local_antes` (só payload na 9.25: o `credito_em_aberto` que o caixa via, para o alerta de
+ * divergência; a nuvem o grava na linha). **As somas não recusam** (P6): o valor acima do que as parcelas ainda devem (a
+ * parcela paga por outro canal, dois caixas offline) vira crédito do cliente com o alerta `RECEBIMENTO_CREDIARIO_A_MAIOR`
+ * (F4-Q10 = D303, no handler do F4-B25), e o "Valor acima do saldo devedor" é recusa do caixa (`alocarRecebimento`).
+ * Recusa só o que o caixa nunca gera: a parcela repetida (seria baixada duas vezes), o pagamento de outro recebimento, a
+ * sequência ou o id repetido e o troco fora do dinheiro. Handler desde o F4-B25 (`sync/handlers/crediario.ts` da API),
+ * fora do `versoes_schema` até o F4-B29.
+ */
+export const payloadCrediarioRecebidoSchema = z
+  .object({
+    recebimentos_crediario: recebimentoCrediario,
+    pagamentos_recebimento_crediario: z.array(pagamentoRecebimentoCrediario).min(1),
+    saldo_local_antes: dinheiroComSinal,
+  })
+  .superRefine((p, ctx) => {
+    const id = p.recebimentos_crediario.id.toLowerCase();
+    const parcelas = new Set<string>();
+    p.recebimentos_crediario.parcelas.forEach((l, i) => {
+      const chave = l.parcela_financeira_id.toLowerCase();
+      if (parcelas.has(chave)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['recebimentos_crediario', 'parcelas', i, 'parcela_financeira_id'],
+          message: 'parcela repetida',
+        });
+      }
+      parcelas.add(chave);
+    });
+    const sequencias = new Set<number>();
+    const ids = new Set<string>();
+    p.pagamentos_recebimento_crediario.forEach((pg, i) => {
+      const erro = (campo: string, message: string) =>
+        ctx.addIssue({ code: 'custom', path: ['pagamentos_recebimento_crediario', i, campo], message });
+      if (pg.recebimento_crediario_id.toLowerCase() !== id)
+        erro('recebimento_crediario_id', 'outro recebimento');
+      if (sequencias.has(pg.sequencia)) erro('sequencia', 'sequência repetida');
+      if (ids.has(pg.id.toLowerCase())) erro('id', 'pagamento repetido');
+      // PDV 16.1: troco só no dinheiro (o cartão e o PIX recebem o valor exato).
+      if (pg.troco !== undefined && Number(pg.troco) > 0 && pg.tipo_forma !== 'dinheiro')
+        erro('troco', 'troco só no dinheiro');
+      sequencias.add(pg.sequencia);
+      ids.add(pg.id.toLowerCase());
+    });
+  });
+export type PayloadCrediarioRecebido = z.infer<typeof payloadCrediarioRecebidoSchema>;
+
+/**
+ * Os estornos do cancelamento do recebimento de crediário por forma (F4-B25b; README da API › decisão 338): o dinheiro
+ * volta ao cliente pela forma em que entrou. O dinheiro sai da gaveta (`dinheiro_devolvido`); o PIX, pela devolução do
+ * PIX; o cartão, pelo cancelamento na maquininha ou no TEF. Ficam de fora o `dinheiro_nao_devolvido` (o cancelamento
+ * técnico deixaria a parcela em aberto com o dinheiro na gaveta), o `devolvido_em_dinheiro` do PIX e do cartão (O22:
+ * a nuvem teria de tirar o dinheiro da gaveta e manter o PIX ou a conta da adquirente; fica para depois, se o dono
+ * pedir) e os da venda (`credito_cancelado`, `vale_restituido`, `transferido`). O contrato aceita a união das listas; o handler
+ * confere a forma gravada do pagamento (`PAYLOAD_INVALIDO` na que não casa, que o caixa nunca gera).
+ */
+export const ESTORNOS_RECEBIMENTO_CREDIARIO = {
+  dinheiro: ['dinheiro_devolvido'],
+  pix: ['pix_devolvido_api', 'pix_devolucao_manual', 'pix_devolucao_pendente'],
+  cartao_credito: ['tef_cancelado', 'tef_estorno_pendente', 'pos_cancelado_na_maquininha'],
+  cartao_debito: ['tef_cancelado', 'tef_estorno_pendente', 'pos_cancelado_na_maquininha'],
+} as const satisfies Record<(typeof TIPOS_FORMA_RECEBIMENTO_CREDIARIO)[number], readonly EstornoPagamento[]>;
+const ESTORNOS_DO_RECEBIMENTO = [...new Set(Object.values(ESTORNOS_RECEBIMENTO_CREDIARIO).flat())] as [
+  EstornoPagamento,
+  ...EstornoPagamento[],
+];
+
+/**
+ * `crediario.recebimento_cancelado` v1 (SYNC 9.25; PDV 16.13 item 10): só na sessão aberta, com
+ * `pdv.caixa.cancelar_movimento` e o motivo. O recebimento só com as colunas de cancelamento, a sessão em que ele
+ * aconteceu (`sessao_caixa_cancelamento_id`, gravada na linha) e cada pagamento estornado com o `estorno` (só payload,
+ * como no `venda.cancelada` forma A, da lista `ESTORNOS_RECEBIMENTO_CREDIARIO`); a nuvem estorna as baixas (handler
+ * desde o F4-B25b, `sync/handlers/crediario.ts` da API, fora do `versoes_schema` até o F4-B29). Todos os pagamentos do
+ * recebimento vêm estornados (o cancelamento é do recebimento inteiro).
+ */
+export const payloadCrediarioRecebimentoCanceladoSchema = z
+  .object({
+    recebimentos_crediario: z.object({
+      id: uuid,
+      cancelado: z.literal(true),
+      cancelado_em: instante,
+      cancelado_por_id: uuid,
+      motivo_cancelamento: textoPreenchido(255),
+    }),
+    sessao_caixa_cancelamento_id: uuid,
+    pagamentos_recebimento_crediario: z
+      .array(z.object({ id: uuid, status: z.literal('estornado'), estorno: z.enum(ESTORNOS_DO_RECEBIMENTO) }))
+      .min(1),
+  })
+  .superRefine((p, ctx) => {
+    const ids = new Set<string>();
+    p.pagamentos_recebimento_crediario.forEach((pg, i) => {
+      if (ids.has(pg.id.toLowerCase())) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['pagamentos_recebimento_crediario', i, 'id'],
+          message: 'pagamento repetido',
+        });
+      }
+      ids.add(pg.id.toLowerCase());
+    });
+  });
+export type PayloadCrediarioRecebimentoCancelado = z.infer<typeof payloadCrediarioRecebimentoCanceladoSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
 // Catálogo
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1622,10 +1797,11 @@ export interface ContratoEvento {
 
 /**
  * Tipos de evento de caixa, venda, vasilhame e alerta com contrato fixado (Fase 1C), o cadastro rápido de cliente
- * (F3-B37), os `vale.*` (F3-B41), o `troca.registrada` (F3-B43) e os `orcamento.*` (F3-B60). Contrato aqui não é
- * handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe (`HANDLERS` da API) e
- * não está marcado `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o `troca.registrada` entraram no
- * F3-B53, a R4; os `orcamento.*`, no F3-B65, a R5), e o PDV só grava o tipo anunciado (T13).
+ * (F3-B37), os `vale.*` (F3-B41), o `troca.registrada` (F3-B43), os `orcamento.*` (F3-B60) e os `crediario.*` (F4-B21).
+ * Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe
+ * (`HANDLERS` da API) e não está marcado `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o
+ * `troca.registrada` entraram no F3-B53, a R4; os `orcamento.*`, no F3-B65, a R5; os `crediario.*` ganham handler no
+ * F4-B25 e no F4-B25b, ainda sem anúncio, e o anúncio é do F4-B29, a R7), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1712,6 +1888,16 @@ export const CONTRATOS_EVENTOS = {
     versoes: { 1: payloadOrcamentoConvertidoSchema },
     agregadoId: (p: PayloadOrcamentoConvertido) => p.orcamento_id,
   },
+  'crediario.recebido': {
+    agregadoTipo: 'recebimento_crediario',
+    versoes: { 1: payloadCrediarioRecebidoSchema },
+    agregadoId: (p: PayloadCrediarioRecebido) => p.recebimentos_crediario.id,
+  },
+  'crediario.recebimento_cancelado': {
+    agregadoTipo: 'recebimento_crediario',
+    versoes: { 1: payloadCrediarioRecebimentoCanceladoSchema },
+    agregadoId: (p: PayloadCrediarioRecebimentoCancelado) => p.recebimentos_crediario.id,
+  },
 } as const satisfies Record<string, ContratoEvento>;
 export type TipoEventoContratado = keyof typeof CONTRATOS_EVENTOS;
 
@@ -1787,4 +1973,16 @@ export const COLUNAS_FORA_DO_PAYLOAD = {
     erp: ['respondido', 'respondido_em', 'resposta_observacao'],
   },
   itens_orcamento: { nuvem: [], erp: [] },
+  // O crediário no caixa (F4-B21; SYNC 9.25; migração 0038): contrato do `crediario.*` (o handler do recebido no F4-B25).
+  recebimentos_crediario: {
+    /**
+     * `saldo_local_antes` vai na raiz do payload (só payload na SYNC 9.25) e a nuvem o grava na linha; a sessão do
+     * cancelamento vem no `crediario.recebimento_cancelado`; o `excedente` (o valor acima do que as parcelas deviam, que
+     * vira crédito do cliente, F4-Q10) é a nuvem que calcula.
+     */
+    nuvem: ['saldo_local_antes', 'sessao_caixa_cancelamento_id', 'excedente'],
+    erp: [],
+  },
+  /** A conta a receber da credenciadora ou do PSP, gravada pela nuvem (F4-B25), como a do `pagamentos_venda`. */
+  pagamentos_recebimento_crediario: { nuvem: ['conta_financeira_id'], erp: [] },
 } as const;

@@ -2,8 +2,9 @@
  * Tarefa por minuto das chamadas online do caixa (SYNC 20.4; F3-B6, README da API › decisão 225; pg-boss `schedule`,
  * um job por ocorrência mesmo com várias instâncias): apaga de `requisicoes_terminal` as linhas com mais de
  * `RETENCAO_REQUISICAO_ONLINE_HORAS`, em lotes, e passa a `expirada` as reservas de vale `ativa` vencidas (TTL de
- * 10 min sem o `em-uso`, F3-B45; `expirarReservasVencidas`, também em lotes). A de orçamento (F3-B60) não precisa
- * de tarefa (vale o `reservado_ate > now()`).
+ * 10 min sem o `em-uso`, F3-B45; `expirarReservasVencidas`, também em lotes) e, desde o F4-B23b, as de crédito
+ * (`expirarReservasCreditoVencidas`, o mesmo desenho). A de orçamento (F3-B60) não precisa de tarefa (vale o
+ * `reservado_ate > now()`).
  *
  * A correção não depende dela: a `IdempotenciaOnline` já trata a linha vencida como inexistente. A limpeza só mantém a
  * tabela pequena. Por isso ela percorre só as empresas com terminal que falou com a API na janela da retenção (o
@@ -17,6 +18,7 @@ import { sql } from 'drizzle-orm';
 import type { BancoControle } from '../../database/controle/conexao.js';
 import type { DbEmpresa, Tenancy } from '../../tenancy/tenancy.js';
 import type { ResolvedorEmpresas } from '../../tenancy/resolvedor.js';
+import { expirarReservasCreditoVencidas, LOTE_EXPIRACAO_RESERVAS_CREDITO } from './credito-online.js';
 import { expirarReservasVencidas, LOTE_EXPIRACAO_RESERVAS } from './vales-online.js';
 
 /** A cada minuto (cron do pg-boss). */
@@ -37,6 +39,8 @@ export interface ResumoManutencaoOnline {
   requisicoesApagadas: number;
   /** Reservas de vale vencidas passadas a `expirada` (F3-B45). */
   reservasExpiradas: number;
+  /** Reservas de crédito vencidas passadas a `expirada` (F4-B23b). */
+  reservasCreditoExpiradas: number;
   falhas: Array<{ empresaId: string; erro: string }>;
 }
 
@@ -71,6 +75,7 @@ export class ManutencaoOnline {
       empresas: 0,
       requisicoesApagadas: 0,
       reservasExpiradas: 0,
+      reservasCreditoExpiradas: 0,
       falhas: [],
     };
     const trava = await this.controle.pool.connect();
@@ -115,6 +120,15 @@ export class ManutencaoOnline {
               .transacao((tx) => expirarReservasVencidas(tx, this.agora?.(), LOTE_EXPIRACAO_RESERVAS));
             resumo.reservasExpiradas += n;
             if (n < LOTE_EXPIRACAO_RESERVAS) break;
+          }
+          for (;;) {
+            const n = await this.tenancy
+              .cx()
+              .transacao((tx) =>
+                expirarReservasCreditoVencidas(tx, this.agora?.(), LOTE_EXPIRACAO_RESERVAS_CREDITO),
+              );
+            resumo.reservasCreditoExpiradas += n;
+            if (n < LOTE_EXPIRACAO_RESERVAS_CREDITO) break;
           }
         });
         resumo.empresas++;

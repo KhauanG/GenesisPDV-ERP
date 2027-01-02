@@ -13670,6 +13670,555 @@ pela recomendação, aval do dono de 24/12/2026).
        (sem gancho, o mesmo objeto; com gancho, moldado; o nulo não passa pelo gancho). Cada teste novo falha sem a
        correção.
 
+331. **O esquema e os contratos do crédito no caixa** (Fase 4, F4-B21; MD 3.5.5, 3.9.9, 3.12.4 e 3.12.5; SYNC 9.25 e
+     14.1; PDV 16.13; migração `0038_credito_caixa`; `src/database/empresa/schema/credito-caixa.ts`):
+     - **As tabelas** (só o esquema: os handlers e as rotas vêm no F4-B23 a F4-B25, e nada é anunciado):
+       `reservas_credito` (a reserva de limite do caixa online, SYNC 14.1; só da nuvem, não desce nem sobe: o
+       `venda_id` e o `pagamento_venda_id` do PDV **sem FK**, porque a reserva nasce antes da venda chegar; uma reserva
+       por pagamento, `uq_reservas_credito_pagamento`; o `loja_id`, o `em_uso_desde` e o `requisicao_id` do
+       `X-Requisicao-Id` para a reserva idempotente; o estado `ativa`, `consumida`, `liberada` ou `expirada`),
+       `recebimentos_crediario` e `pagamentos_recebimento_crediario` (o `crediario.recebido`, as mesmas colunas da MD
+       3.12.5 e, no pagamento, as de `pagamentos_venda` com o `recebimento_crediario_id`). As duas do recebimento são
+       **movimento** no `Esquema.g.cs` (`TABELAS_MOVIMENTO_PDV`; o PDV as mapeia no F4-B28) e as três têm a versão
+       local (`fn_versao_local`). Imutáveis fora do que muda depois (`fn_protege_imutavel`): no recebimento, o
+       cancelamento e o `excedente`; no pagamento, o `status` (o estorno) e a `conta_financeira_id` (o gancho do
+       financeiro, F4-B25). Sem exclusão física (`sem_delete`, `sem_truncate`).
+     - **As colunas da nuvem** (fora do payload, `COLUNAS_FORA_DO_PAYLOAD`): `saldo_local_antes` (o saldo que o caixa
+       viu, no payload do evento e gravado para a auditoria do recebimento offline), `excedente` (o que sobrou acima das
+       parcelas abertas, calculado pelo handler, nunca negativo) e `sessao_caixa_cancelamento_id` (a sessão em que o
+       cancelamento aconteceu, que pode ser outra que a do recebimento: o cancelamento no turno seguinte). O recebimento
+       **nasce sem cancelamento** (`fn_recebimentos_crediario_nasce_aberto`; a data, o autor e o motivo do
+       cancelamento no aberto, o CHECK `ck_recebimentos_crediario_aberto`, também no update antes dele) e o
+       cancelamento é de mão única (`fn_recebimentos_crediario_cancelamento`): exige a sessão do cancelamento, do **mesmo terminal** do recebimento,
+       e depois de gravado nada dele muda (a reaplicação igual do reenvio passa). O `tipo_forma` do pagamento fica em
+       `dinheiro`, `pix`, `cartao_credito` ou `cartao_debito` (`TIPOS_FORMA_RECEBIMENTO_CREDIARIO`: não se recebe
+       crediário com crediário, vale, boleto nem baixa interna), o troco só no dinheiro e o `parcelas` do recebimento é
+       um array jsonb. TEF, PIX e vale ficam **sem FK** (ids do PDV, como em `pagamentos_venda`).
+     - **O espelho `parcelas_credito_pessoas`** ganha `inicio_juros` (date, nulo), `juros_pagos_periodo` e `multa_paga`
+       (numeric(15,2), padrão 0): a pendência do F4-B2 (decisão 308; D309) para o caixa alocar o recebimento sem cobrar
+       de novo os juros e a multa da parcela que já teve baixa parcial. **Padrão até a confirmação do dono** (o plano
+       pedia registrar como pergunta se o desenho fosse outro; é o da recomendação, sem chave: é o protocolo do espelho).
+       A nuvem as calcula com o `resumoBaixas` no F4-B22; até lá descem nulo e zeros. O `inicio_juros` é a data da
+       última baixa válida que abateu principal, e o nulo é um valor definitivo (sem nenhuma: os juros correm do
+       vencimento; a coluna nunca guarda o vencimento); o `juros_pagos_periodo`, os juros das baixas sem principal
+       depois dela (todas, com ela nula); a `multa_paga`, a soma das multas válidas. O `add column` com padrão é só de
+       catálogo (as linhas não ganham versão nova); o PDV instalado descarta a coluna desconhecida (SYNC 17.4.2), e o
+       PDV novo volta o cursor do `pessoas` e a versão local das parcelas na migração EF `CreditoParcelas` (README do
+       PDV), o caso (c) do `RESSINCRONIZAR_POR_MIGRACAO` (nada a marcar aqui).
+     - **Os contratos** (`packages/shared/src/sync/eventos.ts`): `crediario.recebido` v1 (o recebimento com as
+       parcelas, cada uma com principal, juros e multa, a soma > 0, sem parcela repetida; os pagamentos do recebimento,
+       sem sequência nem id repetidos, do mesmo recebimento e sem troco fora do dinheiro; o `saldo_local_antes`
+       obrigatório) e `crediario.recebimento_cancelado` v1 (o cancelamento com a sessão e o estorno de cada pagamento),
+       no catálogo **sem handler e sem anúncio** (`contratos-eventos.spec.ts`: `CONTRATOS_SEM_HANDLER`); as fixtures
+       `crediario.*.payload.json` com o `payload_sha256` conferido pelos dois lados. O zod não confere somas (o valor
+       acima das parcelas vira excedente na nuvem; o saldo negativo passa, é do caixa offline). A liberação
+       `limite_credito` entra em `ACOES_LIBERACAO_VENDA` (texto livre, nunca recusa a venda) e as ações de auditoria
+       `limite_credito_liberado`, `senha_cliente_bloqueada` e `recebimento_crediario_cancelado` em
+       `ACOES_AUDITORIA_FASE4` (espalhadas no `ACOES_AUDITORIA`: no catálogo da nuvem antes de qualquer caixa que as
+       grave, como as da Fase 3).
+     - **A preparação da 0038** faz o `validate constraint` das seis FKs `not valid` da 0036
+       (`validarFksGanchosFinanceiro`, decisão 305), fora da transação da migração, idempotente (de novo não tem o que
+       validar); a linha órfã vira aviso no relato, sem derrubar a migração. Na empresa nova (as tabelas vazias) valida
+       do mesmo jeito e não relata, como o diagnóstico da 0036 sem loja: o `migracao_preparada` da auditoria da
+       plataforma fica para a empresa com dados.
+     - **Os testes**: `migracao-credito-caixa.test.ts` (empresa nova e existente com a mesma estrutura, nenhum dado nem
+       versão mudando, a trava de ordenação primeiro, a preparação, um caso inválido por CHECK, os únicos, as FKs e as
+       referências sem FK, a imutabilidade, o cancelamento e a exclusão proibida), `migracao-financeiro.test.ts` (a
+       existente para na 0037 para ver as FKs como a 0036 as deixa), `eventos.spec.ts` (o exemplo da SYNC 9.25 aceito
+       como está e os casos da PDV 16.13) e, no PDV, `ContratosEventosTests` (os hashes) e `CicloOnlineTests` (as ações
+       da Fase 4 fora do catálogo do caixa publicado).
+332. **A tarefa diária do atraso do crédito e a base dos juros no espelho** (Fase 4, F4-B22; MD 3.5.3 e 3.5.5; SYNC
+     14.1; `src/financeiro/credito-atraso.ts`, `src/financeiro/credito-pessoas.ts`, `src/cli/recalcular-credito.ts`;
+     sem migração):
+     - **A tarefa** `genesis-credito-atraso` (`CreditoAtraso`; `FILAS.creditoAtraso`, `OPCOES_PADRAO`, na Prontidão
+       em `FILAS_DA_PLATAFORMA`) roda às **04:43 de Brasília** (cron `43 7 * * *` em UTC, `CRON_CREDITO_ATRASO`), pelo
+       `trabalhoPorEmpresas`, com a trava consultiva de sessão no controle (`genesis:credito_atraso`: duas instâncias,
+       uma roda e a outra devolve `executada: false`). Em cada empresa ativa ou suspensa (em manutenção, migrando ou
+       excluída fica de fora; a falha de uma empresa vai para `falhas` e não para as outras), refaz o crédito **só** das
+       pessoas com parcela a receber de forma de crédito (`FORMA_DE_CREDITO`: crediário, crédito funcionário, boleto)
+       aberta que **venceu desde o último `calculado_em`** da linha do saldo (`PESSOAS_COM_PARCELA_QUE_VENCEU`:
+       `vencimento < hoje` na loja da conta e `vencimento >=` o dia do `calculado_em` na mesma loja, ou sem a linha viva
+       do saldo). O `saldo_vencido` muda uma vez por parcela, no dia seguinte ao vencimento; a pessoa sem parcela
+       vencendo **não ganha versão**, porque o atraso de hoje é derivado (`maior_atraso_dias + dias desde calculado_em`,
+       `atrasoCredito` do shared) e o bloqueio também (atraso > `financeiro.dias_bloqueio_atraso`,
+       `bloqueadoPorAtraso`), sem coluna nova. A `dias_atraso` das linhas de `parcelas_credito_pessoas` vale no recálculo
+       que as gravou e não é regravada todo dia (o caixa recalcula pela data). Mudar a `dias_bloqueio_atraso` ou o
+       `limite_credito_padrao` não dispara recálculo (as chaves descem e são lidas na hora), e o
+       `pessoas.bloqueada_credito` manual não é tocado (o `recalcularCreditoPessoa` nem o lê).
+     - **Os lotes** (`recalcularCreditoEmLotes`): `LOTE_CREDITO_ATRASO` (25) pessoas por transação curta, que toma a
+       7300001 (`fn_trava_versao`) primeiro e lê as candidatas **sob a trava**, em ordem de id (as travas das linhas de
+       `pessoas` sempre na mesma ordem, sem deadlock entre lotes e o push), e pela chave (`id >` o último do lote
+       anterior): o percurso termina mesmo se uma pessoa continuasse candidata. Cada pessoa passa pelo
+       `recalcularCreditoPessoa` (a linha da pessoa `for no key update`, grava só o que mudou). Na tarefa o lote roda
+       no `tenancy.cx().transacao` com `travaVersao` e `esperaSemLimite` (como a expiração da relevância); no comando,
+       no `executorLoteCreditoDoCliente` (o cliente direto, com o `begin`/`commit` e até 3 tentativas em deadlock ou
+       falha de serialização). O tempo de cada lote com a trava vai no resumo (`MedidorTravaVersao`: p50, p95, máximo).
+       Duas execuções no mesmo dia: a segunda não acha candidata (o `calculado_em` andou na primeira); duas ao mesmo
+       tempo sem a trava consultiva (o percurso direto): os lotes dos dois percursos se serializam inteiros pela
+       7300001, que cada lote toma **antes** de ler as candidatas, e o segundo, lendo depois do commit do primeiro, não
+       acha quem já foi refeito. É essa ordem (7300001 → ler as candidatas) que garante; a `for no key update` da linha
+       da pessoa protege contra os outros escritores (a baixa, o push), não entre dois percursos. As candidatas e o
+       recálculo usam a mesma regra da parcela de crédito aberta (`PARCELA_DE_CREDITO_ABERTA`, exportada de
+       `credito-pessoas.ts`): uma situação aberta nova entra nos dois de uma vez. O `calculado_em` é gravado com o
+       `now()` do Postgres (o início da transação), o mesmo instante do "hoje" da loja e da empresa que decidiu o
+       vencido e o atraso: com o relógio da aplicação, a transação que começa antes da meia-noite da loja e grava
+       depois (a espera pela 7300001, sem limite no push e nas tarefas) gravaria o dia seguinte, e a parcela que
+       vencia naquele dia nunca viraria candidata (`vencimento >=` o dia do `calculado_em`). O horário é o do plano e o lote de 25 saiu da carga (abaixo); os dois são constantes
+       do código, e o `--lote` do comando muda o dele. Nenhuma pergunta nova ao dono.
+     - **A base dos juros no espelho** (a pendência do F4-B2, decisão 331): o `recalcularCreditoPessoa` lê numa consulta
+       as baixas das parcelas abertas da pessoa (em ordem de id) e grava em cada linha de `parcelas_credito_pessoas` o
+       `inicio_juros`, o `juros_pagos_periodo` e a `multa_paga` do `resumoBaixas` (o mesmo do `alocarRecebimento`, D309),
+       e as compara no "mudou": a baixa parcial e o estorno no escritório (que chamam o recálculo na transação deles)
+       sobem a versão da linha com os três, e a linha desce ao caixa no pull do `pessoas`. As baixas estornadas ficam de
+       fora pelo próprio `resumoBaixas` (o estorno volta a nulo e zeros).
+     - **O comando** `pnpm --filter api db:recalcular-credito --empresas 100001[,…] | --todas [--lote 25] [--corrigir]`
+       (molde do `db:recalcular-saldos`; papel `genesis_recalcular_credito`): percorre todas as pessoas do crédito
+       (`PESSOAS_DO_CREDITO`: parcela de crédito aberta, linha viva no saldo ou no espelho das parcelas, ou limite
+       próprio) pelas mesmas peças. Sem `--corrigir` só confere (refaz cada lote e desfaz com `rollback`) e conta o que
+       regravaria; com ele, grava. Sai com 1 na falha e com 2 na divergência sem `--corrigir`. Para depois de um
+       `db:reprocessar-financeiro` (F4-B19), de uma correção direta na base ou de uma restauração; e **uma vez depois da
+       implantação do F4-B22** (`--todas --corrigir`), para preencher a base dos juros das linhas que já têm baixa
+       parcial (até lá elas descem com nulo e zeros; sem loja usando o Genesis, D286, nada no caixa depende disso ainda).
+     - **A carga** `pnpm --filter api carga:credito-atraso` (`test/carga/credito-atraso.ts`, fora do CI): por SQL,
+       `--pessoas` clientes inventados com limite próprio, cada um com um crediário de 3 parcelas (uma vencida há 40
+       dias, uma que vence hoje nos `--vencendo` primeiros e daqui a 10 dias nos outros, uma daqui a 30) e a baixa
+       parcial em 1 de cada 4; mede a reconstrução (o comando com `--corrigir`), o dia seguinte pelo relógio falso (a
+       tarefa), a segunda execução do dia e a conferência sem `--corrigir`, e reprova se o dia seguinte refizer outras
+       pessoas que as que venceram, se a segunda achar candidata ou se a conferência divergir. Nesta sessão (PostgreSQL
+       16 local, sem carga paralela), com **20.000 pessoas e 2.000 vencendo, lotes de 25**: a reconstrução gravou as
+       20.000 linhas do saldo e as 60.000 do espelho em **187 s** (801 lotes; a 7300001 presa por lote p50 225 ms, p95
+       **310 ms**, máximo 380 ms; uns 9 ms por pessoa); o dia seguinte refez só as **2.000** em **20,7 s** (81 lotes,
+       trava máxima 322 ms), com exatamente 2.000 versões novas no saldo; a segunda execução, **0,1 s** sem nenhuma
+       candidata; a conferência, 148,5 s sem divergência (p95 220 ms). Com lotes de 50 (2.000 pessoas), a trava dobrou
+       (p95 535 ms) sem ganho no total: por isso o padrão ficou em 25, abaixo do p95 de 545 ms do retroativo (decisão
+       327). Os tempos são sensíveis à máquina e à carga paralela: repita a carga sozinha antes de concluir que piorou.
+     - **Os testes**: `credito-atraso.test.ts` (o relógio falso com `session_replication_role = replica`, sem versão:
+       a parcela vence e a tarefa grava uma vez e o pull recebe; nos dias seguintes nenhuma versão e o atraso derivado
+       cresce; com 30 dias de bloqueio, no dia 30 não e no 31 sim, também pela linha do espelho; a baixa que quita
+       desbloqueia na hora e desce; duas instâncias ao mesmo tempo e o percurso direto em dobro; mudar o limite padrão e
+       os dias de bloqueio sem recálculo; o cliente só com o limite padrão desce com a relevância manual ("Manter no PDV")
+       ou a compra na loja e não desce sem motivo; a baixa parcial de juros, multa e principal, a de só juros e o estorno
+       com os três no espelho e no pull; a reconstrução conferindo e corrigindo; o comando de verdade, `tsx
+       src/cli/recalcular-credito.ts`, com o código 2 e "divergentes" sem `--corrigir`, 0 e "regravados" com ele, 0 e
+       "idêntico" de novo, e 1 nos argumentos inválidos e na empresa que não existe; a trava consultiva presa por
+       outra conexão, que faz a tarefa voltar com `executada: false`; o `calculado_em` igual ao `now()` da transação
+       que recalculou, mesmo com a gravação bem depois do começo dela) e o `servicos-fundo.test.ts` (o agendamento).
+333. **Consulta e reserva de crédito online** (Fase 4, F4-B23; SYNC 2.5, 14.1, 20.3, 20.4; MD 3.9.9; F4-Q12 = D305;
+     sem migração; `sync/online/credito-online.ts` (novo), `sync/sync.controller.ts`, `servicos.ts`, `sync/erros.ts`;
+     os contratos em `packages/shared/src/sync/consultas-online.ts`, com os do vale e do orçamento; o plano dizia
+     `sync/contratos`). O desenho é o do vale (decisão 271): rotas
+     **fora do T13** no `/sync/consultas/*` (nenhum tipo nem versão em `versoes_schema`; a API antiga responde 404 sem
+     `detalhes` e o caixa segue pelo espelho), a mesma admissão (`admitirOnline`: o hardware, o terminal em desativação
+     recusado com 403 `ESCOPO_INVALIDO`, as 120 chamadas por minuto do terminal somadas às do vale e do orçamento) e as
+     que gravam pela idempotência do F3-B6 (`atenderOnline`, o mesmo `X-Requisicao-Id` devolve a mesma resposta com
+     `X-Genesis-Resposta-Repetida: 1`; o mesmo id com outro corpo é 422 `REQUISICAO_DIVERGENTE`), **sem `travaVersao`**:
+     só gravam `reservas_credito`, que não desce (`fn_versao_local`). Nada muda no caixa instalado: nenhum PDV publicado
+     chama as rotas; o cliente delas chega com o crediário no caixa (F4-B26), junto das fixtures compartilhadas (o
+     `ContratosTests` do PDV exige um record para cada fixture da pasta, então elas não entram antes do cliente, como as
+     do orçamento no F3-B60 → F3-B63; os contratos ficam conferidos por testes no `contratos.spec.ts`).
+     - **`GET /sync/consultas/pessoas/:id/credito[?pagamento_venda_id=]`**: a pessoa do id ou, se ele virou alias
+       (`pessoas_aliases` viva), a **canônica**, que volta no `pessoa_id`; o id de pessoa nenhuma é 404 **sem
+       `detalhes`** (o cliente que o caixa cadastrou e ainda não subiu: o caixa o trata como a API antiga, "sem
+       resposta", e segue pela regra local; plano › Padrões; os outros 404 das rotas trazem `detalhes`). O `limite` efetivo (`pessoas.limite_compras`, senão `financeiro.limite_credito_padrao`, lido
+       na hora como no resumo da pessoa; `limite_proprio` diz qual), o `saldo_aberto`, o `saldo_vencido`, o
+       `maior_atraso_dias`, o `calculado_em` e a `versao` da linha de `saldos_credito_pessoas` (**sem linha: zeros e
+       nulos**; a rota nunca a cria), o `reservado` (as reservas `ativa` com `expira_em > now()` dos **outros**
+       pagamentos: com o `pagamento_venda_id` da query, a deste fica de fora, para o caixa que vai refazer a própria
+       reserva), o `disponivel` (`limite − saldo_aberto − reservado`, nunca abaixo de zero), o `atraso` estimado hoje
+       (`atrasoCredito` do shared, no fuso da empresa, o mesmo da projeção, decisão 332), o `dias_bloqueio_atraso` e o
+       bloqueio **derivado**, sem coluna nova: o primeiro motivo de `MOTIVOS_CREDITO_BLOQUEADO` (`inativa`: a pessoa
+       inativa ou excluída; `manual`: `pessoas.bloqueada_credito`; `atraso`: `bloqueadoPorAtraso`, atraso >
+       `financeiro.dias_bloqueio_atraso`) em `bloqueada` e `motivo_bloqueio`.
+     - **`POST /sync/consultas/pessoas/:id/credito/reservar {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}`**
+       (201): primeiro o que não trava (a pessoa, a inativa e a bloqueada à mão recusadas com 409 `CREDITO_BLOQUEADO`;
+       a `forma_pagamento_id` opcional, que tem de ser uma forma ativa de crédito, a prazo, crédito de funcionário ou
+       boleto, senão 400 `REQUISICAO_INVALIDA`, e a de crédito de funcionário só para a pessoa com a categoria
+       `funcionario`, senão `CREDITO_BLOQUEADO` motivo `nao_funcionario`); depois a linha da pessoa `for no key update`,
+       a **mesma trava** do `recalcularCreditoPessoa` (que o push e a baixa tomam depois da 7300001): a linha do saldo só
+       é lida, sem trava e sem criar; a reserva do mesmo pagamento `for update` (de outro terminal, pessoa ou venda, 409
+       `RESERVA_DIVERGENTE` motivo `outra_reserva`; a `consumida`, ou o pagamento que já existe em `pagamentos_venda`,
+       isto é, a venda que chegou sem reserva do caixa offline, motivo `consumida`); o bloqueio por atraso (com o
+       `atraso` e o `dias_bloqueio_atraso` nos `detalhes`); e o disponível: acima dele, 409
+       `LIMITE_CREDITO_INSUFICIENTE` com o `limite`, o `saldo_aberto`, o `reservado` e o `disponivel`. A gravação é a
+       reserva `ativa` por **10 min** (`RESERVA_CREDITO_TTL_MINUTOS`, D305), com a loja do terminal e o `requisicao_id`
+       do `X-Requisicao-Id`; o mesmo pagamento do mesmo terminal refaz a reserva com o valor novo (o disponível conta só
+       os outros pagamentos), e a liberada volta a `ativa` pelo reservar. A resposta é a reserva e o crédito depois dela
+       (o `reservado` de todas as vivas, esta inclusive).
+     - **`PUT …/credito/reservas/:pagamento_venda_id/em-uso`** (200): a reserva **deste terminal** (a de outro é 404
+       com `detalhes.pagamento_venda_id`, como a que não existe), com a pessoa travada antes dela. A viva passa a valer
+       `pdv.dias_max_offline` dias da loja do terminal (7 com a chave nula, D35), sem encurtar e com o `em_uso_desde` da
+       primeira vez; a vencida (ou já `expirada`) volta com as mesmas recusas da reserva nova (o bloqueio e o
+       disponível, 409); a `consumida` volta como está; a `liberada` é 409 `RESERVA_DIVERGENTE` motivo `liberada`.
+       **`DELETE …/credito/reservas/:pagamento_venda_id`** (200): a `ativa` passa a `liberada` (`liberada_em`); as
+       outras voltam como estão.
+     - **As travas e o push**: a rota toma só a linha da pessoa (e a da reserva depois dela), nunca a 7300001. O push que
+       grava uma venda a prazo da mesma pessoa toma a 7300001 e depois a mesma linha (no recálculo do crédito): quem
+       chega depois espera o outro e lê o que ele gravou (a reserva vê o saldo que o push somou; o push não olha a
+       reserva, a venda do caixa é aceita sempre). O push já tem a linha da pessoa em `for key share` (a FK da venda e da
+       conta) quando pede a `for no key update`, e o Postgres não guarda a vez na fila para quem já tem uma trava na
+       linha: com as duas esperando a mesma transação, qualquer uma pode ir primeiro, e as duas ordens estão certas. O
+       teste fixa cada ordem por uma trava **depois** da linha da pessoa (a linha do saldo, que o push regrava; a da
+       reserva refeita), não pela própria linha.
+     - **Os erros novos** (`CODIGOS_SYNC`, SYNC 2.5): `LIMITE_CREDITO_INSUFICIENTE` e `CREDITO_BLOQUEADO` (409, o caixa
+       não repete igual). O limite e o `CREDITO_BLOQUEADO` de motivo `atraso` oferecem a liberação
+       `pdv.pagamento.exceder_limite_credito` ou outra forma (SYNC 14.1, falha em 3–5; PDV 16.8 itens 3 e 4); os
+       motivos `inativa`, `manual` e `nao_funcionario` não têm liberação: outra forma. Ficam no catálogo
+       do sync, não no `CODIGOS_ERRO` do shared (o contrato do ERP), como o `SALDO_INSUFICIENTE` e o
+       `RESERVA_DIVERGENTE` do vale; o plano os punha em `packages/shared/src/erros.ts`.
+     - **Fica para o F4-B23b** (feito, decisão 334): o consumo da reserva pelo `venda.finalizada` (a `consumida`), a
+       expiração na tarefa por minuto (`manutencao-online.ts`) e o `reservas_credito_em_uso` do heartbeat. Até lá a reserva vencida sai do
+       reservado pela soma (`expira_em > now()`), com o `status` ainda `ativa`, e a reserva do pagamento que chegou na
+       venda conta no reservado até vencer (10 min, ou os dias do em-uso): o disponível fica menor que o real nesse
+       intervalo, nunca maior. Nenhuma pergunta nova ao dono (a F4-Q12 já decidida, D305).
+     - **Os testes**: `consultas-online-credito.test.ts` (a pessoa sem a linha do saldo, nada criado, e o limite
+       padrão; a projeção com o atraso estimado e o bloqueio por atraso; o alias e o id desconhecido (404 sem
+       `detalhes`); duas reservas ao
+       mesmo tempo com limite para uma; a reserva × o push de uma venda a prazo da mesma pessoa nas duas ordens; a
+       vencida fora do reservado e de volta pelo em-uso, ou recusada; o DELETE; o refazer e o `RESERVA_DIVERGENTE`; os
+       bloqueios e a forma que não é de crédito; a mesma requisição em sequência e ao mesmo tempo; o limite por minuto,
+       o terminal em desativação e o de outra empresa) e o `contratos.spec.ts` (os zod novos).
+334. **O ciclo da reserva de crédito fora das rotas: consumo, liberação, expiração e heartbeat** (Fase 4, F4-B23b;
+     SYNC 10.1, 14.1, 20.4, 21.1; MD 3.9.9; F4-Q12 = D305; sem migração; `sync/online/credito-online.ts`,
+     `sync/online/manutencao-online.ts`, `sync/heartbeat.ts`, `sync/handlers/{vendas,cancelamento}.ts` e o
+     `heartbeatSchema` em `packages/shared/src/sync/contratos.ts`). Completa a decisão 333 no desenho do vale (decisão
+     271), com a **mesma ordem de travas das rotas**: a linha da pessoa (`for no key update`, a do recálculo do
+     crédito) antes da reserva, as pessoas em ordem de id quando são várias (`travarPessoasDasReservas`: lê as pessoas
+     das reservas do filtro sem trava, trava as linhas delas e só então faz o `update` com o mesmo filtro; a
+     `pessoa_id` de uma reserva nunca muda).
+     - **Consumo no `venda.finalizada`** (`consumirReservasCredito`; qualquer versão, pelo `id` de cada pagamento do
+       payload): a reserva `ativa`, **e também a vencida e a `expirada`** (deixaram de segurar o limite, e a venda que
+       chegou é a delas, como no vale), passa a `consumida` com o `consumida_em`; a `liberada` fica (o caixa removeu o
+       pagamento; o que chegou com o mesmo id foi gravado sem reserva). Vai **no fim** da transação do evento, depois do
+       financeiro (o `recalcularCreditoPessoa`, que soma a conta no `saldo_aberto` e trava a pessoa) e da relevância
+       `compra` (que toca a pessoa): a 7300001, a pessoa e então a reserva, e depois dela a transação não pede mais a
+       linha de pessoa nenhuma, então a reserva que uma rota acabou de gravar para o pagamento entra no `update` sem
+       ciclo. Consome com a integração do financeiro desligada também (o caixa online reservou; a venda chegou; o
+       crédito online não acompanha a venda por conta nenhuma). O resultado e a auditoria da venda levam o
+       `reservas_credito_consumidas`; o reenvio (`ja_existia`) não repete. O plano dizia "depois da trava da pessoa":
+       a do financeiro já vale quando ele roda, e a do consumo garante a ordem quando ele não roda (a chave desligada
+       ou a venda sem forma a prazo com a reserva de outro pagamento).
+     - **Com o financeiro da venda `pendente` não consome** (da revisão do bloco): o gerador que pede um cadastro
+       (`plano_ausente`, `conta_corrente_ausente`, `parcelas_divergentes`…) ou a recusa do núcleo (`nucleo_recusou`,
+       desfeita no savepoint) não gravam conta nenhuma, e o `saldo_aberto` da pessoa fica sem a venda; consumir ali
+       deixaria o disponível maior que o real na hora, e outro caixa online reservaria o mesmo limite. A reserva segue
+       `ativa` (no em-uso, pelos dias do `pdv.dias_max_offline`) e conta no reservado até vencer. O **retroativo**
+       (F4-B19, decisão 327) que gera a conta da venda consome as reservas dos pagamentos gravados dela
+       (`consumirReservasCreditoDaVenda`, na fase das vendas, com a 7300001 do lote e a pessoa travada antes da
+       reserva; o crédito da pessoa refeito no fim do lote, como sempre). A pendência que dura mais que a reserva deixa
+       o disponível maior que o real até o reprocessamento: é o mesmo de qualquer venda a prazo com o financeiro
+       pendente (ela fica fora do saldo aberto com ou sem reserva), e o `FINANCEIRO_PENDENTE` crítico é o aviso; o
+       "nunca maior" abaixo vale para a janela da rota, não para a pendência.
+     - **Liberação na forma B do `venda.cancelada`** (`liberarReservasCreditoDaVenda`): as `ativa` com o `venda_id`
+       dela (também a do pagamento removido antes do cancelamento, que não vem no payload) ou com um
+       `pagamento_venda_id` do payload passam a `liberada`, logo depois das do vale (o vale, depois a pessoa: nenhuma
+       rota toma as duas); `reservas_credito_liberadas` no resultado e na auditoria.
+     - **Expiração na tarefa por minuto** (`expirarReservasCreditoVencidas`, no mesmo `ManutencaoOnline` e na mesma
+       trava consultiva do vale; `reservasCreditoExpiradas` no resumo): as `ativa` com `expira_em` vencido, em lotes de
+       5.000 com `for update skip locked` e sem travar a pessoa. Não espera a reserva que a rota, o push ou o heartbeat
+       travou e nunca entra em ciclo com eles nem com outra instância (a pulada vence no minuto seguinte); marcar a
+       vencida não muda disponível nenhum, porque a soma do reservado já a ignorava (`expira_em > now()`).
+     - **`reservas_credito_em_uso` no heartbeat** (`estenderReservasCreditoEmUso`; até 50, o mesmo
+       `MAX_RESERVAS_EM_USO_HEARTBEAT` do vale; opcional, o padrão é a lista vazia: o caixa instalado não manda e o
+       heartbeat sem o campo fica como estava, o que a matriz de compatibilidade cobre com as tags): só as reservas
+       **vivas** (`ativa` e não vencidas) **deste terminal** com esses pagamentos passam a valer
+       `pdv.dias_max_offline` dias da loja (7 com a chave nula), sem encurtar e com o `em_uso_desde` da primeira vez,
+       numa transação à parte depois da do vale (que vem depois da do heartbeat, a da linha do terminal); só com o
+       hardware registrado e o terminal `ativo`, como o do vale. A vencida e a `expirada` não voltam por aqui: quem as
+       traz de volta é o `PUT …/em-uso`, com o disponível e o bloqueio conferidos na hora (decisão 333). A fixture
+       `heartbeat.requisicao.json` não muda: o PDV passa a mandar o campo com o crediário no caixa (F4-B26 a F4-B28),
+       junto do record dele.
+     - **A janela que fica**: a reserva que a rota grava para um pagamento enquanto o push da venda dele ainda não fez
+       commit (a rota não vê o `pagamentos_venda` e o push não vê a reserva nova) fica `ativa` até vencer; o
+       disponível fica menor que o real nesse intervalo (os 10 min), nunca maior. O caixa só reserva antes de gravar o
+       pagamento, então isso só acontece com o caixa repetindo a reserva depois de já ter enviado a venda.
+     - **Nada muda no caixa instalado** nem no ERP; sem migração (as colunas e os índices são os da 0038; a expiração
+       usa o `status` e o `expira_em`, como a do vale, sem índice próprio). Nenhuma pergunta nova ao dono.
+     - **Os testes**: `consultas-online-credito.test.ts` (o consumo pela venda, também da vencida e da `expirada`, a
+       `liberada` e a de outro pagamento ficando, o disponível pela conta, a auditoria e o reenvio; o consumo ao mesmo
+       tempo que a reserva refeita do mesmo pagamento, sem deadlock, a refeita consumida; a abandonada na tarefa com o
+       relógio injetado, aos 9 min não e aos 11 sim, e a em uso ficando; duas expirações ao mesmo tempo com a linha
+       presa por outra conexão, `[2, 0]`, e a presa vencendo depois de solta; o heartbeat sem o campo e com ele, só a
+       viva deste terminal estendida; a forma B liberando pela venda e pelo pagamento do payload com outro `venda_id`,
+       com a auditoria da cancelada; a venda com o financeiro pendente sem consumir, a reserva no reservado e a recusa
+       do outro caixa, e o retroativo consumindo; a chave desligada com a v1 e a v2 consumindo) e o `contratos.spec.ts`
+       (o campo opcional, o máximo e o uuid).
+335. **O limite de crédito depois da venda: o `LIMITE_CREDITO_EXCEDIDO` e o bloqueio na venda do ERP** (Fase 4,
+     F4-B24; SYNC 14.3; ERP 7.2 e 15.4; F4-Q2 = D9, F4-Q11 = D304; sem migração; `financeiro/integracao/limite-credito.ts`,
+     `sync/handlers/vendas.ts`, `vendas/{finalizar-erp,formulario-erp,rascunho-erp,vales-erp,vendas.controller}.ts`,
+     `financeiro/credito-pessoas.ts`, `pessoas/{pessoas.controller,resumo-financeiro}.ts`,
+     `dashboard/dashboard.controller.ts` e, no shared, `vendas.ts`, `vales-erp.ts`, `pessoas.ts` e `dashboard.ts`; README
+     do ERP › decisão 155).
+     - **A reconciliação do push** (`alertarLimiteCreditoExcedido`): no `venda.finalizada` (qualquer versão) com o
+       financeiro da venda `gerado`, depois do consumo das reservas (decisão 334), cada pessoa das contas a receber da
+       venda em forma de crédito (`a_prazo`, `credito_funcionario`, `e_boleto`, a mesma condição do recálculo) cujo
+       `saldo_aberto` da projeção passou do limite efetivo lido na hora (`limite_compras ?? financeiro.limite_credito_padrao`)
+       ganha o alerta. **Nunca recusa** (P6): só lê a projeção, já refeita na mesma transação com a linha da pessoa presa
+       (7300001 → pessoa), e grava o alerta; sem lock novo. Com a chave desligada ou o financeiro `pendente` não há saldo
+       para conferir, e o alerta não sai (o retroativo do F4-B19 também não o gera: ele confere só o fechamento, abaixo).
+     - **Um alerta aberto por pessoa** (`entidade = 'pessoas'`, `registro_id` = a pessoa, `chave_deduplicacao =
+       limite_credito_excedido:<pessoa>`, o índice único parcial dos abertos): a venda seguinte acima do limite com ele
+       aberto entra em `dados.vendas` (sem repetir, as 20 mais recentes, `VENDAS_NO_ALERTA_LIMITE`: `venda_id`,
+       `numero_exibicao`, `loja_id`, `numero_caixa` (0 = ERP), `terminal_id`, `liberada`, `com_reserva`, `valor`,
+       `registrada_em`) e refaz `limite`, `saldo_aberto`, `excedido`, o título e a mensagem; o resultado do push leva o
+       tipo em `alertas` só quando o alerta é novo. O plano falava em um alerta por venda; por pessoa, o escritório vê um
+       item por cliente a resolver (a decisão do SYNC 14.3 é sobre o cliente: cobrar, ajustar o limite, bloquear), e o
+       fechamento automático fica um `update` pela chave. **Severidade**: `info` enquanto todas as vendas que entraram
+       no alerta vieram com a liberação `limite_credito` do caixa (ou com a confirmação do ERP), `aviso` a partir da
+       primeira sem ela (a corrida offline, D9), guardado em `dados.alguma_sem_liberacao` (cumulativo: a lista guarda só
+       as 20 últimas, e a venda sem liberação que sai dela não faz o alerta voltar a `info`; o aberto gravado antes do
+       indicador cai na lista que tem); `com_reserva` marca a venda que consumiu a reserva online (a corrida de dois
+       caixas, a mensagem não fala em "sem internet" nela).
+     - **O fechamento automático** (`fecharAlertaLimiteCredito`): o `recalcularCreditoPessoa` (a baixa, o estorno, o
+       cancelamento e a devolução, a renegociação, a tarefa do atraso, o retroativo) confere o saldo novo contra o limite
+       e fecha o aberto pela chave quando ele cabe (`resolvido_em`, `resolucao` "O saldo em aberto do cliente voltou
+       para dentro do limite de crédito."); o `PUT /pessoas/:id` que muda o `limiteCompras` confere também. Quando ainda
+       não cabe (a baixa parcial, o estorno, o limite novo que não cobre o saldo), o aberto fica, com o `limite`, o
+       `saldo_aberto`, o `excedido`, o título e a mensagem de agora (a frase é do presente, "está acima do limite … em
+       R$ X. Passou do limite na venda …"; a severidade e as vendas não mudam; sem `update` quando nada mudou): a tela
+       não mostra ao lado do "Em aberto" real um saldo que já não vale. Leitura e `update` pelo índice da chave, sem
+       percorrer `alertas`. **Fica de fora**: mudar o `financeiro.limite_credito_padrao` não
+       recalcula ninguém (decisão 332), então o alerta de quem usa o padrão fecha no próximo recálculo da pessoa; baixar
+       o limite no cadastro não abre alerta (ele nasce da venda, SYNC 14.3); o "Cancelar e refazer" não abre outro (a
+       venda refeita passa pelo Finalizar, abaixo).
+     - **A venda do ERP** (F4-Q11 = D304, antes só aviso pela D246): o Finalizar, com a 7300001 já presa, trava a linha
+       da pessoa (`for no key update`, a ordem do push e da reserva online) e lê o crédito da consulta do caixa
+       (`creditoDa` do `credito-online.ts`, decisão 333: o limite efetivo, o saldo, as reservas vivas dos caixas, o
+       atraso) contra o que a venda põe nas formas de crédito (`creditoParaVenda`). Recusa (422
+       `detalhes.codigo = 'limite_credito_excedido'`, `credito: CreditoVendaErp`, `podeLiberar`) quando o crédito está
+       bloqueado no cadastro (`motivo: 'manual'`), em atraso além do `financeiro.dias_bloqueio_atraso` (`'atraso'`) ou o
+       valor passa do disponível (`'limite'`): o mesmo que o caixa recusa (PDV 16.8; ERP 7.2, o bloqueio impede a venda a
+       prazo). Quem tem `pessoas.editar_credito` passa com `confirmarLimite: true`: a venda leva o aviso `limite_credito`
+       (como antes), a auditoria própria `liberacao` ("Vendas › Venda › Vender assim mesmo", `depois` com `acao:
+       'limite_credito'`, a pessoa, o motivo, o limite, o saldo, o reservado, o disponível, o a prazo, o atraso e se
+       abriu alerta) e, com o saldo acima do limite, o alerta `info` do caixa 0. A confirmação sobrando (dentro do
+       disponível) não audita nada. O código vai em minúsculas, como os outros de `RECUSAS_FINALIZAR_VENDA` (o plano
+       escrevia em maiúsculas), e o campo é `confirmarLimite`, no padrão do corpo do ERP (o plano escrevia
+       `confirmar_limite`). A **prévia** (`POST /vendas/previa`) traz o `credito` e o aviso do que o Finalizar vai fazer
+       (sem travar). O `conferirPagamentos` do rascunho passa a ler também o `credito_funcionario` e o `e_boleto` das
+       formas (o `valorDeCredito` soma as três; a condição de forma de crédito existe em três cópias, o `FORMA_DE_CREDITO`
+       do recálculo, a cópia em SQL do alerta e essa em JS, cada uma com o comentário apontando as outras: o ciclo de
+       importação impede uma constante única). O motivo do bloqueio é o `motivoBloqueio` do caixa (`credito-online.ts`),
+       o mesmo nos dois (a pessoa inativa, que o rascunho já recusa, cairia como `manual`).
+     - **O crédito na prévia e no 422 segue o `contas_receber.ver`** (D306, o portão do bloco Crédito do resumo da pessoa):
+       sem ela (o Vendedor padrão, que lança venda), o `CreditoVendaErp` vem com o `saldoAberto`, o `reservado` e o
+       `atraso` nulos (`creditoVisivel`) e a frase (`textoLimiteCredito`) não cita o em aberto, o reservado nem os dias
+       ("vencida há mais que os 30 dia(s)"); o limite, o disponível, o que a venda põe e o motivo continuam (é com eles que
+       a tela decide). A auditoria `liberacao` guarda o crédito inteiro.
+     - **Onde o alerta aparece**: não há tela geral de alertas no ERP (o painel completo é da Fase 5), e a "tela de
+       Alertas" do plano virou três lugares. O **ponto de descoberta** é o painel **"Clientes acima do limite de
+       crédito"** do Dashboard (`clientesAcimaDoLimite`, com `contas_receber.ver`): os abertos, o `aviso` primeiro e, dentro
+       dele, o maior excedido, o total e os 10 primeiros, cada um com o link ao cadastro; é da pessoa em todas as lojas,
+       então não segue o filtro de loja (opcional no contrato: a API anterior não o manda). Sem ele, o `aviso` da corrida
+       offline (D9) só seria visto por quem abrisse por acaso a venda ou o cadastro certo, e o painel de críticos não o
+       mostra (é `aviso`/`info`). Além dele, o alerta entra no detalhe de cada venda da lista (`alertasDaVendaSql`
+       procura também `dados.vendas @> [{venda_id}]`) **só com `contas_receber.ver`** (a mensagem traz o saldo de todas
+       as lojas, o mesmo portão do bloco Crédito), e no bloco Crédito do Resumo financeiro da pessoa
+       (`credito.alertaLimite`, o aberto pela chave), com `pessoa` e `vendas` (`AlertaVendasErp`) para os links. Para a
+       sessão restrita a lojas (`alertaDaLinhaNasLojas`), as `vendas` são só as das lojas dela e o `lojaNome` some quando
+       o alerta é de outra loja. Não tem "Ciente": fecha sozinho pelo saldo.
+     - **Nada muda no caixa instalado** (o push continua igual; a liberação `limite_credito` é a do F4-B21, que os caixas
+       publicados não mandam, então o alerta deles é `aviso`); sem migração; nenhuma pergunta nova ao dono.
+336. **O handler do recebimento de crediário no caixa: as baixas do caixa, o excedente como crédito do cliente e os
+     alertas** (Fase 4, F4-B25; SYNC 9.25, 10.1; PDV 16.13; MD 3.12.5; F4-Q10 = D303, D314 (decisão 337); sem migração;
+     `sync/handlers/crediario.ts`, `sync/eventos.ts`, `financeiro/integracao/recebimento-crediario.ts` (+ `.spec.ts`),
+     `financeiro/integracao/retroativo.ts`, `financeiro/baixas.ts`, `vendas/vales-erp.ts`, `pessoas/resumo-financeiro.ts`,
+     `dashboard/dashboard.controller.ts` e, no shared, `vales-erp.ts`, `dashboard.ts`, `pessoas.ts`, `auditoria.ts`,
+     `financeiro/retroativo.ts` e `sync/eventos.ts`; README do ERP › decisão 156).
+     - **O handler** (`crediario.recebido` v1, **`anunciada: false`**: fora do `versoes_schema` até o F4-B29, como o
+       plano pede; o PDV instalado não o grava, e o reprocessamento e o e2e o aplicam normalmente). O `preparar` confere
+       o escopo da linha (loja, caixa e terminal do token), a sessão do documento (`conferirSessaoDoDocumento`) e resolve
+       os aliases da pessoa (a criada no caixa segue a dependência da SYNC 8.5, declarada em `dependencias` junto com a
+       sessão). O `aplicar` grava o recebimento (o `terminal_id` do token, a pessoa canônica, as parcelas em minúsculas
+       e o `saldo_local_antes` da raiz do payload) e os pagamentos, e chama o financeiro **por último**, com o savepoint
+       dele (SYNC 10.1): a recusa do financeiro desfaz só ele e o recebimento fica gravado com o `FINANCEIRO_PENDENTE`.
+       A auditoria `criar` ("PDV › Recebimento de crediário") leva a pessoa, o total, as parcelas, os pagamentos, o
+       `saldo_local_antes` e o resumo do financeiro (`financeiro.baixas` é o marcador de aplicado, abaixo). O resultado
+       do push: `recebimento_crediario_id`, `baixas` (o número de baixas das parcelas), `excedente`,
+       `financeiro_pendente` e `alertas` (os novos). **Idempotência** (camada 2, SYNC 8.4): o mesmo `id` com o mesmo
+       conteúdo volta `ja_existia` sem efeito; a comparação ignora o que a nuvem grava depois (o `excedente`, o
+       cancelamento do F4-B25b, o `status` e a `conta_financeira_id` do pagamento); um pagamento a menos ou a mais, ou
+       outro valor, é `AGREGADO_DIVERGENTE`. A parcela desconhecida **não** recusa (nem vira `REFERENCIA_INEXISTENTE`:
+       `parcelas` é jsonb, sem FK): vai inteira ao excedente.
+     - **O plano das baixas** (`planejarRecebimento`, puro, com unitários): item a item na ordem do caixa, o desconto
+       do recebimento repartido nos itens até os juros e a multa de cada um, e cada item pago pelos pagamentos na ordem
+       da `sequencia` (um item pode ter duas baixas, uma por pagamento): primeiro os juros, depois a multa, depois o
+       principal **até o saldo da nuvem na hora**; o que passa vai ao excedente daquele pagamento. A parcela que não
+       existe, de outra pessoa (canônica), cancelada ou renegociada (`parcela_nao_baixavel`) ou já quitada vai inteira
+       ao excedente, com o motivo; o dinheiro acima da soma dos itens (o caixa nunca manda, mas as somas não recusam,
+       P6) também. As parcelas do cliente são travadas em ordem de id (`travarParcelasEmOrdem`, a 7300001 já presa) e as
+       baixas gravadas pelo `baixarParcela` com a origem `crediario_caixa`, a data do dia operacional da sessão e os
+       juros e a multa **do caixa** (D314, decisão 337), limitados só pelo valor pago.
+     - **Onde o dinheiro entra**: o dinheiro na "Caixa – loja" da loja (F4-Q3), o PIX na conta corrente da forma e o
+       **cartão** sem conta corrente na baixa da parcela do cliente: a dívida passa para a adquirente, numa conta a
+       receber por pagamento (`origem = 'recebimento_crediario'`, `origem_item` = o id do pagamento, sem pessoa, no
+       plano de contas da forma, com as parcelas e a taxa como na venda, `taxaAdquirente`/`dividirEmParcelas`), gravada
+       antes das baixas e apontada em `pagamentos_recebimento_crediario.conta_financeira_id`. Para isso o `baixarParcela`
+       aceita sem conta corrente a origem `crediario_caixa` só pelo gerador da integração
+       (`ORIGENS_BAIXA_INTEGRACAO_SEM_CONTA`), como a despesa da baixa interna (decisão 323); pela rota continua
+       exigindo. O plano dizia "a baixa é feita por ela" (a adquirente); gravar a baixa do cliente sem conta corrente
+       e o dinheiro só na conta da adquirente evita contar o mesmo valor duas vezes na conta corrente.
+     - **O excedente (F4-Q10 = D303)**: a conta a pagar **"Crédito do cliente"** (`origem = 'credito_cliente'`,
+       `origem_item = ''`, a pessoa, o plano `creditos_clientes`), que o escritório quita na devolução do dinheiro ou
+       abate na compensação (decisão 315); e, para o excedente em dinheiro ou PIX, uma conta a receber já quitada
+       (`origem_item = '<pagamento>:excedente'`, no mesmo plano, baixa `crediario_caixa` na conta corrente do
+       pagamento), para o dinheiro que entrou a mais aparecer na conta corrente sem virar receita (o excedente do
+       cartão já está na conta da adquirente). O `excedente` vai para a linha do recebimento, e o alerta
+       **`RECEBIMENTO_CREDIARIO_A_MAIOR`** (`aviso`, `entidade = 'recebimentos_crediario'`, chave
+       `recebimento_a_maior:<id>`) leva o excedente, a conta do crédito, a sessão, o caixa e as parcelas com o motivo.
+       Tem **"Ciente"** (`vendas.cancelar`, a mesma rota dos alertas de vendas): o escritório decide devolver ou
+       compensar e marca.
+     - **O divergente** (`RECEBIMENTO_CREDIARIO_DIVERGENTE`, `info`, chave `recebimento_divergente:<id>`, com "Ciente"):
+       só no push, comparando **antes** das baixas os juros e a multa de cada item com o `sugestaoBaixa` da nuvem no
+       dia do recebimento e o `saldo_local_antes` com o `saldo_aberto` da projeção. A sugestão é **limitada ao
+       dinheiro do item** na ordem do `alocarRecebimento` do caixa (`encargosDivergem`: os juros até o total do item, a
+       multa até o que sobra): o cliente que paga só parte dos encargos de uma parcela atrasada (D309) manda os juros
+       ou a multa cortados pelo valor, e isso não é divergência. Não muda nada (as baixas seguem o caixa). No
+       retroativo não sai: as baixas de depois do recebimento já mudaram a sugestão, e o alerta mentiria.
+     - **O pendente**: o cadastro incompleto (a "Caixa – loja" ausente ou inativa, a forma sem plano de contas ou sem
+       conta corrente, a forma ausente, as parcelas do cartão inválidas ou a taxa maior que a parcela, o plano
+       `creditos_clientes` ausente com excedente) devolve a pendência sem gravar nada do financeiro, com o
+       `FINANCEIRO_PENDENTE` `critico` (chave `financeiro_pendente_recebimento:<id>`, `dados` com o recebimento, a
+       sessão, a pessoa e os motivos; no painel de críticos leva à conferência da sessão). O retroativo fecha o pendente
+       quando gera.
+     - **O marcador de aplicado e o retroativo** (F4-B19): o financeiro conta como gerado quando há uma auditoria do
+       recebimento (`criar` ou `editar`) com `depois.financeiro.baixas` em lista; o recebimento de quando a integração
+       estava desligada, ou pendente, ganha o financeiro na fase nova **`recebimentos`**, depois das `vendas` (as
+       parcelas do cliente nascem da venda a prazo), com o marcador `editar` (`retroativo: true`), o crédito das
+       pessoas recalculado uma vez no fim do lote e o cancelado fora. O **conferir** (F4-B19b) não replaneja os
+       recebimentos (o excedente depende do saldo da parcela na hora em que o evento chegou, que o recálculo não
+       reproduz): as contas `recebimento_crediario` e `credito_cliente` e as baixas `crediario_caixa` ficam fora da
+       comparação dos documentos.
+     - **Onde os alertas aparecem**: no bloco Crédito do Resumo financeiro da pessoa (`credito.alertasRecebimento`, os
+       abertos da pessoa nas lojas da sessão, o mais grave primeiro, até 20: o a maior, o divergente e o pendente do
+       recebimento), com o recebimento (`AlertaVendasErp.recebimento`: o id, a sessão e o excedente); e no painel novo
+       **"Recebimentos de crediário com aviso"** do Dashboard (`recebimentosCrediario`, com `contas_receber.ver`; o
+       `aviso` primeiro; a sessão só com `fechamentos_caixa.ver`; segue o filtro de loja). A "tela de Alertas" do
+       plano é da Fase 5, como na decisão 335. O `sessaoDoAlerta` do painel de críticos leva o `FINANCEIRO_PENDENTE` do
+       recebimento à sessão dele.
+     - **A venda a prazo com parcela paga no caixa**: a baixa `crediario_caixa` é da integração, e o ERP não a estorna
+       (422 `ORIGEM_AUTOMATICA`, agora com a mensagem de que é o cancelamento do recebimento no próprio caixa que a
+       desfaz). O cancelamento da venda com essa baixa continua pendente (`credito_recebido`), mas a mensagem deixa de
+       mandar "estornar no financeiro" (o caminho que recebe o 422) e manda cancelar o recebimento no caixa, com a
+       sessão aberta (o gerador do estorno lê as baixas `crediario_caixa` da parcela, `baixasDoCaixa`). Com a sessão do
+       recebimento já fechada, a venda não se cancela pelo ERP: o caminho é um portão do F4-B25b/F4-B29 no plano.
+     - **Fica de fora (F4-B25b e depois)**: o `crediario.recebimento_cancelado` (estorno das baixas, da conta do cartão
+       e do crédito do excedente) continua sem handler; o termo `recebimento_crediario_dinheiro` no calculado do
+       fechamento na nuvem também é do F4-B25b, então até lá a conferência da sessão vê o dinheiro do recebimento como
+       sobra; o DRE da Fase 5 tem de tirar a origem `recebimento_crediario` (não é receita); não há tela de detalhe do
+       recebimento no ERP (o link vai à sessão de caixa). Nada muda no caixa instalado (ele não manda o tipo).
+337. **D314: os juros e a multa do recebimento do caixa valem, sem recalcular** (Fase 4, F4-B25, a pendência do F4-B2;
+     SYNC 9.25; PDV 16.13; **padrão até a confirmação do dono: (A)**; roadmap §16 e `docs/planos/decisoes-do-dono.md`).
+     A pergunta: quando o caixa (o espelho de antes, offline) cobrou juros ou multa diferentes dos que a nuvem calcula,
+     a baixa fica com os do caixa ou com os da nuvem? **★(A) recomendada, implementada**: com os do caixa (os que ele
+     imprimiu no recibo que o cliente levou), com o `RECEBIMENTO_CREDIARIO_DIVERGENTE` informativo para o escritório
+     conferir; (B) a nuvem limita os juros e a multa aos dela e manda a diferença ao principal (ou ao crédito do
+     cliente, se passar do saldo). Com (A), o que o cliente pagou e o que está no recibo batem com o financeiro; com
+     (B), o financeiro fica com a conta da nuvem e o recibo do cliente diz outra coisa. **Sem chave** (é o protocolo do
+     recebimento, SYNC 9.25: "as baixas na ordem do evento, sem recalcular"; o plano não indicou uma). Mudar para (B)
+     é só o `planejarRecebimento` (limitar os juros e a multa ao `sugestaoBaixa` antes de pagar o principal).
+     - **Os testes**: `limite-credito.test.ts` (o push offline acima do limite, `aviso`; com a liberação, `info`; dentro
+       do limite, nada; a segunda venda no mesmo alerta virando `aviso`; a reserva consumida com `com_reserva`; o
+       fechamento pelo recálculo e pelo `PUT /pessoas`, e o alerta novo depois do fechado; o detalhe da venda e o resumo
+       da pessoa; o saldo ainda acima refeito no alerta pelo recálculo e pelo cadastro; o `aviso` cumulativo depois de a
+       lista girar; o detalhe da venda sem `contas_receber.ver` sem o alerta e o Financeiro de uma loja sem a venda e o
+       nome da outra; o painel do Dashboard, o `aviso` primeiro, nulo sem a permissão e sem o fechado; a venda do ERP com
+       o saldo do caixa: a prévia, o vendedor recusado com e sem a confirmação e sem o saldo em aberto, o Master sem e com
+       ela, a auditoria e o alerta `info`; o boleto e o crédito de funcionário acima do disponível; o atraso além de
+       `financeiro.dias_bloqueio_atraso` com e sem os dias; dentro do disponível sem aviso, o bloqueio no cadastro e a
+       venda em dinheiro do bloqueado) e `finalizar-venda-erp.test.ts` (a recusa do bloqueado e acima do disponível, a confirmação
+       e a auditoria `liberacao`); ajustados ao bloqueio o `financeiro-venda.test.ts` (o Master finaliza com a
+       confirmação), o `telas-venda-erp.test.ts` (o texto e o `credito` da prévia) e o
+       `pessoas-resumo-financeiro.test.ts` (o `alertaLimite`).
+
+338. **O cancelamento do recebimento de crediário no caixa e o termo dele no calculado do fechamento** (Fase 4,
+     F4-B25b; SYNC 9.25; PDV 16.13 item 10 e 20.4; sem migração, sem mudança no PDV; o tipo segue fora do
+     `versoes_schema` até o anúncio no F4-B29).
+     - **O handler** `crediario.recebimento_cancelado` v1 (`anunciada: false`; `src/sync/handlers/crediario.ts`): o
+       payload marca o recebimento `cancelado` (quem, quando, o motivo, a `sessao_caixa_cancelamento_id`) e cada
+       pagamento `estornado` com o estorno dele. A nuvem confere o estorno pela forma do pagamento
+       (`ESTORNOS_RECEBIMENTO_CREDIARIO` do shared: o dinheiro só `dinheiro_devolvido`; o PIX os três da devolução; o
+       cartão o TEF ou a maquininha) e o estorno pelo TEF integrado só no pagamento que passou por ele (como o
+       `estornoCombina` da venda, SYNC 9.9); o pagamento que falta no payload, o estorno de outra forma ou o TEF sem a
+       transação: `PAYLOAD_INVALIDO`. O recebimento que a nuvem não tem: `TRANSICAO_INVALIDA`. O reenvio com o mesmo conteúdo devolve `ja_existia`; outro cancelamento do mesmo recebimento,
+       `AGREGADO_DIVERGENTE`. A auditoria `cancelar` do recebimento leva o estorno de cada pagamento e o marcador
+       `financeiro_cancelamento` (as baixas estornadas e as contas canceladas).
+     - **A sessão fechada**: a nuvem **aceita** o cancelamento mesmo com a sessão do cancelamento já fechada
+       (normalmente ou à força, na substituição do terminal), como o movimento de caixa tardio: o resultado leva
+       `sessao_fechada: true` e o alerta `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (aviso, no bloco Crédito do Resumo
+       financeiro da pessoa) manda o escritório conferir a gaveta (a mensagem diz o dia da sessão e "fechada à força"
+       quando foi). O cancelamento feito offline antes de um fechamento à força não pode ficar em erro para sempre; a
+       recusa com a sessão fechada fica só no caixa, na hora da operação (PDV 16.13). O aviso é **um por recebimento**
+       (`recebimento_cancelado_conferir:<id>`) e **junta os itens**: quando o handler o abriu só com a sessão fechada (o
+       núcleo recusou, a integração desligada) e o retroativo acha depois o crédito usado ou o cartão repassado, o
+       `alertarCanceladoConferir` acrescenta o motivo ao aviso aberto (sem repetir o mesmo motivo da mesma conta) e
+       refaz a mensagem, em vez de o `insert ... on conflict do nothing` o descartar. O `dados` leva a sessão do
+       recebimento (`sessao_caixa_id`) e a do cancelamento (`sessao_caixa_cancelamento_id`); o link da tela
+       (`AlertaVendasErp.recebimento.sessaoCaixaId`, `ligacoesDoRecebimento`) leva à do cancelamento, a que ficou com
+       o termo negativo.
+     - **O financeiro** (`cancelarFinanceiroDoRecebimento`, `src/financeiro/integracao/recebimento-crediario.ts`, num
+       savepoint): desfaz o que a aplicação gravou. As baixas do marcador ainda válidas se estornam (o núcleo grava o
+       movimento inverso na conta corrente: o dinheiro sai da Caixa – Loja); a conta da adquirente cancela (a parcela
+       que ela já pagou fica, com o motivo `cartao_recebido`: ela desconta o estorno no repasse); a conta quitada do
+       excedente (D303) estorna e cancela; o crédito do cliente cancela se ninguém o usou, e o usado (compensado ou
+       devolvido) fica, com o motivo `credito_usado`. O crédito da pessoa se refaz e fecham o a maior e o divergente do
+       recebimento. O recebimento que nunca teve o financeiro (a integração desligada, a pendência) só fecha o
+       `FINANCEIRO_PENDENTE` dele. A recusa do núcleo (a parcela renegociada depois) desfaz o savepoint e abre o
+       `FINANCEIRO_PENDENTE` crítico (`dados.cancelamento`), que o retroativo fecha. Idempotente pelo marcador.
+     - **O retroativo** (fase `recebimentos`): o recebimento cancelado vai ao mesmo `cancelarFinanceiroDoRecebimento`
+       (o marcador `editar` com `retroativo`), e a segunda rodada não refaz nada.
+     - **O calculado da gaveta** (PDV 20.4; `src/vendas/sessoes-caixa-comum.ts`): o termo novo
+       `recebimentosCrediarioDinheiro(sessão)` soma o dinheiro dos recebimentos feitos na sessão (sem o troco: o
+       `valor` do pagamento) e tira o dos cancelados **na** sessão (pela `sessao_caixa_cancelamento_id`): o recebido e
+       cancelado na mesma sessão dá zero; cancelado na sessão seguinte, a primeira fica com o valor e a seguinte com ele
+       negativo. O SQL dos termos do dinheiro saiu do controller para `sqlTermosDinheiroSessao` e a conta para
+       `esperadoDinheiroSessao`; o detalhe da sessão (`calculoDinheiro.recebimentosCrediarioDinheiro`) e o aviso
+       `calculo_divergente` da conferência usam o esperado com o termo (a conferência segue com o calculado que o caixa
+       mandou, que já tem o recebimento). O cancelamento que chegou com a sessão já fechada (a auditoria `cancelar`
+       com `sessao_fechada`, `sqlCanceladosDepoisDoFechamento`) muda o texto do aviso: em vez de "ainda falta chegar
+       (ou está retido) algum evento", ele diz quantos recebimentos e quanto dinheiro foram cancelados depois do
+       fechamento e manda conferir pelo alerta do recebimento (e, se a diferença não for só essa, que ainda falta algum
+       evento). O relatório "Fechamento de caixa" ganha a coluna **"Crediário recebido em
+       dinheiro"** (`recebimentosCrediarioDinheiro` da linha e do resumo; do esperado, nula no fechamento cego sem
+       `fechamentos_caixa.ver`; também na exportação).
+     - **De fora**: o `dinheiro_nao_devolvido` e o `devolvido_em_dinheiro` (O22) no cancelamento do recebimento (o caixa
+       só devolve pela forma); o lado do PDV (o evento, a recusa com a sessão fechada na hora) é do F4-B26+/F4-B29;
+       na Fase 5, o DRE tem de tirar a origem `recebimento_crediario`.
+     - **Os testes**: `test/integracao/recebimento-crediario-cancelamento.test.ts` (o dinheiro na mesma sessão com a
+       baixa estornada, a parcela de volta, a Caixa – Loja e o calculado antes e depois; o reenvio e o divergente; as
+       recusas por forma, TEF sem transação, pagamento que falta ou a mais (`PAYLOAD_INVALIDO`), outro terminal
+       (`ESCOPO_INVALIDO`) e o recebimento desconhecido; o excedente não usado e o usado na compensação com o alerta; o
+       cartão, com o débito pelo TEF (`tef_cancelado`); o cartão em 2x com a 1ª parcela paga pela adquirente (a conta
+       viva, a 2ª cancelada, o `cartao_recebido`); o recebimento com o `FINANCEIRO_PENDENTE` aberto, cancelado (o
+       `pendente_fechado`); a recusa do núcleo com a sessão fechada (a parcela renegociada: o pendente crítico, o aviso
+       só com a sessão fechada) e o retroativo depois de desfeita a renegociação (o pendente fechado e o crédito usado
+       juntado ao mesmo aviso, sem repetir na segunda rodada); o cancelamento depois do fechamento normal, com o
+       relatório, o `calculo_divergente` ausente no fechamento que bate e com a causa depois do cancelamento tardio, e
+       na sessão seguinte; o recebido em S1 e cancelado em S2 fechada à força (o `dados` e o link com a S2); depois do
+       fechamento à força; o portão da decisão 339 pelo ERP e pelo caixa; o retroativo, que gera só o desligado e não
+       refaz o cancelado pelo caixa (`gerados` 1 e sem `editar`); o tipo fora do `versoes_schema`), o
+       `eventos.spec.ts` do shared (o `estorno` do cancelamento: a união da `ESTORNOS_RECEBIMENTO_CREDIARIO` aceita, os
+       da 9.9 de fora recusados), o `contratos-eventos.spec.ts` (o tipo aceito sem anúncio) e, ajustados à coluna e ao
+       termo, o `consultas-vendas-caixa.test.ts` e o `relatorio-fechamento-caixa.test.ts`.
+339. **D315: a venda a prazo com a parcela paga no caixa de sessão fechada, cancelada, vira crédito do cliente**
+     (Fase 4, F4-B25b, o portão do F4-B29; **padrão (A) até a confirmação do dono**; roadmap §16 e
+     `docs/planos/decisoes-do-dono.md`). A pergunta: cancelada a venda a prazo (pelo ERP ou pelo caixa) cuja parcela o
+     cliente já pagou num caixa cuja sessão fechou (o caixa não cancela mais o recebimento), o que acontece com o valor
+     pago? **★(A) recomendada, implementada**: vira crédito do cliente; (B) o ERP desfaz o recebimento pelo documento
+     de origem (o dinheiro sai da Caixa – Loja como devolvido). Com (A), o dinheiro fica na conta corrente e o cliente
+     o usa numa compra seguinte (a compensação, F4-B8) ou o recebe de volta pelo escritório; com (B), o escritório
+     teria de devolver o dinheiro na hora. **Sem chave** (é o caminho do estorno da venda; o plano não indicou uma).
+     Como ficou (`src/financeiro/integracao/estornos.ts`, `creditoDoRecebido`): quando **todas** as baixas válidas das
+     parcelas pagas do pagamento são `crediario_caixa` e a sessão de cada recebimento fechou, cada baixa se estorna (o
+     núcleo tira o dinheiro da conta corrente), o dinheiro volta à mesma conta corrente numa conta a receber já
+     quitada no plano "Créditos de clientes" (`recebimento_crediario`, do recebimento, `<baixa>:credito`; o cartão
+     fica na conta da adquirente) e a conta a pagar `credito_cliente` da pessoa (do recebimento, `venda:<baixa>`) guarda
+     o valor; as contas da venda cancelam. Sem o plano `creditos_clientes`: `plano_creditos_ausente` (a pendência). A
+     baixa do escritório misturada ou a sessão ainda aberta mantêm o `credito_recebido` (a mensagem manda cancelar o
+     recebimento no próprio caixa). O cancelamento do recebimento depois (decisão 338) acha as duas contas pela origem
+     e as cancela (o crédito não usado). Mudar para (B) é trocar o `creditoDoRecebido` por um estorno sem crédito.
+     Testes: `estornos.spec.ts` (as operações, sem o plano, a baixa misturada e a sessão aberta) e o
+     `recebimento-crediario-cancelamento.test.ts` (pelo ERP e pelo `venda.cancelada` do caixa, sem o pendente).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

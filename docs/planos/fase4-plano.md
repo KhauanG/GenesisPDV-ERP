@@ -1573,6 +1573,19 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   instalado ignora as colunas que não conhece (conferir na matriz). Muda o protocolo do espelho: registrar como pergunta ao dono
   (ou padrão até a confirmação) se o desenho for outro.
 - **Depende de:** F4-B1b, F4-B2.
+- **Feito (02/01/2027, PR-36; README da API › decisão 331, do PDV › decisão 152; migração empresa `0038_credito_caixa`,
+  migração EF `CreditoParcelas`; D313 = a recomendação da pendência, padrão até a confirmação do dono).** As três tabelas
+  em `src/database/empresa/schema/credito-caixa.ts`, com a versão local, a imutabilidade (o recebimento livre só no
+  cancelamento e no `excedente`; o pagamento no `status` e na `conta_financeira_id`), a exclusão proibida e dois triggers
+  próprios: o recebimento **nasce sem cancelamento** e o cancelamento é de mão única, só com a sessão do cancelamento do
+  **mesmo terminal** (o turno seguinte pode cancelar). O `saldo_local_antes`, o `sessao_caixa_cancelamento_id` e o
+  `excedente` são colunas da nuvem fora do payload. A "auditoria" do molde é o catálogo: não há trigger de auditoria no
+  banco (a auditoria é da aplicação); as três ações novas ficam em `ACOES_AUDITORIA_FASE4`. O `tipo_forma` do pagamento
+  fica em dinheiro, PIX e cartão (`TIPOS_FORMA_RECEBIMENTO_CREDIARIO`), o troco só no dinheiro. A pendência do F4-B2
+  resolvida como recomendado: as três colunas no espelho, com nulo e zeros até o F4-B22, e o PDV com as colunas na
+  entidade e o cursor do `pessoas` de volta na migração EF (os testes de atualização das releases publicadas passam a
+  esperar a `CreditoParcelas`). Fora daqui: os handlers (F4-B25), as rotas de reserva (F4-B23), o cálculo das colunas
+  (F4-B22) e o fluxo no caixa (F4-B26 a F4-B28).
 
 #### F4-B22 – Projeção do crédito e tarefa diária de atraso (MD 3.5.3, 3.5.5; roadmap › API)
 - **Tamanho:** M · **Rigor:** completo (sincronização, tarefa agendada)
@@ -1600,6 +1613,22 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   multa paga de cada parcela (pelo `resumoBaixas`, na baixa e no estorno), como o F4-B21 decidir; o teste: a baixa parcial no
   escritório e o espelho do caixa com os três atualizados.
 - **Depende de:** F4-B3, F4-B21.
+- **Feito (02/01/2027, PR-36; README da API › decisão 332; sem migração).** A tarefa `genesis-credito-atraso` (`CreditoAtraso`,
+  às 04:43 de Brasília, com a trava consultiva no controle e a fila na Prontidão) escolhe as candidatas pela parcela de crédito aberta
+  com `vencimento < hoje` e `vencimento >=` o dia do `calculado_em`, no fuso da loja da conta, ou sem a linha viva do saldo, e as
+  refaz em lotes de **25** (não 50: a carga mostrou a 7300001 dobrando sem ganho no total) lidos sob a trava, em ordem de id e pela
+  chave. O mesmo percurso serve ao `db:recalcular-credito` (todas as pessoas do crédito; sem `--corrigir` só confere, com `rollback`),
+  que roda **uma vez depois da implantação** (`--todas --corrigir`) para preencher a base dos juros das linhas que já têm baixa
+  parcial. A pendência do F4-B2 entrou no `recalcularCreditoPessoa` (as baixas das parcelas abertas numa consulta, o `resumoBaixas`
+  por parcela, os três no "mudou"), então a baixa e o estorno já atualizam o espelho na transação deles. Acréscimo: a carga
+  `carga:credito-atraso` (20.000 pessoas: reconstrução 187 s com a trava p95 310 ms; o dia seguinte refez só as 2.000 que venceram
+  em 20,7 s; a segunda execução 0,1 s). Desvio: o "Manter no PDV" do teste do pull é a relevância `manual` (não há coluna na pessoa),
+  como no cadastro; e a `dias_atraso` do espelho não é regravada todo dia (só junto com outra coluna, como o `maior_atraso_dias`).
+  Da revisão: o `calculado_em` é gravado com o `now()` do Postgres (o instante do "hoje" que decidiu o vencido), para a transação que
+  atravessa a meia-noite da loja não tirar a parcela daquele dia das candidatas; a regra da parcela aberta é uma só
+  (`PARCELA_DE_CREDITO_ABERTA` de `credito-pessoas.ts`) no recálculo e nas duas consultas; os testes cobrem a trava consultiva presa
+  por outra conexão e o comando de verdade com os códigos de saída; e o `recalcular-credito` entrou na operação da VPS
+  (`infra/producao/README.md`) e no "Próximo passo" do andamento.
 
 #### F4-B23 – Consulta e reserva de crédito online (SYNC 14.1; MD 3.9.9; roadmap › API; F4-Q12)
 - **Tamanho:** M/G · **Rigor:** completo (sincronização, concorrência, dinheiro)
@@ -1633,6 +1662,23 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   pessoa sem linha de saldo (nada criado); alias e id desconhecido.
 - **Pronto:** a consulta e a reserva respondem como as do vale.
 - **Depende de:** F4-B21, F4-B22.
+- **Feito (02/01/2027, PR-36; README da API › decisão 333; sem migração, sem mudança no PDV nem no ERP).** As quatro rotas em
+  `credito-online.ts`, no desenho do vale (a admissão, o limite por minuto, o `atenderOnline` sem `travaVersao`), registradas no
+  `sync.controller.ts` e no `servicos.ts`; os zod em `packages/shared/src/sync/consultas-online.ts`. A consulta devolve, além do
+  pedido, o `pessoa_id` canônico, o `limite_proprio`, o `dias_bloqueio_atraso`, o `motivo_bloqueio` e a `versao`; a resposta da
+  reserva traz a reserva e o crédito depois dela. O bloqueio é a pessoa inativa ou excluída (`inativa`), o `bloqueada_credito`
+  (`manual`), o atraso (`atraso`) e o crédito de funcionário sem a categoria (`nao_funcionario`), pela `forma_pagamento_id`
+  **opcional** no corpo (a forma que não é de crédito é 400). A trava é a linha da pessoa `for no key update` e depois a da reserva;
+  a linha do saldo só é lida. O em-uso também revive a já `expirada` e, ao reviver, repete as recusas da reserva nova (o bloqueio e
+  o disponível); a `liberada` é `RESERVA_DIVERGENTE`. Desvios: os dois erros novos (`LIMITE_CREDITO_INSUFICIENTE` e
+  `CREDITO_BLOQUEADO`, 409) ficam no `CODIGOS_SYNC` da API e na SYNC 2.5, como os do vale, e não no `CODIGOS_ERRO` do shared (o
+  contrato do ERP); os contratos ficam com os do vale em `consultas-online.ts`, não em `sync/contratos`; as fixtures
+  compartilhadas chegam com o cliente do PDV (F4-B26), porque o `ContratosTests` do PDV exige um record para cada fixture. O teste
+  do push nas duas ordens fixa a vez por uma trava **depois** da linha da pessoa (a do saldo ou a da reserva): o push já tem a
+  pessoa em `for key share` (as FKs da venda e da conta) quando pede a `for no key update`, e o Postgres não guarda a fila para quem
+  já tem trava na linha, então prender a própria linha no teste não decide quem vai primeiro (as duas ordens estão certas).
+  O consumo, a expiração por minuto e o heartbeat ficam no F4-B23b (até lá a vencida sai do reservado pela soma; feitos
+  no F4-B23b, decisão 334).
 
 #### F4-B23b – Reserva de crédito: consumo, heartbeat e expiração
 - **Tamanho:** M · **Rigor:** completo (sincronização, concorrência)
@@ -1652,6 +1698,22 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   matriz (o heartbeat das tags sem o campo novo).
 - **Pronto:** a metade "nuvem" do critério dos dois caixas da Definição de pronto demonstrada na integração.
 - **Depende de:** F4-B23, F4-B15b.
+- **Feito (02/01/2027, PR-36; README da API › decisão 334; sem migração, sem mudança no PDV nem no ERP).** O consumo
+  (`consumirReservasCredito`) vai **no fim** do `venda.finalizada` (qualquer versão), depois do financeiro e da
+  relevância `compra`, as escritas que tomam a linha da pessoa: as pessoas das reservas travadas em ordem de id, depois
+  as reservas; consome a `ativa` e também a vencida ou `expirada` (como o vale), a `liberada` fica, e vale com a
+  integração do financeiro desligada. A forma B libera pela venda e pelos pagamentos (`liberarReservasCreditoDaVenda`),
+  depois das do vale. A expiração entra no mesmo `ManutencaoOnline` (lotes de 5.000, `skip locked`, sem travar a
+  pessoa). O `reservas_credito_em_uso` do heartbeat estende só as vivas do terminal, numa transação à parte depois da do
+  vale; a fixture `heartbeat.requisicao.json` não muda (o campo entra no record do PDV com o cliente, F4-B26). Acréscimo:
+  o teste do consumo ao mesmo tempo que a reserva refeita do mesmo pagamento (sem deadlock, a refeita consumida).
+  Fica registrada a janela da reserva gravada pela rota enquanto o push do mesmo pagamento não fez commit: ela fica
+  `ativa` até vencer (o disponível menor que o real por até 10 min, nunca maior). Da revisão: com o financeiro da venda
+  `pendente` (o `FINANCEIRO_PENDENTE`, sem conta) o push **não consome** (a reserva segue segurando o limite até vencer)
+  e o retroativo que gera a conta consome (`consumirReservasCreditoDaVenda`); a pendência que dura mais que a reserva
+  deixa o disponível maior que o real até o reprocessamento (a venda pendente já ficava fora do saldo aberto). Testes
+  acrescentados: a venda com o financeiro pendente e o retroativo, a chave desligada com a v1 e a v2, e a forma B pelo
+  pagamento do payload com outro `venda_id` e a auditoria da cancelada.
 
 #### F4-B24 – Reconciliação `LIMITE_CREDITO_EXCEDIDO` e o limite na venda do ERP (SYNC 14.3; ERP 7.2; F4-Q11)
 - **Tamanho:** M · **Rigor:** completo (sincronização, permissões)
@@ -1671,6 +1733,25 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   automático do alerta; a venda do ERP bloqueada, liberada com a permissão e com a confirmação); vitest do formulário.
 - **Pronto:** "LIMITE_CREDITO_EXCEDIDO" gerado e fechado nos testes; o escritório não vende fiado além do limite sem permissão.
 - **Depende de:** F4-B15b, F4-B23b.
+- **Feito (02/01/2027, PR-36; README da API › decisão 335, do ERP › decisão 155; sem migração, sem mudança no PDV).**
+  O alerta é **um aberto por pessoa** (`entidade = 'pessoas'`, chave `limite_credito_excedido:<pessoa>`), com as vendas
+  envolvidas em `dados.vendas` (as 20 mais recentes, com o caixa, o terminal, a liberação e a reserva consumida): a venda
+  seguinte acima do limite entra nele e refaz o saldo e o excedido; `info` enquanto todas vieram com a liberação (ou a
+  confirmação do ERP), `aviso` a partir da primeira sem ela (cumulativo, `dados.alguma_sem_liberacao`: não volta a
+  `info` quando a lista gira). Sai só com o financeiro da venda `gerado`. Fecha sozinho pelo `recalcularCreditoPessoa`
+  (a baixa, o estorno, o cancelamento, a tarefa do atraso, o retroativo) e pelo `PUT /pessoas` que muda o limite; quando
+  o saldo ainda não cabe, os dois refazem no aberto o limite, o saldo, o excedido e a mensagem. Na venda do ERP a recusa vale também para o crédito bloqueado no cadastro e o atraso além
+  do `financeiro.dias_bloqueio_atraso` (ERP 7.2, como o caixa), com o disponível das reservas vivas; o código ficou
+  `limite_credito_excedido` (minúsculas, como as outras recusas do Finalizar) e o campo `confirmarLimite` (o padrão do
+  corpo do ERP); a passagem tem a auditoria `liberacao` própria. Sem `contas_receber.ver` (D306), a prévia e o 422 não
+  trazem o saldo em aberto, o reservado nem os dias de atraso. Não há tela geral de Alertas no ERP (a entrega "na tela
+  de Alertas" acima): o ponto de descoberta é o painel **"Clientes acima do limite de crédito"** do Dashboard (com
+  `contas_receber.ver`, o `aviso` primeiro), e o alerta aparece também no detalhe de cada venda da lista (só com
+  `contas_receber.ver`, e as vendas só das lojas da sessão) e no bloco Crédito do Resumo financeiro da pessoa, com os
+  links. **Fica de fora**:
+  mudar o `financeiro.limite_credito_padrao` não fecha o alerta de quem usa o padrão até o próximo recálculo (o padrão
+  não recalcula ninguém, decisão 332); baixar o limite não abre alerta (ele nasce da venda); o retroativo do F4-B19 não
+  gera o alerta das vendas do passado.
 
 #### F4-B25 – Handler do recebimento de crediário (SYNC 9.25, 10.1; PDV 16.13; F4-Q10)
 - **Tamanho:** M/G · **Rigor:** completo (sincronização, dinheiro)
@@ -1706,6 +1787,36 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   (F4-B21/B22/B26); com o espelho velho (offline) a diferença fica gravada e só avisa. Se o dono preferir, o handler limita os
   juros e a multa do caixa aos da nuvem e manda a diferença ao principal ou ao crédito do cliente: decidir aqui, com a pergunta.
 - **Depende de:** F4-B8, F4-B21, F4-B22.
+- **Feito (02/01/2027, PR-36; README da API › decisões 336 e 337, do ERP › decisão 156; sem migração, sem mudança no PDV).**
+  A pendência do F4-B2 virou a **D314**, no padrão (A) até a confirmação do dono (os juros e a multa do caixa valem, com o
+  `RECEBIMENTO_CREDIARIO_DIVERGENTE` só avisando; sem chave, é o protocolo do recebimento; roadmap §16). Desvios e
+  acréscimos: os alertas ficaram em `packages/shared/src/vales-erp.ts`, onde já estão o `LIMITE_CREDITO_EXCEDIDO` e os
+  outros alertas de vendas (o `vendas.ts` citado acima não os tem), com **"Ciente"** na rota dos alertas de vendas; o
+  pagamento em cartão grava a baixa da parcela do cliente **sem conta corrente** (a origem `crediario_caixa` só pelo
+  gerador, `ORIGENS_BAIXA_INTEGRACAO_SEM_CONTA`) e o dinheiro fica só na conta a receber da adquirente, para não entrar
+  duas vezes na conta corrente; o excedente em dinheiro ou PIX ganha, além da conta a pagar "Crédito do cliente", uma
+  conta a receber já quitada no plano `creditos_clientes` (o dinheiro aparece na conta corrente sem virar receita); a
+  parcela de outra pessoa, cancelada, renegociada ou já quitada vai inteira ao excedente com o motivo; o
+  `RECEBIMENTO_CREDIARIO_DIVERGENTE` só sai no push (no retroativo a sugestão já mudou); o cadastro incompleto deixa o
+  recebimento gravado com o `FINANCEIRO_PENDENTE` (como a venda), que o retroativo fecha na fase nova `recebimentos`
+  (depois das `vendas`); o conferir (F4-B19b) não replaneja os recebimentos. Não há tela geral de Alertas no ERP (como
+  no F4-B24): os alertas aparecem no bloco Crédito do Resumo financeiro da pessoa (com o crédito gerado, o link da
+  sessão de caixa e o "Ciente") e no painel novo **"Recebimentos de crediário com aviso"** do Dashboard; não há tela de
+  detalhe do recebimento (o link é o da sessão). Testes: `recebimento-crediario.spec.ts` (o plano puro) e
+  `test/integracao/recebimento-crediario-eventos.test.ts` (o critério da PDV 16.13 com juros e multa, o reenvio e o
+  `AGREGADO_DIVERGENTE`, os dois caixas offline, a parcela quitada no escritório e a desconhecida, dinheiro, PIX e
+  cartão, os juros do caixa mantidos com o divergente, o pagamento menor que os encargos sem o divergente, o desconto
+  de juros, o excedente no cartão só na conta da adquirente, a venda a prazo com parcela paga no caixa no cancelamento
+  pelo ERP, o pendente no Dashboard e no resumo da pessoa, o retroativo com o próprio pendente e o tipo fora do
+  `versoes_schema`), além do `estornos.spec.ts` (a mensagem do `credito_recebido` com a baixa do caixa).
+  O divergente compara os juros e a multa do item com a sugestão da nuvem **limitada ao dinheiro do item** (a ordem do
+  `alocarRecebimento`: o pagamento menor que os encargos da parcela atrasada, D309, não diverge). A baixa
+  `crediario_caixa` não se estorna pelo ERP (`ORIGEM_AUTOMATICA`, com a mensagem de cancelar o recebimento no caixa), e
+  o cancelamento da venda a prazo com parcela paga no caixa fica `credito_recebido` com a mensagem certa (cancelar o
+  recebimento no caixa, não estornar no financeiro); o caminho com a sessão do recebimento fechada é o portão abaixo.
+  **Fica para o F4-B25b**: o cancelamento do recebimento e o termo `recebimento_crediario_dinheiro` no calculado do
+  fechamento (até lá a conferência da sessão vê o dinheiro do recebimento como sobra). **Fica para a Fase 5**: o DRE
+  tem de tirar a origem `recebimento_crediario`. O anúncio do tipo continua no F4-B29 (a R7).
 
 #### F4-B25b – Cancelamento do recebimento e o calculado do fechamento
 - **Tamanho:** M · **Rigor:** completo (sincronização, dinheiro, estorno)
@@ -1723,8 +1834,41 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
 - **Migrações:** nenhuma.
 - **Testes:** integração: o cancelamento com e sem o crédito usado; o cancelamento chegando depois do fechamento normal e do forçado
   (aceito, com o alerta); o reenvio idempotente; o calculado do fechamento com o recebimento em dinheiro e sem o cancelado; o relatório.
+- **Portão do F4-B29 (achado da revisão do F4-B25):** a venda a prazo com uma parcela paga no caixa não se cancela no
+  ERP depois de fechada a sessão do recebimento: a baixa `crediario_caixa` só se desfaz pelo cancelamento do
+  recebimento no caixa (com a sessão aberta), o ERP a recusa (`ORIGEM_AUTOMATICA`) e o estorno da venda fica
+  `credito_recebido`; o `venda.cancelada` do caixa fica com o `FINANCEIRO_PENDENTE` que o retroativo não fecha. Antes
+  do anúncio (F4-B29), este bloco define o caminho (recomendação: no cancelamento da venda, o valor já recebido no
+  caixa segue como crédito do cliente, a conta `credito_cliente` da pessoa, em vez de pendente; ou o ERP desfaz o
+  recebimento pelo documento de origem) e o cobre com um teste de integração (venda a prazo, recebimento no caixa,
+  sessão fechada, cancelamento pelo ERP e pelo caixa). Hoje a mensagem do `credito_recebido` já manda ao caixa
+  (`recebimento-crediario-eventos.test.ts`).
 - **Pronto:** a nuvem cancela recebimentos de crediário de um caixa de teste e o fechamento confere com eles.
 - **Depende de:** F4-B25.
+- **Feito (02/01/2027, PR-36; README da API › decisões 338 e 339, do ERP › decisão 157; sem migração, sem mudança no PDV).**
+  O portão virou a **D315**, no padrão (A) até a confirmação do dono (o valor pago no caixa de sessão fechada vira
+  crédito do cliente; sem chave, é o caminho do estorno da venda; roadmap §16). Desvios e acréscimos: o handler confere
+  o estorno pela forma do pagamento (`ESTORNOS_RECEBIMENTO_CREDIARIO` no shared; o TEF só no pagamento com a transação
+  TEF) e exige todos os pagamentos no payload; o alerta novo `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (em
+  `packages/shared/src/vales-erp.ts`, com os outros do recebimento) junta os três motivos de conferir: a sessão já
+  fechada (com "fechada à força" na mensagem), o crédito do cliente já usado e o cartão que a adquirente já pagou; o
+  financeiro do cancelamento é uma função só (`cancelarFinanceiroDoRecebimento`) para o handler e o retroativo (a fase
+  `recebimentos` trata o cancelado), com o marcador `financeiro_cancelamento` na auditoria; o `caixa.ts` não mudou (o
+  calculado do caixa vem no payload do fechamento e a consolidação do F4-B16 não toca as contas do recebimento); o termo
+  ficou em `recebimentosCrediarioDinheiro` de `sessoes-caixa-comum.ts`, com o SQL dos termos do dinheiro e a conta do
+  esperado tirados do controller (`sqlTermosDinheiroSessao`, `esperadoDinheiroSessao`), e o cancelado sai da sessão em
+  que foi cancelado (a seguinte fica negativa); a conferência segue com o calculado do caixa e o termo entra no aviso
+  `calculo_divergente` do detalhe; o relatório ganhou a coluna "Crediário recebido em dinheiro" (do esperado, nula no
+  cego), na tela como "Crediário em dinheiro". O portão (D315, `creditoDoRecebido` em `estornos.ts`): todas as baixas
+  válidas do pagamento `crediario_caixa` com a sessão do recebimento fechada viram crédito (a conta a receber quitada
+  `<baixa>:credito` que devolve o dinheiro à conta corrente e a conta a pagar `credito_cliente` `venda:<baixa>` da
+  pessoa, as duas do recebimento); a baixa do escritório misturada ou a sessão aberta mantêm o `credito_recebido`; o
+  cancelamento do recebimento depois cancela as duas. Testes: `test/integracao/recebimento-crediario-cancelamento.test.ts`
+  (os do bloco e o portão pelo ERP e pelo caixa), `estornos.spec.ts` (o portão puro), `contratos-eventos.spec.ts` e os
+  ajustes do `consultas-vendas-caixa.test.ts`, do `relatorio-fechamento-caixa.test.ts` e das telas do ERP.
+  **Fica para o PDV** (F4-B26+ e o anúncio no F4-B29): gravar o evento no caixa e recusar ali o cancelamento com a
+  sessão do recebimento fechada (PDV 16.13). **De fora**: o `dinheiro_nao_devolvido` e o `devolvido_em_dinheiro` (O22)
+  no cancelamento do recebimento. **Fica para a Fase 5**: o DRE tem de tirar a origem `recebimento_crediario`.
 
 ### PR-37 – Crediário no caixa e release R7 (PDV 0.18.0)
 
@@ -1904,6 +2048,9 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 - **Testes:** os acima; a verificação local completa com o job `pdv-instalador` (Wine) e a matriz; o `dotnet test` no Windows do dono antes
   do merge (D70).
 - **Pronto:** a segunda metade do critério dos dois caixas da Definição de pronto demonstrada com dois PDVs reais; o merge publica a 0.18.0.
+- **Portão:** o caminho de cancelamento da venda a prazo com parcela paga no caixa (o portão do F4-B25b) resolvido antes
+  do anúncio dos handlers. Resolvido no F4-B25b (D315, padrão (A): o valor pago vira crédito do cliente; README da API
+  › decisão 339).
 - **Depende de:** F4-B27b, F4-B28b.
 
 ### PR-38 – Fechamento da Fase 4

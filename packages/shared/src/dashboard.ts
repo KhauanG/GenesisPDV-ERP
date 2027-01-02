@@ -60,6 +60,43 @@ export interface AlertaCriticoDashboard {
 }
 
 /**
+ * Um cliente com o `LIMITE_CREDITO_EXCEDIDO` aberto (F4-B24; SYNC 14.3) no painel "Clientes acima do limite de crédito":
+ * o saldo em aberto passou do limite numa venda aceita (o caixa offline, a liberação do supervisor, a confirmação do
+ * ERP), e o escritório decide (cobrar, ajustar o limite, bloquear o crédito) no cadastro dele, para onde o link leva.
+ */
+export interface ClienteAcimaDoLimiteDashboard {
+  alertaId: string;
+  pessoaId: string;
+  pessoaNome: string | null;
+  /** `aviso`: alguma venda passou do limite sem a liberação (a corrida dos caixas offline, D9); `info`: todas com ela. */
+  severidade: 'info' | 'aviso';
+  limite: string | null;
+  saldoAberto: string | null;
+  excedido: string | null;
+  /** A última mudança do alerta (a venda que entrou nele, a baixa que refez o saldo). */
+  atualizadoEm: string;
+}
+
+/**
+ * Um recebimento de crediário do caixa a conferir (F4-B25; SYNC 9.25): o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o excedente
+ * virou crédito do cliente) ou o `RECEBIMENTO_CREDIARIO_DIVERGENTE` (os juros, a multa ou o saldo que o caixa via
+ * diferentes dos da nuvem) aberto, com o link ao cadastro do cliente e à sessão de caixa.
+ */
+export interface RecebimentoCrediarioDashboard {
+  alertaId: string;
+  tipo: string;
+  /** `aviso`: o a maior; `info`: o divergente. */
+  severidade: 'info' | 'aviso';
+  pessoaId: string | null;
+  pessoaNome: string | null;
+  sessaoCaixaId: string | null;
+  lojaNome: string | null;
+  /** O que virou crédito do cliente (só no a maior). */
+  excedente: string | null;
+  criadoEm: string;
+}
+
+/**
  * Caixa ativo abaixo da versão de um recurso com trava já ligado na loja dele (F3-B52c; D239): as promoções ou o
  * comodato ligados, ou a forma de baixa interna oferecida no PDV. Ele cobra diferente dos caixas atualizados.
  */
@@ -158,6 +195,19 @@ export interface Dashboard {
     porTipo: Array<{ tipo: string; quantidade: number }>;
     recentes: AlertaCriticoDashboard[];
   } | null;
+  /**
+   * Os clientes com o `LIMITE_CREDITO_EXCEDIDO` aberto (F4-B24; SYNC 14.3), o `aviso` primeiro e, dentro dele, o maior
+   * excedido: o total e os 10 primeiros, com o link ao cadastro. É da pessoa em todas as lojas (o crédito é um só),
+   * então não segue o filtro de loja. `null` sem `contas_receber.ver` (D306, o mesmo portão do bloco Crédito do
+   * cadastro). Opcional: a API anterior ao F4-B24 não o manda.
+   */
+  clientesAcimaDoLimite?: { total: number; recentes: ClienteAcimaDoLimiteDashboard[] } | null;
+  /**
+   * Os recebimentos de crediário do caixa a conferir (F4-B25): os `RECEBIMENTO_CREDIARIO_A_MAIOR` (`aviso`) e
+   * `RECEBIMENTO_CREDIARIO_DIVERGENTE` (`info`) abertos das lojas filtradas, o `aviso` primeiro e o mais novo antes: o
+   * total e os 10 primeiros. `null` sem `contas_receber.ver`. Opcional: a API anterior ao F4-B25 não o manda.
+   */
+  recebimentosCrediario?: { total: number; recentes: RecebimentoCrediarioDashboard[] } | null;
   /**
    * Sessões de caixa ainda abertas há mais de `pdv.horas_alerta_sessao` (loja ?? empresa ?? 24 h) nas lojas filtradas,
    * da mais antiga para a mais nova: `null` sem `fechamentos_caixa.ver`.

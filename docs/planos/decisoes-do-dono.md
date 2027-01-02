@@ -1111,6 +1111,32 @@ com as respostas recomendadas."
   próprio "Troco em dinheiro", com migração. Nada muda no sistema: já funcionava pelo padrão (A) desde o F4-B16, e no
   estorno do cancelamento (F4-B17) o troco não volta, porque o cliente o levou. Registro: roadmap §16 (D312); README
   da API › decisão 324.
+- **Também de fora: a D313** (onde o caixa lê a base dos juros e da multa da parcela do crediário?). Nasceu no
+  F4-B21, da pendência da revisão do F4-B2: sem o início dos juros, os juros já pagos no período e a multa já paga, o
+  caixa cobraria de novo os juros desde o vencimento e a multa da parcela que já teve baixa parcial. ★(A) recomendada:
+  três colunas novas no espelho da caderneta que desce ao caixa, calculadas pela nuvem a cada baixa; (B) o caixa pede
+  a base à nuvem na hora do recebimento (só funcionaria com internet). **Padrão até a confirmação do dono: (A)**, pela
+  liberação de 31/12 ("Libero tudo que está pausado com as respostas recomendadas"); feito no F4-B21. Na loja hoje:
+  nada (o caixa só usa as colunas a partir do PDV 0.18.0). Registro: roadmap §16 (D313); README da API › decisão 331.
+- **Também de fora: a D314** (os juros e a multa do recebimento de crediário do caixa valem, ou a nuvem recalcula?).
+  Nasceu no F4-B25, da pendência da revisão do F4-B2: o caixa sem internet, com o espelho de antes, pode cobrar juros
+  ou multa diferentes dos que a nuvem calcula quando o recebimento chega. ★(A) recomendada: valem os do caixa (os do
+  recibo que o cliente levou), sem recalcular, e o escritório recebe o aviso "Juros ou saldo do recebimento
+  diferentes" para conferir; (B) a nuvem troca pelos dela e manda a diferença ao principal da parcela (ou ao crédito do
+  cliente). Com (A), o que o cliente pagou, o recibo e o financeiro batem; com (B), o financeiro fica com a conta da
+  nuvem e o recibo diz outra coisa. **Padrão até a confirmação do dono: (A)**, sem chave (é a regra do recebimento);
+  feito no F4-B25. Na loja hoje: nada (o caixa só manda o recebimento a partir do PDV 0.18.0). Registro: roadmap §16
+  (D314); README da API › decisões 336 e 337.
+- **Também de fora: a D315** (a venda a prazo com a parcela paga no caixa, cancelada depois de fechada a sessão do
+  recebimento: o que acontece com o valor pago?). Nasceu no F4-B25b, do portão que a revisão do F4-B25 deixou para
+  antes do anúncio (F4-B29): o caixa não cancela o recebimento de uma sessão que já fechou, e o ERP não estorna a baixa
+  feita no caixa, então o cancelamento da venda ficava com uma pendência que ninguém fechava. ★(A) recomendada: o valor
+  que o cliente já pagou vira crédito dele (aparece no Resumo financeiro e abate numa compra seguinte, ou o escritório
+  devolve); o dinheiro continua na conta corrente em que entrou. (B) O ERP desfaz o recebimento e o dinheiro sai da
+  Caixa – Loja como devolvido ao cliente na hora. Com (A), nada sai da gaveta sem alguém contar; com (B), o escritório
+  teria de devolver o dinheiro no ato do cancelamento. **Padrão até a confirmação do dono: (A)**, sem chave (é o
+  caminho do estorno da venda); feito no F4-B25b. Na loja hoje: nada (o caixa só manda o recebimento a partir do PDV
+  0.18.0). Registro: roadmap §16 (D315); README da API › decisões 338 e 339.
 - **D310 — Liberação dos merges das Fases 4 e 5.** Pela resposta acima ("A nas 15 e libero"), nas mesmas condições da
   Fase 3 (D280, D286): a sessão junta cada PR das Fases 4 e 5 sem perguntar de novo, só depois da verificação local
   completa verde (`scripts/verificar-local.sh`, com a tabela no corpo do PR) e da revisão de segurança do PR inteiro

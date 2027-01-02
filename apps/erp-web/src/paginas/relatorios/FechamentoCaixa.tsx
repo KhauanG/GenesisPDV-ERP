@@ -185,6 +185,13 @@ export function FechamentoCaixa() {
           alinhamento: 'right',
           formato: (l) => (l.diferencaFormas === null ? '' : reais(l.diferencaFormas)),
         },
+        // F4-B25b: o termo do crediário recebido em dinheiro no calculado da gaveta (sem o cancelado).
+        {
+          campo: 'crediarioDinheiro',
+          rotulo: 'Crediário em dinheiro',
+          alinhamento: 'right',
+          formato: (l) => reais(l.recebimentosCrediarioDinheiro),
+        },
       ]),
       { campo: 'conferido', rotulo: 'Conferido', formato: (l) => <Conferido linha={l} /> },
       ...esperado([
@@ -230,7 +237,13 @@ export function FechamentoCaixa() {
           totais: {
             loja: `Total (${formatarInteiro(s.sessoes)} ${s.sessoes === 1 ? 'fechamento' : 'fechamentos'})`,
             digitado: reais(s.digitado),
-            ...(ver ? { calculado: reais(s.calculado), diferenca: reais(s.diferencaAbsoluta) } : {}),
+            ...(ver
+              ? {
+                  calculado: reais(s.calculado),
+                  diferenca: reais(s.diferencaAbsoluta),
+                  crediarioDinheiro: reais(s.recebimentosCrediarioDinheiro),
+                }
+              : {}),
           },
           extra: {
             sessoesSemFechamento: r.sessoesSemFechamento,

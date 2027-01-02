@@ -28,6 +28,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { segmento } from '../../api/caminho';
+import { ListaAlertasVendas } from '../vendas/AlertasVendas';
 import { apiErp } from '../../api/clientes';
 import { query } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
@@ -232,6 +233,24 @@ export function ResumoFinanceiroDaPessoa({ pessoaId }: { pessoaId: string }) {
               Atraso acima de {formatarInteiro(c.diasBloqueioAtraso)} dia(s): o caixa só vende a prazo com a
               liberação de quem pode exceder o limite de crédito.
             </Alert>
+          )}
+          {c.alertaLimite && (
+            <ListaAlertasVendas
+              alertas={[c.alertaLimite]}
+              base="/vendas"
+              invalidar={[['pessoa-resumo-financeiro', pessoaId]]}
+              pessoaAtualId={pessoaId}
+            />
+          )}
+          {/* F4-B25: o recebimento de crediário no caixa a maior (o crédito do cliente), o divergente e o pendente. */}
+          {c.alertasRecebimento && c.alertasRecebimento.length > 0 && (
+            <ListaAlertasVendas
+              alertas={c.alertasRecebimento}
+              titulo="Recebimentos de crediário no caixa"
+              base="/vendas"
+              invalidar={[['pessoa-resumo-financeiro', pessoaId]]}
+              pessoaAtualId={pessoaId}
+            />
           )}
           <Text size="xs" c="dimmed">
             O fiado, o crédito de funcionário e o boleto, em todas as lojas; o atraso conta pelo dia de hoje

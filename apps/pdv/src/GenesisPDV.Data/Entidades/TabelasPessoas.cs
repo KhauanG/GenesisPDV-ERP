@@ -6,7 +6,12 @@ namespace GenesisPDV.Data.Entidades;
 // Mesmo nome e mesmas colunas da nuvem na projeção do pull (colunas que não descem ficam fora; `EsquemaNuvemTests`
 // confere contra o Esquema.g.cs gerado). Somente leitura no PDV: o aplicador do pull grava por SQL.
 
-/// <summary><c>parcelas_credito_pessoas</c>: Parcelas abertas de crediário (3.5.5).</summary>
+/// <summary>
+/// <c>parcelas_credito_pessoas</c>: Parcelas abertas de crediário (3.5.5). Desde a migração <c>CreditoParcelas</c>
+/// (Fase 4, F4-B21; README da API › decisão 331), o início do período dos juros, os juros já pagos nele e a multa já
+/// paga, que o recebimento no caixa (PDV 16.13) usa para não cobrar de novo os juros e a multa da parcela que já teve
+/// baixa parcial; a nuvem os calcula das baixas (F4-B22).
+/// </summary>
 public class ParcelaCreditoPessoaRegistro : LinhaEspelhoSemAutoria
 {
     public Guid PessoaId { get; set; }
@@ -17,6 +22,9 @@ public class ParcelaCreditoPessoaRegistro : LinhaEspelhoSemAutoria
     [Escala(2)] public decimal Valor { get; set; }
     [Escala(2)] public decimal Saldo { get; set; }
     public int DiasAtraso { get; set; }
+    public DateOnly? InicioJuros { get; set; }
+    [Escala(2)] public decimal JurosPagosPeriodo { get; set; }
+    [Escala(2)] public decimal MultaPaga { get; set; }
 }
 
 /// <summary><c>pessoas</c>: Pessoas relevantes para a loja (3.5.4), sem observações nem origem.</summary>

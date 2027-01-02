@@ -240,15 +240,16 @@ export const FKS_GANCHOS_FINANCEIRO = [
  * bloqueia a escrita (`share update exclusive`), por isso fica fora da transação da migração e numa preparação.
  * Idempotente: só valida a que ainda está `not valid` (`pg_constraint.convalidated`), e a que não existe (banco antes
  * da 0036) é ignorada. Uma linha que aponta para um id inexistente (23503) não derruba a migração: a FK continua
- * `not valid` (valendo para as gravações novas) e o caso vira aviso. **Ainda não registrada**: a preparação roda antes
- * da migração da sua tag, então a da 0036 não veria a FK; o F4-B21 a registra na chave da migração dele (a 0038 ou
- * seguinte: a 0037 é a compensação do F4-B8).
+ * `not valid` (valendo para as gravações novas) e o caso vira aviso. A preparação roda antes da migração da sua tag,
+ * então a da 0036 não veria a FK: fica na chave da 0038 (F4-B21; a 0037 é a compensação do F4-B8), quando a 0036 já
+ * está aplicada. Com as tabelas vazias (a empresa nova, provisionada já com a 0038) valida do mesmo jeito e não relata.
  */
 export async function validarFksGanchosFinanceiro(
   cliente: pg.ClientBase,
 ): Promise<RelatoPreparacao | undefined> {
   const validadas: string[] = [];
   const avisos: string[] = [];
+  let comLinhas = false;
   for (const [tabela, fk] of FKS_GANCHOS_FINANCEIRO) {
     const { rows } = await cliente.query<{ valida: boolean }>(
       `select c.convalidated as valida from pg_constraint c
@@ -258,6 +259,8 @@ export async function validarFksGanchosFinanceiro(
       [tabela, fk],
     );
     if (!rows[0] || rows[0].valida) continue;
+    const ha = await cliente.query<{ ha: boolean }>(`select exists (select 1 from ${tabela}) as ha`);
+    comLinhas ||= ha.rows[0]?.ha ?? false;
     try {
       // Nomes fixos da lista acima (não vêm de fora).
       await cliente.query(`alter table ${tabela} validate constraint ${fk}`);
@@ -267,7 +270,9 @@ export async function validarFksGanchosFinanceiro(
       avisos.push(`${fk}: há linha que aponta para um registro que não existe; a FK continua sem validar`);
     }
   }
-  if (!validadas.length && !avisos.length) return undefined;
+  // Banco novo (as tabelas ainda vazias): a validação é instantânea e não tem o que relatar, como o diagnóstico da 0036
+  // sem loja; o relato (e o `migracao_preparada` da auditoria da plataforma) fica para a empresa com dados.
+  if (!avisos.length && (!validadas.length || !comLinhas)) return undefined;
   return { avisos, dados: { validadas, sem_validar: avisos.length } };
 }
 
@@ -288,11 +293,12 @@ export const PREPARACOES_MIGRACAO_EMPRESA: Readonly<Record<string, PreparacaoMig
     return relatoDiagnosticoFase3(await diagnosticoFase3(cliente), rows[0]?.ha ?? false);
   },
   // F4-B1b (decisão 307): o diagnóstico só de leitura das formas, das lojas e da multa, antes do esquema do financeiro.
-  // O `validarFksGanchosFinanceiro` entra na chave da migração do F4-B21 (a 0037 é a compensação do F4-B8).
   '0036_fase4_financeiro': async (cliente) => {
     const { rows } = await cliente.query<{ ha: boolean }>(
       'select exists (select 1 from lojas where excluido_em is null) as ha',
     );
     return relatoDiagnosticoFase4(await diagnosticoFase4(cliente), rows[0]?.ha ?? false);
   },
+  // F4-B21 (decisões 305 e 331): o `validate constraint` das FKs `not valid` da 0036, fora da transação da 0038.
+  '0038_credito_caixa': validarFksGanchosFinanceiro,
 };

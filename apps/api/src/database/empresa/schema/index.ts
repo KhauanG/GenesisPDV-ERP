@@ -1,5 +1,6 @@
 export * from './acesso.js';
 export * from './caixa.js';
+export * from './credito-caixa.js';
 export * from './entradas.js';
 export * from './estoque.js';
 export * from './estrutura.js';

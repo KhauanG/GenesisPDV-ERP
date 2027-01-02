@@ -213,17 +213,19 @@ describe('tarefas em segundo plano e armazenamento de objetos (ERP 3.6; MD 3.1.6
 });
 
 describe('trabalhos recorrentes (pg-boss schedule)', () => {
-  it('a instância com trabalhador agenda a manutenção dos terminais (5 min), a expiração da relevância e as cobranças recorrentes (diárias)', async () => {
+  it('a instância com trabalhador agenda a manutenção dos terminais (5 min), a expiração da relevância, as cobranças recorrentes e o atraso do crédito (diários)', async () => {
     await amb.servicos.fila.iniciar();
     const agendas = await consultar<{ name: string; cron: string }>(
       amb.bancoControle,
       `select name, cron from pgboss.schedule
         where name in ('genesis-manutencao-terminais', 'genesis-expiracao-relevancia',
-                       'genesis-cobrancas-recorrentes') order by name`,
+                       'genesis-cobrancas-recorrentes', 'genesis-credito-atraso') order by name`,
     );
     expect(agendas).toEqual([
       // F4-B10: 04:51 em Brasília.
       { name: 'genesis-cobrancas-recorrentes', cron: '51 7 * * *' },
+      // F4-B22: 04:43 em Brasília.
+      { name: 'genesis-credito-atraso', cron: '43 7 * * *' },
       { name: 'genesis-expiracao-relevancia', cron: '17 7 * * *' },
       { name: 'genesis-manutencao-terminais', cron: '*/5 * * * *' },
     ]);

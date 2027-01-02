@@ -11,7 +11,8 @@ namespace GenesisPDV.Data.Tests;
 /// os campos calculados <c>logotipo_url</c>/<c>logotipo_sha256</c> no espelho <c>lojas</c>, zera a versão local da loja e
 /// volta só o cursor do <c>configuracao</c> (o PDV anterior descartou a coluna, e a linha não ganha versão nova só por
 /// ela). Sobre o banco do 0.13.0 (junto com a <c>FaseTres</c>, na mesma atualização) e sobre um banco que já tinha a
-/// <c>FaseTres</c>.
+/// <c>FaseTres</c>. O "só" se confere parando na <c>LogotipoLoja</c>: a atualização inteira volta também o cursor do
+/// <c>pessoas</c>, pela <c>CreditoParcelas</c> (F4-B21, o <c>MigracaoCreditoParcelasTests</c>).
 /// </summary>
 public class MigracaoLogotipoLojaTests
 {
@@ -20,6 +21,8 @@ public class MigracaoLogotipoLojaTests
 
     /// <summary>A anterior à <c>LogotipoLoja</c> (o F3-B23).</summary>
     private const string MigracaoAnterior = "20261201155124_VendasSuspensas";
+
+    private const string LogotipoLoja = "20261201192335_LogotipoLoja";
 
     [Theory]
     [InlineData(MigracaoPdv0130)]
@@ -41,19 +44,33 @@ public class MigracaoLogotipoLojaTests
             InserirLoja(conexao, loja, versao: 9050);
         }
 
+        // Até a `LogotipoLoja` (com a `FaseTres` antes, para quem vinha do 0.13.0): ela mesma não mexe no pessoas. A
+        // `FaseTres` o volta; no banco que já a tinha, ele fica.
+        await using (var db = banco.Fabrica.CreateDbContext())
+        {
+            await db.GetService<IMigrator>().MigrateAsync(LogotipoLoja, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(0L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'configuracao'"));
+        Assert.Equal(migracaoInstalada == MigracaoAnterior ? 9600L : 0L,
+            banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'pessoas'"));
+
         await banco.InicializarAsync();
 
         Assert.Equal(0L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'configuracao'"));
         // O da FaseTres (só para quem vinha do 0.13.0) volta também o catalogo, o pessoas e o operacao; o acesso, o
-        // referencia e o estoque nenhuma das duas mexe.
+        // referencia e o estoque nenhuma das duas mexe. O pessoas volta também pela `CreditoParcelas` (F4-B21), que vem
+        // depois na mesma atualização.
         Assert.Equal(9200L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'acesso'"));
         Assert.Equal(9300L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'referencia'"));
         Assert.Equal(9500L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'estoque'"));
         if (migracaoInstalada == MigracaoAnterior)
         {
             Assert.Equal(9400L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'catalogo'"));
-            Assert.Equal(9600L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'pessoas'"));
+            Assert.Equal(9700L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'operacao'"));
         }
+
+        Assert.Equal(0L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'pessoas'"));
 
         Assert.Equal(7L, banco.Escalar("select count(*) from estado_sincronizacao where carga_inicial_concluida = 1"));
         Assert.Equal(0L, banco.Escalar($"select versao from lojas where id = '{loja}'"));

@@ -74,6 +74,14 @@ const ORIGENS_BAIXA_SEM_CONTA: ReadonlySet<string> = new Set(['compensacao', 'im
  */
 const ORIGENS_CONTA_BAIXA_SEM_CONTA: ReadonlySet<string> = new Set(['baixa_interna']);
 
+/**
+ * As origens de **baixa** da integração que podem vir sem conta corrente (F4-B25; README da API › decisão 336): a parte
+ * do recebimento de crediário do caixa paga no **cartão**. A dívida do cliente passa para a conta a receber da
+ * adquirente (origem `recebimento_crediario`), e o dinheiro entra na conta corrente só na baixa dela; o dinheiro e o PIX
+ * do mesmo recebimento continuam exigindo a conta ("Caixa – loja" e a conta da forma), que o gerador sempre passa.
+ */
+const ORIGENS_BAIXA_INTEGRACAO_SEM_CONTA: ReadonlySet<string> = new Set(['crediario_caixa']);
+
 /** A parcela travada com o que a baixa precisa da conta. */
 export type ParcelaTravada = {
   id: string;
@@ -277,7 +285,7 @@ export interface NovaBaixa {
   desconto?: string;
   /**
    * Nula só na compensação e na importação (sem dinheiro movido na conta corrente) e, pelo gerador, na conta de origem
-   * `baixa_interna` (F4-B15b).
+   * `baixa_interna` (F4-B15b) e na parte em cartão do recebimento de crediário do caixa (`crediario_caixa`, F4-B25).
    */
   contaCorrenteId: string | null;
   formaPagamentoId?: string | null;
@@ -327,11 +335,13 @@ export async function baixarParcela(
 
   const { parcela, pessoaCredito } = await travarParcela(tx, parcelaId);
   // Sem conta corrente: a compensação e a importação, e (só pelo gerador) a conta que não move dinheiro (a despesa da
-  // baixa interna, F4-B15b). A conta de outra origem pela integração continua exigindo a conta corrente.
+  // baixa interna, F4-B15b) e o cartão do recebimento de crediário (F4-B25, a dívida passa para a adquirente). A conta
+  // de outra origem pela integração continua exigindo a conta corrente.
   if (
     !nova.contaCorrenteId &&
     !ORIGENS_BAIXA_SEM_CONTA.has(origem) &&
-    !(integracao && ORIGENS_CONTA_BAIXA_SEM_CONTA.has(parcela.origem_conta))
+    !(integracao && ORIGENS_CONTA_BAIXA_SEM_CONTA.has(parcela.origem_conta)) &&
+    !(integracao && ORIGENS_BAIXA_INTEGRACAO_SEM_CONTA.has(origem))
   )
     throw new ErroApi('VALIDACAO', 'Escolha a conta corrente.', {
       campos: { contaCorrenteId: ['Escolha a conta corrente'] },
@@ -550,7 +560,10 @@ async function estornarTravada(
   if (original.estornada) throw regraFinanceira('BAIXA_JA_ESTORNADA', 'A baixa já foi estornada.');
   if (ehBaixaDaIntegracao(original.origem) && !ehIntegracao(deps))
     throw origemAutomatica(
-      'A baixa gravada pela integração é desfeita pelo documento de origem (a venda, o caixa).',
+      original.origem === 'crediario_caixa'
+        ? 'A baixa do recebimento de crediário no caixa é desfeita cancelando o recebimento no próprio caixa, com a ' +
+            'sessão dele aberta.'
+        : 'A baixa gravada pela integração é desfeita pelo documento de origem (a venda, o caixa).',
     );
   if (parcela.situacao === 'renegociada')
     throw regraFinanceira(

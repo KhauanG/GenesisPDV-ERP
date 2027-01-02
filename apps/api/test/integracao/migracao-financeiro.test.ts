@@ -5,7 +5,9 @@
  * recebimento e uma nota movimentados) recebe tudo **sem mudar nenhum dado** (as linhas comparadas inteiras antes e
  * depois), menos a multa acima de 2 %, que vira 2. O diagnóstico da preparação aponta a forma `outros` com "a prazo",
  * a loja sem "Caixa – loja", a forma de dinheiro com outra conta e a multa. As FKs das colunas-gancho nascem `not valid`
- * e o `validarFksGanchosFinanceiro` (a preparação da 0037, F4-B21) as valida, idempotente. Também os CHECKs (um caso
+ * e o `validarFksGanchosFinanceiro` (a preparação da 0038, F4-B21) as valida, idempotente: a empresa existente daqui
+ * para na 0037, para ver as FKs como a 0036 as deixa, e a nova (todas as migrações, com as preparações) já nasce com
+ * elas validadas; o `migracao-credito-caixa.test.ts` cobre a preparação no fluxo da 0038. Também os CHECKs (um caso
  * inválido por restrição), as chaves de idempotência, cada valor das listas de origem (a largura), as colunas geradas,
  * a imutabilidade das tabelas novas e dos quatro triggers recriados, e a exclusão física proibida, direto no banco.
  */
@@ -37,6 +39,8 @@ import { conectar, consultar, criarAmbiente, urlDoBanco, type Ambiente } from '.
 const TAG = '0036_fase4_financeiro';
 const migracoes = lerMigracoes(PASTA_MIGRACOES_EMPRESA);
 const corte = migracoes.findIndex((m) => m.tag === TAG);
+/** A empresa existente para antes da 0038, cuja preparação valida as FKs dos ganchos (F4-B21). */
+const fim = migracoes.findIndex((m) => m.tag === '0038_credito_caixa');
 const TABELAS = [
   'movimentos_conta_corrente',
   'contas_financeiras',
@@ -409,7 +413,8 @@ beforeAll(async () => {
   );
   antes = await retrato();
 
-  await aplicarMigracoes(c, migracoes, {
+  expect(fim).toBeGreaterThan(corte);
+  await aplicarMigracoes(c, migracoes.slice(0, fim), {
     preparacoes: PREPARACOES_MIGRACAO_EMPRESA,
     ganchos: { aoPreparar: async (m, relato) => void (m.tag === TAG && relatos.push(relato)) },
   });
@@ -428,16 +433,35 @@ describe('migração 0036_fase4_financeiro (F4-B1 e F4-B1b)', () => {
   it('empresa nova e empresa existente terminam com a mesma estrutura, e as FKs dos ganchos nascem not valid', async () => {
     const nova = await estrutura(bancoNovo);
     const existente = await estrutura(banco);
-    expect(existente).toEqual(nova);
+    // A validação das FKs dos ganchos é a única diferença: a existente parou na 0037 (como a 0036 as deixa), e a nova
+    // passou pela preparação da 0038, que as valida (tabelas vazias).
+    const ehGancho = (conname: string) => FKS_GANCHOS_FINANCEIRO.some(([, fk]) => fk === conname);
+    // A 0038 também põe colunas NOT NULL no espelho parcelas_credito_pessoas; o PostgreSQL 18 registra o NOT NULL
+    // como restrição (contype 'n'), que a existente, parada na 0037, ainda não tem.
+    const daMigracao0038 = new Set([
+      'parcelas_credito_pessoas_juros_pagos_periodo_not_null',
+      'parcelas_credito_pessoas_multa_paga_not_null',
+    ]);
+    const semValidacaoDosGanchos = (e: Awaited<ReturnType<typeof estrutura>>) => ({
+      ...e,
+      restricoes: e.restricoes
+        .filter((r) => !daMigracao0038.has(r.conname))
+        .map((r) =>
+          ehGancho(r.conname) ? { ...r, valida: null, definicao: r.definicao.replace(/ NOT VALID$/, '') } : r,
+        ),
+    });
+    expect(semValidacaoDosGanchos(existente)).toEqual(semValidacaoDosGanchos(nova));
     expect(nova.seq).toEqual({ cache_size: 1 });
-    const fks = nova.restricoes.filter((r) => FKS_GANCHOS_FINANCEIRO.some(([, fk]) => fk === r.conname));
+    const fks = existente.restricoes.filter((r) => ehGancho(r.conname));
     expect(fks.map((f) => [f.conname, f.valida])).toEqual(
       FKS_GANCHOS_FINANCEIRO.map(([, fk]) => [fk, false]).sort((a, b) =>
         String(a[0]).localeCompare(String(b[0])),
       ),
     );
+    expect(nova.restricoes.filter((r) => ehGancho(r.conname)).every((r) => r.valida)).toBe(true);
     // Todas as outras restrições das tabelas valem desde já.
-    expect(nova.restricoes.filter((r) => !r.valida).length).toBe(FKS_GANCHOS_FINANCEIRO.length);
+    expect(existente.restricoes.filter((r) => !r.valida).length).toBe(FKS_GANCHOS_FINANCEIRO.length);
+    expect(nova.restricoes.filter((r) => !r.valida)).toEqual([]);
     const porTabela = (t: string) =>
       nova.triggers.filter((x) => x.tabela === t).map((x) => x.definicao.match(/TRIGGER (\w+)/)![1]);
     expect(porTabela('movimentos_conta_corrente')).toEqual([

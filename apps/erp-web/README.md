@@ -3196,6 +3196,68 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      lista e o Exportar CSV; com diferenças, sem o Exportar para quem não exporta ou não confere; o texto das 5.000
      primeiras; o `detalheOculto` e o aviso das lojas; sem "Configurações: Ver", sem o Conferir; a conferência andando
      com a barra e os dois botões desabilitados).
+155. **O limite de crédito na venda e o alerta do cliente acima do limite** (Fase 4, F4-B24; ERP 7.2 e 15.4; F4-Q11 =
+     D304; README da API › decisão 335).
+     - **Formulário da venda** (`FormularioVenda.tsx`): a aba Financeiro mostra o crédito do cliente que a prévia traz
+       (`credito-cliente`: disponível, limite, em aberto, reservado pelos caixas e o que esta venda põe no crédito; o em
+       aberto e o reservado só para quem tem "Contas a receber: Ver", D306: sem ela a API os manda nulos e a linha fica
+       com o disponível, o limite e o desta venda). O
+       Finalizar recusado pelo limite (`limite_credito_excedido`) mostra a recusa com o botão **"Vender assim mesmo"**
+       só para quem tem "Pessoas: Editar crédito" (o `podeLiberar` da API e o `pode` da sessão) e com a venda ainda em
+       rascunho; o clique refaz o Finalizar com `confirmarLimite: true`. Quem não pode vê a recusa sem o botão.
+     - **O alerta** (`AlertasVendas.tsx`): o `LIMITE_CREDITO_EXCEDIDO` ("Cliente acima do limite de crédito") aparece no
+       detalhe da venda e no bloco Crédito do Resumo financeiro da pessoa, com os links (`ligacoes-alerta`) para o
+       cadastro do cliente e as vendas da lista, sem o link da própria venda ou da própria pessoa da tela; a severidade
+       `info` em azul. Não tem "Ciente" (fecha sozinho quando o saldo volta para dentro do limite). No detalhe da venda
+       ele só vem para quem tem "Contas a receber: Ver" (a API não o manda sem ela), e as vendas dos links são só as das
+       lojas da sessão.
+     - **O ponto de descoberta: o painel "Clientes acima do limite de crédito" do Dashboard** (`Dashboard.tsx`,
+       `painel-acima-do-limite`): a "tela de Alertas" do plano é da Fase 5, e sem o painel o `aviso` da venda offline
+       acima do limite só seria visto por quem abrisse a venda ou o cadastro certo (o painel de alertas críticos não o
+       mostra). Com "Contas a receber: Ver" e algum alerta aberto, a tabela lista os clientes (o `aviso` primeiro, com a
+       marca "sem liberação", e o maior excedido), o quanto passou, o em aberto e o limite, e o link ao cadastro (o
+       Resumo financeiro, onde o alerta aparece com as vendas). Não segue o filtro de loja (o crédito é da pessoa em
+       todas as lojas, D306); a API anterior, sem o campo, só não mostra o painel.
+     Testes: `FormularioVenda.test.tsx` (sem a permissão, sem o botão; com ela, o clique manda `confirmarLimite`; o em
+     aberto só com "Contas a receber: Ver"), `ResumoFinanceiroPessoa.test.tsx` (o alerta aberto no bloco Crédito, o link
+     da venda, sem "Ciente" e sem o link da própria pessoa), `Vendas.test.tsx` (no detalhe da venda, o link do cliente e
+     só o das outras vendas, o `vendaAtualId`, sem "Ciente") e `Importacao.test.tsx` (o painel do Dashboard com os
+     clientes, a marca e os links; sem o campo, sem o painel).
+156. **O recebimento de crediário no caixa com aviso** (Fase 4, F4-B25; SYNC 9.25; PDV 16.13; F4-Q10 = D303, D314;
+     README da API › decisões 336 e 337).
+     - **Os alertas** (`AlertasVendas.tsx`): o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o caixa recebeu acima do que as
+       parcelas deviam na nuvem; o valor a mais virou crédito do cliente) e o `RECEBIMENTO_CREDIARIO_DIVERGENTE` (os
+       juros ou o saldo que o caixa via diferentes dos da nuvem; as baixas seguiram o caixa) têm **"Ciente"** (com
+       "Vendas: Cancelar", a rota dos alertas de vendas). Os links do alerta (`ligacoes-alerta`) mostram, além do
+       cliente, o **crédito do cliente** que o excedente gerou ("Crédito do cliente: R$ X") e o link **"Sessão de caixa"**
+       para a conferência da sessão em que o recebimento foi feito, só com "Fechamentos de caixa: Ver" (a rota pede).
+       Não há tela de detalhe do recebimento no ERP: a sessão é o destino.
+     - **Onde aparecem**: no bloco Crédito do Resumo financeiro da pessoa, numa lista própria "Recebimentos de
+       crediário no caixa" (`credito.alertasRecebimento`; com ela o `FINANCEIRO_PENDENTE` do recebimento, sem
+       "Ciente": fecha quando o financeiro é gerado), e no painel novo **"Recebimentos de crediário com aviso"** do
+       Dashboard (`painel-recebimentos-crediario`, com "Contas a receber: Ver"): o a maior (`aviso`) primeiro, o valor a
+       mais, a data, a loja, o link ao cadastro do cliente (onde fica o "Ciente") e o link à sessão (a API só a manda
+       com "Fechamentos de caixa: Ver"). Segue o filtro de loja; a API anterior, sem o campo, só não mostra o painel. O
+       `FINANCEIRO_PENDENTE` do recebimento vai ao painel de alertas críticos, que já leva à sessão (`sessaoId`).
+     Testes: `ResumoFinanceiroPessoa.test.tsx` (o a maior com o crédito, a sessão e o "Ciente"; sem "Fechamentos de
+     caixa: Ver", sem o link da sessão), `Importacao.test.tsx` (o painel do Dashboard com o cliente, a sessão e o valor
+     a mais; sem o campo, sem o painel) e `AbaFinanceiro.test.tsx` (a fase `recebimentos` na contagem do conferir).
+
+157. **O crediário recebido em dinheiro no fechamento e o cancelamento do recebimento** (Fase 4, F4-B25b; PDV 20.4;
+     SYNC 9.25; README da API › decisões 338 e 339).
+     - **A conferência da sessão** (`FechamentosCaixa.tsx`, ERP 14.9): o quadro do cálculo do dinheiro ganha a linha
+       **"Recebimentos de crediário em dinheiro"** (+, o `calculoDinheiro.recebimentosCrediarioDinheiro` da API): o
+       dinheiro dos recebimentos feitos na sessão menos o dos cancelados nela (negativa na sessão em que se cancelou o
+       recebimento de outra). Sem a linha, o esperado da nuvem via o recebimento como sobra.
+     - **O relatório "Fechamento de caixa"** (`relatorios/FechamentoCaixa.tsx`, ERP 16.7): a coluna **"Crediário em
+       dinheiro"** depois da "Diferença entre formas", entre as colunas do esperado (some no fechamento cego, sem
+       "Fechamentos de caixa: Ver"), com o total na linha de totais; a exportação leva "Crediário recebido em dinheiro".
+     - **O alerta novo** `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` ("Recebimento de crediário cancelado para
+       conferir": cancelado com a sessão já fechada, o crédito do cliente já usado ou o cartão que a adquirente já pagou)
+       entra pela lista do shared (`ALERTAS_RECEBIMENTO_CREDIARIO`, `NOMES_ALERTA_VENDAS`) no bloco Crédito do Resumo
+       financeiro da pessoa e no painel "Recebimentos de crediário com aviso" do Dashboard, com o "Ciente", sem tela nova.
+     Testes: `FechamentoCaixa.test.tsx` (a coluna, a célula, o total e o cego sem ela) e, com o campo novo nos dados,
+     `ConferenciaCaixa.test.tsx` e `Vendas.test.tsx`.
 
 ## O que ainda não foi feito (Fase 0)
 

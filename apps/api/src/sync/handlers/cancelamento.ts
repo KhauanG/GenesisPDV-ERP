@@ -41,7 +41,8 @@
  *   `vale_id`); cada pagamento em vale (a forma vale com o `vale_id`, o critério da baixa) que baixou o vale ganha o `estorno_utilizacao` (`estornarValesDaVenda`, idempotente pelo pagamento: o
  *   `CANCELAMENTO_DUPLO` e o reenvio não devolvem duas vezes), menos o `transferido` (a baixa passa para a venda
  *   refeita); a utilização ainda pendente (vale desconhecido) não lança nada e o `VALE_DESCONHECIDO` dela fecha. A forma
- *   B libera as reservas de vale ativas da venda (`liberarReservasDaVenda`);
+ *   B libera as reservas de vale ativas da venda (`liberarReservasDaVenda`) e, desde o F4-B23b, as de crédito
+ *   (`liberarReservasCreditoDaVenda`, a pessoa travada antes da reserva);
  * - venda já cancelada pelo caixa (outro evento do mesmo cancelamento): as mesmas colunas e os mesmos movimentos →
  *   `ja_existia`, sem estornar de novo (a segunda barreira é `uq_movimentos_estoque_estorno`); outro cancelamento →
  *   `AGREGADO_DIVERGENTE`;
@@ -89,6 +90,7 @@ import {
   resumoEstornoDaVenda,
 } from '../../financeiro/integracao/aplicar-estornos.js';
 import { ErroRegraEvento } from '../erros.js';
+import { liberarReservasCreditoDaVenda } from '../online/credito-online.js';
 import { registrarStatusPdv } from '../status-pdv.js';
 import { COLUNAS_CANCELAMENTO, gravarMovimentos, valoresMovimento } from './caixa.js';
 import {
@@ -938,6 +940,12 @@ async function aplicarEmAndamento(
     v.id,
     p.pagamentos_venda.map((pg) => pg.id),
   );
+  // F4-B23b (SYNC 10.1, 14.1): também as de crédito, com as pessoas travadas antes das reservas.
+  const reservasCreditoLiberadas = await liberarReservasCreditoDaVenda(
+    tx,
+    v.id,
+    p.pagamentos_venda.map((pg) => pg.id),
+  );
   // Sem estoque, custo nem financeiro (SYNC 9.9 B, 10.1): o documento como veio, para o relatório de canceladas.
   await gravarLinhasVenda(tx, linhas);
   // Como no `venda.finalizada`: o número acima da margem do caixa, renumerado, não entra em `numeracoes` (decisão 212).
@@ -960,6 +968,7 @@ async function aplicarEmAndamento(
       motivo_cancelamento: v.motivo_cancelamento,
       liberacoes: p.liberacoes,
       ...(reservasLiberadas ? { reservas_vale_liberadas: reservasLiberadas } : {}),
+      ...(reservasCreditoLiberadas ? { reservas_credito_liberadas: reservasCreditoLiberadas } : {}),
       ...resultadoRenumeracao(renumeracao),
     },
   });
@@ -969,6 +978,7 @@ async function aplicarEmAndamento(
     venda_id: minusculo(v.id),
     em_andamento: true,
     ...(reservasLiberadas ? { reservas_vale_liberadas: reservasLiberadas } : {}),
+    ...(reservasCreditoLiberadas ? { reservas_credito_liberadas: reservasCreditoLiberadas } : {}),
     ...resultadoRenumeracao(renumeracao),
     ...(alertas.length ? { alertas } : {}),
   };

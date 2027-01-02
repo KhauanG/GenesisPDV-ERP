@@ -46,6 +46,7 @@ import type {
 } from './contratos.js';
 import { versoesSchemaAceitas } from './eventos.js';
 import { dentroDaMargem } from './numeracao.js';
+import { estenderReservasCreditoEmUso } from './online/credito-online.js';
 import { estenderReservasEmUso } from './online/vales-online.js';
 import { alertarDesvioRelogio, resolverAlertaDesvioRelogio } from './relogio.js';
 import { fecharSessoesDoTerminal, sessaoAbertaDoTerminal } from './sessoes-caixa.js';
@@ -194,6 +195,11 @@ export class HeartbeatSync {
     // como o `PUT …/em-uso`. À parte da transação acima, que trava a linha do terminal: aqui o vale vem antes da reserva.
     if (terminal.hardwareConfere && terminal.status === 'ativo' && hb.reservas_vale_em_uso.length) {
       await estenderReservasEmUso(this.tenancy, terminal, hb.reservas_vale_em_uso);
+    }
+    // F4-B23b (SYNC 14.1, 21.1): o mesmo para as reservas de crédito dos pagamentos a prazo, noutra transação à parte
+    // (a pessoa antes da reserva); o caixa instalado não manda o campo.
+    if (terminal.hardwareConfere && terminal.status === 'ativo' && hb.reservas_credito_em_uso.length) {
+      await estenderReservasCreditoEmUso(this.tenancy, terminal, hb.reservas_credito_em_uso);
     }
 
     if (revogado) {

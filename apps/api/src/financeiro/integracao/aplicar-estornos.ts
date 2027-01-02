@@ -60,6 +60,7 @@ import {
   type PagamentoDoEstorno,
   type PendenciaEstorno,
 } from './estornos.js';
+import { lerPlanoCreditos } from './recebimento-crediario.js';
 import type { ContaCorrenteDoFinanceiro, PlanoDoFinanceiro } from './venda.js';
 
 const minusculo = (v: string) => v.toLowerCase();
@@ -367,14 +368,46 @@ export async function planejarEstornoDaVenda(
     situacao: string;
     valor: string;
     pagamento_venda_id: string | null;
+    pessoa_id: string | null;
     baixas: string[] | null;
+    baixas_caixa: string[] | null;
+    baixas_caixa_fechadas: {
+      id: string;
+      recebimento_id: string;
+      valor_pago: string;
+      conta_corrente_id: string | null;
+      forma_pagamento_id: string | null;
+    }[];
   }>(sql`
     select c.id, c.codigo, c.origem, c.origem_item, c.tipo, c.conta_corrente_prevista_id,
+           coalesce(al.pessoa_id, c.pessoa_id) as pessoa_id,
            p.id as parcela_id, p.situacao, p.valor::text as valor, p.pagamento_venda_id,
            array(select b.id::text from baixas_financeiras b
                   where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada
-                  order by b.id) as baixas
+                  order by b.id) as baixas,
+           array(select b.id::text from baixas_financeiras b
+                  where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada
+                    and b.origem = 'crediario_caixa'
+                  order by b.id) as baixas_caixa,
+           -- O portão do F4-B29 (D315): as do caixa com a sessão do recebimento fechada, pelo marcador da aplicação.
+           coalesce((
+             select jsonb_agg(jsonb_build_object(
+                      'id', b.id, 'recebimento_id', rc.id, 'valor_pago', b.valor_pago::text,
+                      'conta_corrente_id', b.conta_corrente_id, 'forma_pagamento_id', b.forma_pagamento_id)
+                    order by b.id)
+               from baixas_financeiras b
+               join lateral (
+                 select a.registro_id from auditoria a
+                  where a.entidade = 'recebimentos_crediario' and a.acao in ('criar', 'editar')
+                    and jsonb_typeof(a.depois -> 'financeiro' -> 'baixas') = 'array'
+                    and (a.depois -> 'financeiro' -> 'baixas') ? (b.id::text)
+                  limit 1) ra on true
+               join recebimentos_crediario rc on rc.id = ra.registro_id
+               join sessoes_caixa sc on sc.id = rc.sessao_caixa_id and sc.status = 'fechada'
+              where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada
+                and b.origem = 'crediario_caixa'), '[]'::jsonb) as baixas_caixa_fechadas
       from contas_financeiras c join parcelas_financeiras p on p.conta_id = c.id and p.excluido_em is null
+      left join pessoas_aliases al on al.alias_id = c.pessoa_id and al.excluido_em is null
      where c.excluido_em is null
        and ((c.origem = 'baixa_interna' and c.origem_id = ${id})
          or (c.origem = 'venda' and c.id in (
@@ -394,6 +427,7 @@ export async function planejarEstornoDaVenda(
         tipo: r.tipo,
         pagamentoVendaId: null,
         contaCorrentePrevistaId: r.conta_corrente_prevista_id,
+        pessoaId: r.pessoa_id,
         parcelas: [],
       };
       contasPorId.set(r.id, k);
@@ -404,6 +438,14 @@ export async function planejarEstornoDaVenda(
       situacao: r.situacao,
       valor: r.valor,
       baixasValidas: r.baixas ?? [],
+      baixasDoCaixa: r.baixas_caixa ?? [],
+      baixasDoCaixaFechadas: (r.baixas_caixa_fechadas ?? []).map((b) => ({
+        id: b.id,
+        recebimentoId: b.recebimento_id,
+        valorPago: b.valor_pago,
+        contaCorrenteId: b.conta_corrente_id,
+        formaPagamentoId: b.forma_pagamento_id,
+      })),
     });
   }
 
@@ -454,6 +496,7 @@ export async function planejarEstornoDaVenda(
       caixaLoja: await lerCaixaLoja(tx, v.loja_id),
       planoDevolucoes: await lerPlanoDevolucoes(tx),
       planoGorjetas: await lerPlanoGorjetas(tx),
+      planoCreditos: await lerPlanoCreditos(tx),
       pagamentosTransferidos,
       erp,
       devolucao,

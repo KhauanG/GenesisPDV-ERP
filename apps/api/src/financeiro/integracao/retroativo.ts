@@ -9,8 +9,11 @@
  *   original e, logo depois, na mesma transação, o estorno), a consolidação das sessões fechadas, as aberturas, os
  *   reforços e as sangrias, os cancelamentos de novo (o da venda quitada **por sessão** só estorna depois de a sessão
  *   consolidar), as devoluções pelo ERP (o dinheiro devolvido e o a prazo abatido), as trocas em dinheiro no caixa, os
- *   resgates de vale em dinheiro e as conferências (a revisão atual da quebra/sobra). As notas de entrada e os
- *   recebimentos de antes **não** entram (F4-Q7).
+ *   resgates de vale em dinheiro e as conferências (a revisão atual da quebra/sobra). Os recebimentos de crediário no
+ *   caixa (F4-B25) vêm logo depois das vendas, que geram as parcelas que eles baixam, pelo mesmo
+ *   `aplicarFinanceiroDoRecebimento` do push, marcado na auditoria do recebimento (`editar`); o cancelado (F4-B25b) pelo
+ *   `cancelarFinanceiroDoRecebimento`, que desfaz o que ele gerou antes (decisão 338). As notas de entrada e os
+ *   recebimentos de mercadoria de antes **não** entram (F4-Q7).
  * - **Idempotente**: cada gerador reconhece o que já existe pela chave de origem do núcleo (a conta, o movimento, a
  *   baixa), lê o estado de agora e grava só o que falta: rodar duas vezes não grava nada na segunda. A exceção é o a
  *   prazo abatido pela devolução do ERP (o abatimento não tem chave de origem): o retroativo abate só o que falta (o
@@ -26,6 +29,9 @@
  *   que chega no meio espera o lote e nunca duplica. O crédito das pessoas é refeito uma vez no fim de cada lote
  *   (`creditoAdiado`, como a importação das contas em aberto). O tempo de cada lote com a trava fica no resultado
  *   (`MedidorTravaVersao`).
+ * - **A reserva de crédito** do caixa online (F4-B23b; README da API › decisão 334): a venda com o financeiro gerado
+ *   consome a reserva `ativa` ou `expirada` dos pagamentos dela (a que o push manteve com o financeiro pendente), com a
+ *   pessoa travada antes da reserva; a venda sem reserva não grava nada.
  * - **A chave** `financeiro.integracao_ligada` tem de estar ligada (e não desliga mais, F4-B15b): desligada, nada.
  *
  * O modo **conferir** (F4-B19b, `conferirFinanceiro`; README da API › decisão 328) reusa as mesmas listas de documentos
@@ -54,6 +60,7 @@ import { diaNaLoja } from '../../comum/fuso.js';
 import { lerConfiguracao } from '../../configuracoes/valores.js';
 import { erroDoDriver } from '../../database/erro-postgres.js';
 import { MedidorTravaVersao } from '../../sync/aplicacao.js';
+import { consumirReservasCreditoDaVenda } from '../../sync/online/credito-online.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import { cortar } from '../comum.js';
 import { recalcularCreditoPessoas } from '../credito-pessoas.js';
@@ -103,6 +110,11 @@ import {
   type MovimentoBruto,
 } from './comparacao.js';
 import { TIPOS_MOVIMENTO_CAIXA_FINANCEIRO } from './movimentos-caixa.js';
+import {
+  aplicarFinanceiroDoRecebimento,
+  cancelarFinanceiroDoRecebimento,
+  type ResultadoCancelamentoRecebimento,
+} from './recebimento-crediario.js';
 import type { ContaCorrenteDoFinanceiro } from './venda.js';
 
 /** Documentos por lote (cada lote numa transação com a 7300001). */
@@ -165,6 +177,12 @@ export function consultaDaFase(
         select v.id, v.status from vendas v
          where v.finalizada_em is not null and v.dia_operacional is not null and v.excluido_em is null
            and v.status in ('finalizada', 'cancelada') ${pagina(sql`v.id`)}`;
+    case 'recebimentos':
+      // F4-B25: os recebimentos de crediário do caixa; F4-B25b: também os cancelados, para desfazer o financeiro que
+      // saiu antes do cancelamento (ou fechar a pendência do que não chegou a gerar).
+      return sql`
+        select r.id, r.cancelado from recebimentos_crediario r
+         where r.excluido_em is null ${pagina(sql`r.id`)}`;
     case 'sessoes':
       return sql`
         select s.id from sessoes_caixa s
@@ -261,6 +279,15 @@ function daSaida(r: ResultadoSaidaDeDevolucao): Aplicado {
   return { situacao: r.criado ? 'gerado' : 'em_dia', fechou: r.pendenteFechado };
 }
 
+/** O cancelamento do recebimento (F4-B25b): o desfeito agora conta como gerado; o já desfeito, em dia. */
+function doCancelamento(r: ResultadoCancelamentoRecebimento): Aplicado {
+  if (r.situacao === 'desligada') return { situacao: 'sem_financeiro', fechou: false };
+  if (r.situacao === 'nada') return { situacao: 'sem_financeiro', fechou: r.pendenteFechado };
+  if (r.situacao === 'em_dia') return { situacao: 'em_dia', fechou: false };
+  if (r.situacao === 'pendente') return { situacao: 'pendente', fechou: false };
+  return { situacao: 'gerado', fechou: r.pendenteFechado };
+}
+
 const PESO: Record<Situacao, number> = { sem_financeiro: 0, em_dia: 1, gerado: 2, pendente: 3 };
 
 /** Dois passos do mesmo documento (a venda e o estorno dela): o mais forte vale (a pendência, depois o gerado). */
@@ -283,20 +310,34 @@ async function aplicarDocumento(
   const { origem, creditoAdiado } = ctx;
   switch (fase) {
     case 'vendas': {
-      const venda = daVenda(
-        await aplicarFinanceiroDaVenda(tx, d.id, {
-          canal: 'retroativo',
-          origem,
-          alertar: true,
-          creditoAdiado,
-        }),
-      );
+      const gerado = await aplicarFinanceiroDaVenda(tx, d.id, {
+        canal: 'retroativo',
+        origem,
+        alertar: true,
+        creditoAdiado,
+      });
+      // F4-B23b (decisão 334): a venda do caixa que chegou com o financeiro pendente manteve a reserva de crédito dos
+      // pagamentos (sem conta, o saldo aberto não a tinha); com a conta gerada, a reserva é consumida, como no push.
+      if (gerado.situacao === 'gerado') await consumirReservasCreditoDaVenda(tx, d.id);
+      const venda = daVenda(gerado);
       // A venda de antes da integração cancelada depois: o original e o estorno juntos, nesta ordem.
       if (d.status !== 'cancelada') return venda;
       return juntar(
         venda,
         doEstorno(await aplicarEstornoDaVenda(tx, d.id, { canal: 'retroativo', origem, creditoAdiado })),
       );
+    }
+    case 'recebimentos': {
+      const opcoes = { canal: 'retroativo' as const, origem, alertar: true, creditoAdiado };
+      // F4-B25b (decisão 338): o cancelado desfaz o que o recebimento gerou antes (as baixas estornadas, as contas
+      // canceladas; o que não dá fica no alerta para conferir); o que nunca gerou só fecha a pendência.
+      if (d.cancelado) return doCancelamento(await cancelarFinanceiroDoRecebimento(tx, d.id, opcoes));
+      const r = await aplicarFinanceiroDoRecebimento(tx, d.id, opcoes);
+      if (r.situacao === 'desligada' || r.situacao === 'nada')
+        return { situacao: 'sem_financeiro', fechou: false };
+      if (r.situacao === 'em_dia') return { situacao: 'em_dia', fechou: false };
+      if (r.situacao === 'pendente') return { situacao: 'pendente', fechou: false };
+      return { situacao: 'gerado', fechou: r.pendenteFechado };
     }
     case 'sessoes': {
       const r = await aplicarFinanceiroDaSessao(tx, d.id, { origem });
@@ -771,6 +812,11 @@ export async function conferirFinanceiro(opcoes: OpcoesConferir): Promise<Result
 
     const planejar = async (fase: FaseRetroativoFinanceiro, d: Linha): Promise<void> => {
       switch (fase) {
+        // F4-B25: as baixas do recebimento dependem do saldo da parcela na hora em que chegou (o excedente), que o
+        // conferir não refaz; e a comparação (`comparacao.ts`) já ignora as contas `recebimento_crediario` e
+        // `credito_cliente` e as baixas `crediario_caixa` (fora das origens dos documentos).
+        case 'recebimentos':
+          return;
         case 'vendas': {
           const { lido, resultado } = await planejarFinanceiroDaVenda(db, d.id, {
             canal: 'retroativo',

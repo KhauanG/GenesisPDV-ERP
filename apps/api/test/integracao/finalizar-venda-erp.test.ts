@@ -6,7 +6,8 @@
  * desligada e os vencimentos da tela gravados como vieram); a relevância `compra` do cliente em cada loja da venda; o
  * segundo clique e dois Finalizar ao mesmo tempo (um lançamento só); o estoque negativo com `vendas.valida_estoque`
  * ligada (422 com a lista) e desligada (finaliza e abre o alerta); cada forma recusada, o vendedor e o frete
- * obrigatórios, o cliente da forma a prazo e o limite de crédito que só avisa; o cancelamento da venda do ERP devolve tudo
+ * obrigatórios, o cliente da forma a prazo e o limite de crédito (F4-B24: recusa acima do disponível e com o cliente
+ * bloqueado, passa com a confirmação de quem tem `pessoas.editar_credito`; o resto em `limite-credito.test.ts`); o cancelamento da venda do ERP devolve tudo
  * (`CANC_VENDA_ERP`, os lotes, o combo, a ficha e o complemento) e pede a forma de devolução só do recebido (o que ficou a
  * prazo não se devolve, e a venda só a prazo não pede forma nem emite vale); uma venda do caixa 0 gravada com mais linhas
  * e finalizada com menos (só as vivas no estoque, nos pagamentos, nas parcelas, na listagem por forma e no estorno),
@@ -362,7 +363,7 @@ afterAll(async () => {
 describe('Finalizar: estoque, custo, comissão, pagamentos e o segundo clique', () => {
   let vendaId = '';
 
-  it('combo com alternativa, ficha, complemento, lote escolhido e FEFO; parcelas; o limite só avisa', async () => {
+  it('combo com alternativa, ficha, complemento, lote escolhido e FEFO; parcelas; o limite com a confirmação', async () => {
     const r = await finalizarOk({
       clienteId: cliente,
       vendedorId: vendedor,
@@ -382,11 +383,14 @@ describe('Finalizar: estoque, custo, comissão, pagamentos e o segundo clique', 
         { formaPagamentoId: dinheiro, valor: '68.00' },
         { formaPagamentoId: caderneta, valor: '100.00', parcelas: 2 },
       ],
+      // F4-B24: 100,00 a prazo passa do disponível (50,00); o admin (Master) finaliza com a confirmação.
+      confirmarLimite: true,
     });
     vendaId = r.id;
     expect(r).toMatchObject({ status: 'finalizada', total: '168.00', jaFinalizada: false, numeroCaixa: 0 });
-    // O valor a prazo (100,00) passa do limite do cliente (50,00): só avisa (D246, até a Fase 4).
+    // O valor a prazo (100,00) passa do disponível do cliente (50,00): passou com a confirmação, e o aviso registra.
     expect(r.avisos).toEqual([{ codigo: 'limite_credito', mensagem: expect.stringContaining('R$ 50,00') }]);
+    expect(r.avisos[0]!.mensagem).toContain('finalizada com a sua confirmação');
     const [v] = await consultar<{
       dia: string;
       finalizada_em: Date | null;
@@ -502,6 +506,23 @@ describe('Finalizar: estoque, custo, comissão, pagamentos e o segundo clique', 
       dia_operacional: v!.dia,
       avisos: ['limite_credito'],
       relevancia_compra: 'criada',
+    });
+    // F4-B24: a passagem acima do limite tem a auditoria própria (`liberacao`), com o crédito de antes da venda.
+    const [lib] = await consultar<{ localizacao: string; depois: Record<string, unknown> }>(
+      emp.nomeBanco,
+      "select localizacao, depois from auditoria where entidade = 'vendas' and acao = 'liberacao' and registro_id = $1",
+      [vendaId],
+    );
+    expect(lib).toMatchObject({
+      localizacao: 'Vendas › Venda › Vender assim mesmo',
+      depois: {
+        acao: 'limite_credito',
+        pessoa_id: cliente,
+        motivo: 'limite',
+        limite: '50.00',
+        disponivel: '50.00',
+        a_prazo: '100.00',
+      },
     });
     const det = await amb.http().get(`/api/vendas/${vendaId}`).set(bearer(admin));
     expect(det.status).toBe(200);
@@ -691,19 +712,45 @@ describe('Finalizar: as recusas e o aviso', () => {
     }
   });
 
-  it('o limite de crédito só avisa: o cliente bloqueado avisa; dentro do limite, nenhum aviso', async () => {
+  it('o limite de crédito (F4-B24): o cliente bloqueado e o valor acima do disponível recusam; a confirmação passa', async () => {
     const aPrazo = (clienteId: string, valor: string) => ({
       clienteId,
       itens: [{ produtoId: p.refri, quantidade: String(Number(valor) / 4) }],
       pagamentos: [{ formaPagamentoId: caderneta, valor }],
     });
-    const bloqueado = await finalizarOk(aPrazo(clienteBloqueado, '4.00'));
-    expect(bloqueado.status).toBe('finalizada');
-    expect(bloqueado.avisos).toEqual([
+    // O bloqueio do cadastro recusa mesmo dentro do limite (ERP 7.2: o bloqueio impede a venda a prazo).
+    const bloqueado = await recusa(aPrazo(clienteBloqueado, '4.00'));
+    expect(bloqueado.mensagem).toContain('bloqueado para o crédito');
+    expect(bloqueado.detalhes).toMatchObject({
+      codigo: 'limite_credito_excedido',
+      podeLiberar: true,
+      credito: { motivo: 'manual', limite: '1000.00', aPrazo: '4.00' },
+    });
+    const acima = await recusa(aPrazo(cliente, '52.00'));
+    expect(acima.detalhes).toMatchObject({
+      codigo: 'limite_credito_excedido',
+      credito: {
+        motivo: 'limite',
+        limite: '50.00',
+        saldoAberto: '0.00',
+        disponivel: '50.00',
+        aPrazo: '52.00',
+      },
+    });
+    const confirmado = await finalizarOk({ ...aPrazo(clienteBloqueado, '4.00'), confirmarLimite: true });
+    expect(confirmado.status).toBe('finalizada');
+    expect(confirmado.avisos).toEqual([
       { codigo: 'limite_credito', mensagem: expect.stringContaining('bloqueado para o crédito') },
     ]);
-    const dentro = await finalizarOk(aPrazo(cliente, '8.00'));
+    // Dentro do disponível: nenhum aviso, e a confirmação sobrando não audita liberação nenhuma.
+    const dentro = await finalizarOk({ ...aPrazo(cliente, '8.00'), confirmarLimite: true });
     expect(dentro.avisos).toEqual([]);
+    const lib = await consultar(
+      emp.nomeBanco,
+      "select 1 from auditoria where entidade = 'vendas' and acao = 'liberacao' and registro_id = $1",
+      [dentro.id],
+    );
+    expect(lib).toEqual([]);
   });
 });
 

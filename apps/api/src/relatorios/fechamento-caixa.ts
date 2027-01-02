@@ -19,6 +19,10 @@
  *   Fechamentos). Sem ela, esses campos saem nulos **já do SQL** (na tela e nos totais), as colunas saem do arquivo e
  *   ordenar por eles é 403. O digitado e a situação continuam: são o que o operador contou e o estado da conferência.
  *
+ * - **O recebimento de crediário em dinheiro (F4-B25b; decisão 338):** a coluna com o termo que entra no calculado da
+ *   gaveta (PDV 20.4; os recebimentos da sessão menos os cancelados nela, `recebimentosCrediarioDinheiro`), e o total.
+ *   Compõe o esperado, então segue o fechamento cego como ele (nulo sem `fechamentos_caixa.ver`).
+ *
  * Uma consulta (`sqlFechamentoCaixa`, a ordem estável) serve à exportação (o provedor da rota comum) e à tela, que lê a
  * página, o total, os totais e as sessões sem fechamento. Só leitura.
  */
@@ -41,7 +45,7 @@ import { naHoraDoFuso, type ColunaExportacao } from '../comum/exportacao.js';
 import type { ProvedorRelatorio } from '../tarefas/exportar-relatorio.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { intervaloDia } from '../vendas/consultas.js';
-import { DE_SESSOES_CAIXA } from '../vendas/sessoes-caixa-comum.js';
+import { DE_SESSOES_CAIXA, recebimentosCrediarioDinheiro } from '../vendas/sessoes-caixa-comum.js';
 import { condicoesLojas, garantirCaixaComUmaLoja, garantirLojasExistem } from './comum-vendas.js';
 
 /** Localização da auditoria da exportação. */
@@ -98,14 +102,15 @@ function condicoes(sessao: Sessao, f: FiltrosFechamentoCaixa): SQL[] {
 }
 
 /**
- * O `from` do relatório: o da tela de Fechamentos, mais quem fechou (`ua`) e a soma da diferença **absoluta** das
- * formas do fechamento (`ff`).
+ * O `from` do relatório: o da tela de Fechamentos, mais quem fechou (`ua`), a soma da diferença **absoluta** das
+ * formas do fechamento (`ff`) e o recebimento de crediário em dinheiro da sessão (`rc`, F4-B25b).
  */
 const DE = sql`${DE_SESSOES_CAIXA}
   left join usuarios ua on ua.id = f.usuario_anterior_id
   left join lateral (
     select sum(abs(x.diferenca)) as formas
-      from fechamentos_caixa_formas x where x.fechamento_id = f.id and x.excluido_em is null) ff on true`;
+      from fechamentos_caixa_formas x where x.fechamento_id = f.id and x.excluido_em is null) ff on true
+  left join lateral (select ${recebimentosCrediarioDinheiro(sql`s.id`)} as dinheiro) rc on true`;
 
 /** Colunas da ordenação; o desempate é sempre o dia, a hora do fechamento e a sessão. */
 const ORDEM: Record<string, SQL> = {
@@ -148,6 +153,7 @@ export function sqlFechamentoCaixa(sessao: Sessao, f: FiltrosFechamentoCaixa, pa
            ${cego ? nulo : sql`f.total_calculado::text`} as calculado,
            ${cego ? nulo : sql`f.diferenca::text`} as diferenca,
            ${cego ? nulo : sql`(case when ff.formas > abs(f.diferenca) then ff.formas end)::numeric(15, 2)::text`} as diferenca_formas,
+           ${cego ? nulo : sql`rc.dinheiro::text`} as crediario_dinheiro,
            coalesce(cc.situacao, 'fechada') as situacao,
            ${cego ? nulo : sql`(case when cc.id is not null then coalesce(cf.conferido, 0) end)::numeric(15, 2)::text`} as conferido
       ${DE}
@@ -166,7 +172,8 @@ function sqlResumo(sessao: Sessao, f: FiltrosFechamentoCaixa): SQL {
            ${soma(sql`f.total_calculado`)} as calculado,
            ${soma(sql`abs(f.diferenca)`)} as diferenca_absoluta,
            ${soma(sql`ff.formas`)} as diferenca_formas,
-           ${soma(sql`f.diferenca`)} as saldo
+           ${soma(sql`f.diferenca`)} as saldo,
+           ${soma(sql`rc.dinheiro`)} as crediario_dinheiro
       ${DE}
      where ${sql.join(condicoes(sessao, f), sql` and `)}`;
 }
@@ -199,6 +206,7 @@ interface LinhaBanco {
   calculado: string | null;
   diferenca: string | null;
   diferenca_formas: string | null;
+  crediario_dinheiro: string | null;
   situacao: SituacaoFechamentoCaixa;
   conferido: string | null;
   [k: string]: unknown;
@@ -223,6 +231,7 @@ const linha = (r: LinhaBanco): LinhaFechamentoCaixa => ({
   valorDigitado: r.digitado,
   diferenca: r.diferenca,
   diferencaFormas: r.diferenca_formas,
+  recebimentosCrediarioDinheiro: r.crediario_dinheiro,
   situacao: r.situacao,
   valorConferido: r.conferido,
 });
@@ -252,6 +261,7 @@ export async function paginaFechamentoCaixa(
       diferencaAbsoluta: r.diferenca_absoluta as string | null,
       diferencaFormas: r.diferenca_formas as string | null,
       saldo: r.saldo as string | null,
+      recebimentosCrediarioDinheiro: r.crediario_dinheiro as string | null,
     },
     sessoesSemFechamento: Number(sem[0]!.n),
     verEsperado: !semEsperado(sessao),
@@ -281,6 +291,13 @@ const COLUNAS: readonly ColunaFechamento[] = [
     largura: 18,
   },
   { rotulo: 'Diferença entre formas', valor: (r) => numero(r.diferenca_formas), esperado: true },
+  // F4-B25b: o termo do crediário recebido em dinheiro no calculado da gaveta (sem o cancelado).
+  {
+    rotulo: 'Crediário recebido em dinheiro',
+    valor: (r) => numero(r.crediario_dinheiro),
+    esperado: true,
+    largura: 16,
+  },
   { rotulo: 'Conferência', valor: (r) => ROTULOS_SITUACAO_FECHAMENTO_CAIXA[r.situacao] ?? r.situacao },
   { rotulo: 'Valor conferido', valor: (r) => numero(r.conferido), esperado: true },
 ];

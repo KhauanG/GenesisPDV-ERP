@@ -45,6 +45,7 @@ import { ConsultasSync } from './sync/consultas.js';
 import { IdempotenciaOnline } from './sync/online/idempotencia.js';
 import { CRON_MANUTENCAO_ONLINE, ManutencaoOnline } from './sync/online/manutencao-online.js';
 import { OrcamentosOnline } from './sync/online/orcamentos-online.js';
+import { CreditoOnline } from './sync/online/credito-online.js';
 import { ValesOnline } from './sync/online/vales-online.js';
 import { VendasOnline } from './sync/online/vendas-online.js';
 import { RecuperarSync } from './sync/recuperar.js';
@@ -60,6 +61,7 @@ import {
   CobrancasRecorrentes,
   CRON_COBRANCAS_RECORRENTES,
 } from './financeiro/cobrancas-recorrentes.tarefa.js';
+import { CRON_CREDITO_ATRASO, CreditoAtraso } from './financeiro/credito-atraso.js';
 import { VerificacaoRazao } from './estoques/verificacao-razao.js';
 import { AlertaTransferencias, CRON_ALERTA_TRANSFERENCIAS } from './transferencias/alertas.js';
 import { PoolsEmpresas } from './tenancy/pools-empresas.js';
@@ -108,6 +110,8 @@ export interface Servicos {
   expiracaoRelevancia: ExpiracaoRelevancia;
   /** As contas das cobranças recorrentes indeterminadas, 3 meses à frente (F4-B10, decisão 317). */
   cobrancasRecorrentes: CobrancasRecorrentes;
+  /** O crédito de quem teve parcela a prazo vencendo, todo dia às 04:43 (F4-B22, decisão 332). */
+  creditoAtraso: CreditoAtraso;
   verificacaoRazao: VerificacaoRazao;
   alertaTransferencias: AlertaTransferencias;
   pull: PullSync;
@@ -129,6 +133,8 @@ export interface Servicos {
   manutencaoOnline: ManutencaoOnline;
   /** Consulta e reservas online do vale (F3-B45, decisão 271; SYNC 14.4). */
   valesOnline: ValesOnline;
+  /** Consulta e reserva online do crédito do cliente (F4-B23; SYNC 14.1). */
+  creditoOnline: CreditoOnline;
   /** Consulta e reserva online do orçamento (F3-B60, decisão 289; PDV 24.1). */
   orcamentosOnline: OrcamentosOnline;
   /** O estado da venda do caixa e a busca da venda para a troca (F3-B45, decisão 271). */
@@ -289,6 +295,13 @@ export function criarServicos(
     trabalhoPorEmpresas(FILAS.cobrancasRecorrentes, () => cobrancasRecorrentes.executar()),
   );
   fila.agendar(FILAS.cobrancasRecorrentes, CRON_COBRANCAS_RECORRENTES);
+  // F4-B22 (decisão 332): o saldo vencido de quem teve parcela a prazo vencendo desde o último cálculo, às 04:43.
+  const creditoAtraso = new CreditoAtraso(controle, resolvedor, tenancy);
+  fila.registrar(
+    FILAS.creditoAtraso,
+    trabalhoPorEmpresas(FILAS.creditoAtraso, () => creditoAtraso.executar()),
+  );
+  fila.agendar(FILAS.creditoAtraso, CRON_CREDITO_ATRASO);
   // Decisão 150: a tarefa `executando` de um processo que morreu vira `falhou` (interrompida) no início da instância
   // com trabalhador e a cada 2 min, pelo "último sinal" que o executor renova.
   const tarefasInterrompidas = new VarreduraTarefasInterrompidas(controle, resolvedor, tenancy, tarefas);
@@ -346,6 +359,7 @@ export function criarServicos(
     manutencaoTerminais,
     expiracaoRelevancia,
     cobrancasRecorrentes,
+    creditoAtraso,
     verificacaoRazao,
     alertaTransferencias,
     pull: new PullSync(tenancy),
@@ -363,6 +377,7 @@ export function criarServicos(
     idempotencia: new IdempotenciaOnline(tenancy),
     manutencaoOnline,
     valesOnline: new ValesOnline(tenancy, auditoria),
+    creditoOnline: new CreditoOnline(tenancy),
     orcamentosOnline: new OrcamentosOnline(tenancy),
     vendasOnline: new VendasOnline(tenancy, auditoria),
     arquivosSync: new ArquivosSync({ tenancy, armazenamento }),

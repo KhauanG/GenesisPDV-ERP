@@ -9,11 +9,13 @@
 export const TAREFA_REPROCESSAR_FINANCEIRO = 'reprocessar_financeiro';
 
 /**
- * As fases, na ordem em que o retroativo percorre: cada venda antes da consolidação da sessão dela, a sessão antes do
- * estorno da venda quitada cancelada (que estorna a conta da sessão), e a conferência por último.
+ * As fases, na ordem em que o retroativo percorre: cada venda antes da consolidação da sessão dela, os recebimentos de
+ * crediário no caixa depois das vendas (a baixa precisa da parcela a prazo da venda; F4-B25), a sessão antes do estorno
+ * da venda quitada cancelada (que estorna a conta da sessão), e a conferência por último.
  */
 export const FASES_RETROATIVO_FINANCEIRO = [
   'vendas',
+  'recebimentos',
   'sessoes',
   'movimentos',
   'cancelamentos',
@@ -26,6 +28,7 @@ export type FaseRetroativoFinanceiro = (typeof FASES_RETROATIVO_FINANCEIRO)[numb
 
 export const ROTULOS_FASE_RETROATIVO: Readonly<Record<FaseRetroativoFinanceiro, string>> = {
   vendas: 'Vendas (caixa e ERP)',
+  recebimentos: 'Recebimentos de crediário no caixa',
   sessoes: 'Consolidação das sessões de caixa',
   movimentos: 'Aberturas, reforços e sangrias',
   cancelamentos: 'Cancelamentos de venda',

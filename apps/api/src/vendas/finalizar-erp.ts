@@ -6,6 +6,7 @@ import {
   parcelasMensaisVenda,
   type AvisoFinalizarVenda,
   type ComponenteFichaCalculo,
+  type CreditoVendaErp,
   type FaltaEstoqueFinalizar,
   type FinalizarVenda,
 } from '@genesis/shared';
@@ -18,6 +19,12 @@ import { parcelasVenda } from '../database/empresa/schema/index.js';
 import { compensarDefinir } from '../estoques/compensacao.js';
 import { lancarDocumento, lerCadastrosEstoque, type MovimentoDoDocumento } from '../estoques/movimentos.js';
 import { aplicarFinanceiroDaVenda, resumoFinanceiroDaVenda } from '../financeiro/integracao/aplicar.js';
+import {
+  alertarLimiteCreditoExcedido,
+  creditoParaVenda,
+  creditoVisivel,
+  textoLimiteCredito,
+} from '../financeiro/integracao/limite-credito.js';
 import { gravarAlerta } from '../sync/handlers/comum.js';
 import { ALERTA_ESTOQUE_NEGATIVO, relevanciaCompraNaLoja } from '../sync/handlers/vendas.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
@@ -56,6 +63,13 @@ import {
  *   ERP não dá troco); o vendedor com `pdv.forca_escolha_vendedor`; a modalidade do frete com `vendas.exige_tipo_frete`;
  *   o cliente na forma que exige a pessoa (crediário, a prazo). As formas fora da venda do ERP (vale, baixa interna e a
  *   cobrança integrada, D246) o rascunho já recusa;
+ * - **o limite de crédito** (F4-B24; F4-Q11 = D304; ERP 7.2; README da API › decisão 335): com pagamento nas formas de
+ *   crédito (a prazo, crédito de funcionário, boleto), a linha do cliente travada (`for no key update`, depois da
+ *   7300001: a ordem do push e da reserva online) e o crédito da consulta do caixa (o limite efetivo, o saldo em aberto
+ *   de todas as lojas, as reservas vivas dos caixas). O cliente bloqueado (no cadastro ou pelo atraso) ou o valor acima
+ *   do disponível **recusa** com 422 `limite_credito_excedido` (com o crédito e o `podeLiberar`); quem tem
+ *   `pessoas.editar_credito` finaliza com `confirmarLimite: true`, a passagem fica na auditoria (`liberacao`) e, se o
+ *   saldo passar do limite, no alerta `LIMITE_CREDITO_EXCEDIDO` (`info`, com a venda);
  * - **o estoque** (D109 = F3-Q39 (A)): as saídas do estoque da loja como `VENDA_ERP` (o item e o complemento com saldo
  *   próprio), `BAIXA_INSUMO` (a ficha técnica do Produzido, do item e do complemento) e os componentes do combo (cada um
  *   é uma linha da venda), pelo `montarMovimentos` do caixa com a origem do ERP (sem terminal e sem evento), na hora do
@@ -80,8 +94,8 @@ import {
  *   venda do ERP não chegaria ao balcão, e o caixa faria um cadastro rápido duplicado;
  * - **a auditoria** `efetivar`, com o resumo e o formulário (só registro: o detalhe devolve o `formularioRascunho` só
  *   no rascunho, que é quem a tela reabre para editar);
- * - **o aviso** do limite de crédito (só avisa até o F4-B24, D304, que passa a bloquear e a somar o que o cliente já
- *   deve nas contas a receber que o financeiro da venda gera desde o F4-B15b).
+ * - **o aviso** do limite de crédito, só na venda que passou com a confirmação (até o F4-B24 o limite só avisava,
+ *   D246).
  *
  * Só as linhas vivas (`excluido_em is null`) entram: o rascunho reaproveita a posição e deixa a linha que sobrou
  * excluída. A venda do ERP não grava a `vendas_status_pdv`: a projeção é por caixa, e nenhum caixa lê o caixa 0.
@@ -101,7 +115,6 @@ const CHAVES = [
   'vendas.exige_tipo_frete',
   'vendas.valida_estoque',
   'vendas.gera_datas_parcelamento',
-  'financeiro.limite_credito_padrao',
 ] as const;
 
 /** O item vivo como o banco o tem depois da gravação, com o que o estoque, o custo e a comissão leem. */
@@ -259,43 +272,66 @@ async function faltasDeEstoque(
 export const parcelasMensais = parcelasMensaisVenda;
 
 /**
- * O aviso do limite de crédito (D246; só avisa até o F4-B24, D304): o cliente bloqueado para o crédito, ou o valor a
- * prazo da venda acima do limite dele (`limite_compras`; nulo = `financeiro.limite_credito_padrao`; R$ 0,00 = sem
- * crediário).
+ * O que a venda lança no crédito do cliente: a soma dos pagamentos nas formas de crédito (F4-B24). A mesma condição de
+ * forma de crédito do `FORMA_DE_CREDITO` do `financeiro/credito-pessoas.ts` (o recálculo) e da cópia em SQL do
+ * `financeiro/integracao/limite-credito.ts` (o alerta): uma forma de crédito nova entra nas três.
  */
-export async function avisoLimiteCredito(
+export function valorDeCredito(r: Pick<Calculado, 'pagamentos'>): string {
+  return decTexto(
+    r.pagamentos
+      .filter(
+        (p) => p.forma.a_prazo === true || p.forma.credito_funcionario === true || p.forma.e_boleto === true,
+      )
+      .reduce((s, p) => s.plus(dec(p.valor)), dec(0)),
+    2,
+  );
+}
+
+/**
+ * O crédito do cliente da venda do ERP (F4-B24; F4-Q11 = D304): nulo sem cliente ou sem pagamento nas formas de crédito.
+ * O Finalizar trava a linha do cliente (`travar`); a prévia só lê.
+ */
+export async function creditoDaVendaErp(
   tx: DbEmpresa,
   clienteId: string | null,
   r: Pick<Calculado, 'pagamentos'>,
-  limitePadrao: string,
-  /** `previa`: o aviso da tela antes do Finalizar (F3-B58), sem o "a venda foi registrada". */
-  momento: 'finalizar' | 'previa' = 'finalizar',
-): Promise<AvisoFinalizarVenda | null> {
-  const aPrazo = r.pagamentos
-    .filter((p) => p.forma.a_prazo === true)
-    .reduce((s, p) => s.plus(dec(p.valor)), dec(0));
-  if (!clienteId || aPrazo.isZero()) return null;
-  const { rows } = await tx.execute<{ bloqueada: boolean; limite: string | null }>(sql`
-    select p.bloqueada_credito as bloqueada, p.limite_compras::text as limite from pessoas p where p.id = ${clienteId}`);
-  const c = rows[0];
-  if (!c) return null;
-  if (c.bloqueada)
-    return {
-      codigo: 'limite_credito',
-      mensagem:
-        momento === 'previa'
-          ? 'O cliente está bloqueado para o crédito: a venda a prazo pode ser finalizada, mas confira antes de entregar a mercadoria.'
-          : 'O cliente está bloqueado para o crédito: a venda a prazo foi registrada, confira antes de entregar a mercadoria.',
-    };
-  const limite = c.limite ?? limitePadrao;
-  if (aPrazo.lte(dec(limite))) return null;
+  travar: boolean,
+): Promise<CreditoVendaErp | null> {
+  const aPrazo = valorDeCredito(r);
+  if (!clienteId || dec(aPrazo).isZero()) return null;
+  return creditoParaVenda(tx, clienteId, aPrazo, { travar });
+}
+
+/**
+ * O aviso do limite de crédito (F4-B24): na prévia, o que o Finalizar vai fazer (recusar, ou pedir a confirmação de
+ * quem pode); depois do Finalizar com a confirmação, o registro da passagem. Nulo quando cabe.
+ */
+export function avisoLimiteCredito(
+  /** O crédito como a sessão o vê (`creditoVisivel`): sem `contas_receber.ver`, a frase não cita o saldo. */
+  credito: CreditoVendaErp | null,
+  momento: 'finalizar' | 'previa',
+  podeLiberar: boolean,
+): AvisoFinalizarVenda | null {
+  if (!credito?.motivo) return null;
+  const texto = textoLimiteCredito(credito);
   return {
     codigo: 'limite_credito',
-    mensagem: `O valor a prazo (${reais(decTexto(aPrazo, 2))}) passa do limite de crédito do cliente (${reais(limite)}). ${
-      momento === 'previa' ? 'A venda pode ser finalizada' : 'A venda foi registrada'
-    }; por enquanto o limite só avisa, sem somar o que ele já deve.`,
+    mensagem:
+      momento === 'finalizar'
+        ? `${texto}. A venda foi finalizada com a sua confirmação; confira antes de entregar a mercadoria.`
+        : podeLiberar
+          ? `${texto}. Para finalizar, confirme "Vender assim mesmo" (você pode alterar o crédito do cliente).`
+          : `${texto}. A venda não finaliza assim: mude a forma de pagamento ou peça a quem pode alterar o crédito do cliente.`,
   };
 }
+
+/** Quem passa do limite de crédito na venda do ERP: `pessoas.editar_credito` (o Master tem todas). */
+export const podeLiberarLimite = (sessao: Pick<SessaoErp, 'permissoes'>) =>
+  sessao.permissoes.has('pessoas.editar_credito');
+
+/** Quem vê o a receber do cliente (o saldo em aberto, o reservado, o atraso) no crédito da venda do ERP (D306). */
+export const veReceberDoCliente = (sessao: Pick<SessaoErp, 'permissoes'>) =>
+  sessao.permissoes.has('contas_receber.ver');
 
 /** `POST /vendas/:id/finalizar` (o topo do módulo). */
 export async function finalizarVendaErp(
@@ -340,6 +376,21 @@ export async function finalizarVendaErp(
         codigo: 'forma_exige_cliente',
         pagamento: exigePessoa.sequencia,
       },
+    );
+  // F4-B24 (F4-Q11 = D304): o limite de crédito bloqueia; quem tem `pessoas.editar_credito` passa com a confirmação.
+  const credito = await creditoDaVendaErp(tx, dados.clienteId, r, true);
+  const podeLiberar = podeLiberarLimite(sessao);
+  const limiteConfirmado = credito?.motivo != null;
+  // O 422 e o aviso com o crédito que a sessão pode ver (sem `contas_receber.ver`, sem o saldo e o atraso, D306).
+  const creditoDaSessao = credito && creditoVisivel(credito, veReceberDoCliente(sessao));
+  if (creditoDaSessao?.motivo && !(dados.confirmarLimite && podeLiberar))
+    throw regra(
+      `${textoLimiteCredito(creditoDaSessao)}. ${
+        podeLiberar
+          ? 'Para finalizar assim mesmo, confirme "Vender assim mesmo".'
+          : 'Mude a forma de pagamento ou peça a quem pode alterar o crédito do cliente.'
+      }`,
+      { codigo: 'limite_credito_excedido', credito: creditoDaSessao, podeLiberar },
     );
 
   // As linhas vivas como o banco as tem (a ficha técnica não é gravada no item: é calculada aqui, F3-B56).
@@ -589,14 +640,48 @@ export async function finalizarVendaErp(
     ? await relevanciaCompraNaLoja(tx, v.lojaId, dados.clienteId, agora.toISOString())
     : null;
 
+  // SYNC 14.3: o saldo acima do limite depois das contas desta venda (só com a confirmação) abre o alerta `info`.
+  const alertaLimite =
+    financeiro.situacao === 'gerado'
+      ? await alertarLimiteCreditoExcedido(tx, {
+          vendaId,
+          numeroExibicao: v.numeroExibicao,
+          lojaId: v.lojaId,
+          numeroCaixa: 0,
+          terminalId: null,
+          liberada: limiteConfirmado,
+        })
+      : false;
+
   const avisos: AvisoFinalizarVenda[] = [];
-  const aviso = await avisoLimiteCredito(
-    tx,
-    dados.clienteId,
-    r,
-    String(cfg.get('financeiro.limite_credito_padrao') ?? '0.00'),
-  );
+  const aviso = limiteConfirmado ? avisoLimiteCredito(creditoDaSessao, 'finalizar', true) : null;
   if (aviso) avisos.push(aviso);
+  if (credito && limiteConfirmado)
+    await ctx.auditoria.registrar(tx, ctx.origem, {
+      acao: 'liberacao',
+      entidade: 'vendas',
+      registroId: vendaId,
+      lojaId: v.lojaId,
+      localizacao: `${LOCALIZACAO_VENDAS} › Vender assim mesmo`,
+      descricao:
+        `Venda ${v.numeroExibicao} finalizada acima do limite de crédito: ${textoLimiteCredito(credito)}`.slice(
+          0,
+          500,
+        ),
+      antes: null,
+      depois: {
+        acao: 'limite_credito',
+        pessoa_id: credito.pessoaId,
+        motivo: credito.motivo,
+        limite: credito.limite,
+        saldo_aberto: credito.saldoAberto,
+        reservado: credito.reservado,
+        disponivel: credito.disponivel,
+        a_prazo: credito.aPrazo,
+        atraso: credito.atraso,
+        alerta: alertaLimite,
+      },
+    });
 
   await ctx.auditoria.registrar(tx, ctx.origem, {
     acao: 'efetivar',

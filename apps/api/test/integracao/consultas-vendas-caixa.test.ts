@@ -734,6 +734,7 @@ describe('turno aplicado pelas fixtures do C4', () => {
         sangrias: '0.00',
         estornosDinheiro: '40.00',
         devolucoes: '0.00',
+        recebimentosCrediarioDinheiro: '0.00',
         esperado: '225.00',
         sangriaFechamento: '223.50',
       });
@@ -1438,6 +1439,7 @@ describe('cálculo do dinheiro da nuvem = ApuracaoCaixa do PDV (vetor compartilh
       sangrias: e.sangrias,
       estornosDinheiro: e.estornos_dinheiro,
       devolucoes: e.devolucoes,
+      recebimentosCrediarioDinheiro: '0.00',
       esperado: e.dinheiro,
       sangriaFechamento: caso.sangria_fechamento,
     });

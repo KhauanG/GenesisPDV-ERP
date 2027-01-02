@@ -4,29 +4,36 @@ import {
   type AlertaVendasErp,
   type CienteAlertaEntrada,
 } from '@genesis/shared';
-import { Alert, Badge, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconAlertOctagon, IconAlertTriangle, IconCheck } from '@tabler/icons-react';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { segmento } from '../../api/caminho';
 import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
 import { formatarDataHora } from '../../util/formato';
+import { reais } from './comum';
 
 /**
  * Os alertas de vale e de troca no ERP (F3-B50; D231; README do ERP › decisão 121): a lista com o "Ciente" (de quem
  * pode cancelar venda, `vendas.cancelar`), usada no detalhe do vale, da venda e da troca e na tela de Vales (o
  * `VALE_DESCONHECIDO`). O "Ciente" pede o que foi conferido e fecha o alerta (a API audita); o já fechado mostra quem
  * fechou, quando e o que escreveu. O `FINANCEIRO_PENDENTE` (F4-B15b) não tem "Ciente": fecha sozinho quando o financeiro
- * da venda é gerado (o reprocessamento depois de corrigido o cadastro), e o fechado mostra "Resolvido".
+ * da venda é gerado (o reprocessamento depois de corrigido o cadastro), e o fechado mostra "Resolvido". O
+ * `LIMITE_CREDITO_EXCEDIDO` (F4-B24) também não: fecha quando o saldo do cliente volta para dentro do limite; mostra o
+ * link para o cliente e para as vendas que passaram do limite (a de agora fica sem link). Os do recebimento de
+ * crediário no caixa (F4-B25: o a maior e o divergente) têm "Ciente"; o a maior mostra o crédito do cliente gerado.
  */
 export function ListaAlertasVendas({
   alertas,
   base,
   invalidar,
   titulo,
+  vendaAtualId,
+  pessoaAtualId,
 }: {
   alertas: AlertaVendasErp[];
   /** `/vales` ou `/vendas`: a rota do "Ciente" (`<base>/alertas/:id/ciente`). */
@@ -34,6 +41,10 @@ export function ListaAlertasVendas({
   /** As consultas relidas depois do "Ciente" (o detalhe em que a lista aparece). */
   invalidar: QueryKey[];
   titulo?: string;
+  /** A venda do detalhe em que a lista aparece: fica sem link. */
+  vendaAtualId?: string;
+  /** A pessoa do cadastro em que a lista aparece: fica sem link. */
+  pessoaAtualId?: string;
 }) {
   const pode = usePode();
   const [cientando, setCientando] = useState<AlertaVendasErp | null>(null);
@@ -48,17 +59,19 @@ export function ListaAlertasVendas({
       {alertas.map((a) => {
         const aberto = a.resolvidoEm === null;
         const critico = a.severidade === 'critico';
+        const info = a.severidade === 'info';
         const temCiente = ALERTAS_CIENTE_VENDAS.includes(a.tipo);
+        const corAberto = critico ? 'red' : info ? 'blue' : 'yellow';
         return (
           <Alert
             key={a.id}
             p="xs"
-            color={!aberto ? 'gray' : critico ? 'red' : 'yellow'}
+            color={!aberto ? 'gray' : corAberto}
             icon={critico ? <IconAlertOctagon size={16} /> : <IconAlertTriangle size={16} />}
             title={
               <Group gap="xs">
                 <span>{a.titulo}</span>
-                <Badge size="xs" variant="light" color={!aberto ? 'gray' : critico ? 'red' : 'yellow'}>
+                <Badge size="xs" variant="light" color={!aberto ? 'gray' : corAberto}>
                   {NOMES_ALERTA_VENDAS[a.tipo] ?? a.tipo}
                 </Badge>
                 {!aberto && (
@@ -71,6 +84,7 @@ export function ListaAlertasVendas({
           >
             <Stack gap={4}>
               {a.mensagem && <Text size="sm">{a.mensagem}</Text>}
+              <LigacoesDoAlerta alerta={a} vendaAtualId={vendaAtualId} pessoaAtualId={pessoaAtualId} />
               <Text size="xs" c="dimmed">
                 {formatarDataHora(a.criadoEm)}
                 {a.lojaNome ? ` · ${a.lojaNome}` : ''}
@@ -102,6 +116,60 @@ export function ListaAlertasVendas({
       })}
       <ModalCiente alerta={cientando} base={base} invalidar={invalidar} aoFechar={() => setCientando(null)} />
     </Stack>
+  );
+}
+
+/**
+ * Os links do alerta (F4-B24): o cliente e as vendas citadas nele, menos a da tela em que a lista aparece; no do
+ * recebimento de crediário no caixa (F4-B25), o crédito do cliente que o excedente gerou e a sessão de caixa.
+ */
+function LigacoesDoAlerta({
+  alerta,
+  vendaAtualId,
+  pessoaAtualId,
+}: {
+  alerta: AlertaVendasErp;
+  vendaAtualId?: string;
+  pessoaAtualId?: string;
+}) {
+  const pode = usePode();
+  const pessoa = alerta.pessoa && alerta.pessoa.id !== pessoaAtualId ? alerta.pessoa : null;
+  const vendas = (alerta.vendas ?? []).filter((v) => v.id !== vendaAtualId);
+  // F4-B25: o recebimento de crediário no caixa leva à sessão em que foi feito (a rota pede `fechamentos_caixa.ver`).
+  const recebimento = alerta.recebimento ?? null;
+  const sessao =
+    recebimento?.sessaoCaixaId && pode('fechamentos_caixa.ver') ? recebimento.sessaoCaixaId : null;
+  const excedente =
+    recebimento?.excedente && Number(recebimento.excedente) > 0 ? recebimento.excedente : null;
+  if (!pessoa && vendas.length === 0 && !sessao && !excedente) return null;
+  return (
+    <Group gap="xs" data-testid="ligacoes-alerta">
+      {pessoa && (
+        <Anchor component={Link} to={`/pessoas/${segmento(pessoa.id)}`} size="sm">
+          Cliente {pessoa.nome ?? ''}
+        </Anchor>
+      )}
+      {excedente && (
+        <Text size="sm" c="dimmed">
+          Crédito do cliente: {reais(excedente)}
+        </Text>
+      )}
+      {sessao && (
+        <Anchor component={Link} to={`/financeiro/fechamentos-caixa/${segmento(sessao)}`} size="sm">
+          Sessão de caixa
+        </Anchor>
+      )}
+      {vendas.length > 0 && (
+        <Text size="sm" c="dimmed">
+          Vendas:
+        </Text>
+      )}
+      {vendas.map((v) => (
+        <Anchor key={v.id} component={Link} to={`/vendas/${segmento(v.id)}`} size="sm">
+          {v.numeroExibicao ?? 'venda'}
+        </Anchor>
+      ))}
+    </Group>
   );
 }
 

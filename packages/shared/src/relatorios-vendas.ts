@@ -907,8 +907,10 @@ export type ConsultaFechamentoCaixa = z.output<typeof consultaFechamentoCaixaSch
  * Um fechamento ou troca de turno (uma sessão com `fechamentos_caixa`). Valores em decimal (texto, 2 casas): `diferenca`
  * = digitado − calculado, **com sinal** (negativo = falta; a tela mostra o valor absoluto com a cor);
  * `diferencaFormas` = Σ |diferença| das formas, só quando passa da do total (−5 no dinheiro e +5 no PIX somam zero,
- * mas estão errados). **Fechamento cego (O3):** sem `fechamentos_caixa.ver`, o calculado, as diferenças e o conferido
- * vêm nulos (o conferido, com a situação, contaria o esperado).
+ * mas estão errados). `recebimentosCrediarioDinheiro` = o termo do crediário recebido em dinheiro no calculado da
+ * gaveta (PDV 20.4; os recebimentos da sessão menos os cancelados nela; F4-B25b). **Fechamento cego (O3):** sem
+ * `fechamentos_caixa.ver`, o calculado, as diferenças, o termo do crediário e o conferido vêm nulos (o conferido, com
+ * a situação, contaria o esperado).
  */
 export interface LinhaFechamentoCaixa {
   sessaoId: string;
@@ -935,6 +937,8 @@ export interface LinhaFechamentoCaixa {
   valorDigitado: string;
   diferenca: string | null;
   diferencaFormas: string | null;
+  /** Σ crediário recebido em dinheiro na sessão − o cancelado nela (F4-B25b); nulo sem `fechamentos_caixa.ver`. */
+  recebimentosCrediarioDinheiro: string | null;
   situacao: SituacaoFechamentoCaixa;
   /** Σ conferido pelo gerente (F3-B9); nulo sem conferência ou sem `fechamentos_caixa.ver`. */
   valorConferido: string | null;
@@ -953,6 +957,8 @@ export interface ResumoFechamentoCaixa {
   diferencaAbsoluta: string | null;
   diferencaFormas: string | null;
   saldo: string | null;
+  /** Σ do crediário recebido em dinheiro (F4-B25b); nulo sem `fechamentos_caixa.ver`. */
+  recebimentosCrediarioDinheiro: string | null;
 }
 
 export interface RespostaFechamentoCaixa {

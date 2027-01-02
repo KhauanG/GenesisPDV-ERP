@@ -68,6 +68,7 @@ import {
   usuarios,
 } from '../database/empresa/schema/index.js';
 import { ABERTAS } from '../financeiro/contas-listagem.js';
+import { fecharAlertaLimiteCredito } from '../financeiro/integracao/limite-credito.js';
 import { garantirMunicipio } from '../lojas/municipio.js';
 import { garantirLimiteHash, gerarHashPin } from '../seguranca/senhas.js';
 import { lojaVisivel } from '../vendas/consultas.js';
@@ -876,6 +877,8 @@ export async function atualizarPessoa(
   await gravarFilhas(tx, sessao, id, { categorias, enderecos, telefones, emails });
   // Categoria Funcionário, limite de crédito ou "Manter no PDV" mudam a relevância (MD 3.5.4).
   await recalcularRelevancia(tx, [id], manual === undefined ? {} : { manual: new Map([[id, manual]]) });
+  // F4-B24 (SYNC 14.3): o limite aumentado que cobre o saldo em aberto fecha o `LIMITE_CREDITO_EXCEDIDO` da pessoa.
+  if (antes.limiteCompras !== depois?.limiteCompras) await fecharAlertaLimiteCredito(tx, id);
   // A troca de "Manter no PDV" fica na auditoria (LGPD: decide se os dados pessoais descem aos caixas).
   await s.auditoria.registrar(tx, origem, {
     acao: 'editar',

@@ -51,6 +51,7 @@ import {
 } from '../relatorios/comum-vendas.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { lojaVisivel } from '../vendas/consultas.js';
+import { alertaLimiteCreditoAberto, alertasRecebimentoAbertos } from '../vendas/vales-erp.js';
 
 /** A loja de treino (alias `l`): `excluir` (o padrão) tira, `somente` deixa só ela, `incluir` não filtra. */
 function condicaoTreino(treino: FiltroTreino): SQL {
@@ -102,6 +103,11 @@ async function creditoDaPessoa(
   pessoaId: string,
   pessoa: { limite_compras: string | null; bloqueada_credito: boolean },
   treino: FiltroTreino,
+  /**
+   * As lojas da sessão (`null` = todas): o alerta do limite leva só as vendas delas (F4-B24), e os do recebimento no
+   * caixa são só os delas (F4-B25).
+   */
+  lojasSessao: readonly string[] | null,
 ): Promise<CreditoPessoa> {
   const { rows } = await db.execute<{ aberto: string; atrasado: string; maior_atraso: number }>(sql`
     select coalesce(sum(p.valor_liquido - p.valor_pago), 0)::numeric(15, 2)::text as aberto,
@@ -119,6 +125,9 @@ async function creditoDaPessoa(
   return {
     limite: decTexto(limite, 2),
     limiteProprio: pessoa.limite_compras !== null,
+    alertaLimite: await alertaLimiteCreditoAberto(db, pessoaId, lojasSessao),
+    // F4-B25: o recebimento no caixa a maior (o excedente no crédito do cliente), o divergente e o pendente.
+    alertasRecebimento: await alertasRecebimentoAbertos(db, pessoaId, lojasSessao),
     emAberto: decTexto(r.aberto, 2),
     disponivel: decTexto(limite.minus(dec(r.aberto)), 2),
     atrasado: decTexto(r.atrasado, 2),
@@ -317,7 +326,7 @@ export async function resumoFinanceiroPessoa(
   const lojas = lojasDaConsulta(sessao, treino);
   const verEntradas = pode('recebimentos.ver') || pode('notas_entrada.ver');
   const [credito, contasReceber, contasPagar, vendas, orcamentos, entradas] = await Promise.all([
-    pode('contas_receber.ver') ? creditoDaPessoa(db, pessoaId, pessoa, treino) : null,
+    pode('contas_receber.ver') ? creditoDaPessoa(db, pessoaId, pessoa, treino, sessao.lojas) : null,
     pode('contas_receber.ver') ? contasDaPessoa(db, pessoaId, 'receber', lojas) : null,
     pode('contas_pagar.ver') ? contasDaPessoa(db, pessoaId, 'pagar', lojas) : null,
     ultimasVendas(db, pessoaId, lojas),

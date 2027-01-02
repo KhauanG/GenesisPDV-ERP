@@ -30,6 +30,7 @@ const RESUMO: ResumoFinanceiroPessoa = {
     bloqueadaCredito: false,
     bloqueadoPorAtraso: true,
     diasBloqueioAtraso: 30,
+    alertaLimite: null,
   },
   contasReceber: {
     quantidade: 1,
@@ -151,6 +152,109 @@ describe('ResumoFinanceiroDaPessoa (F4-B12)', () => {
       '/vendas/orcamentos/o1',
     );
     expect(screen.queryByTestId('entradas-pessoa')).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('o LIMITE_CREDITO_EXCEDIDO aberto (F4-B24) no bloco Crédito, com o link das vendas e sem o da própria pessoa', async () => {
+    api(['pessoas.ver', 'contas_receber.ver'], {
+      ...RESUMO,
+      credito: {
+        ...RESUMO.credito!,
+        alertaLimite: {
+          id: 'al1',
+          tipo: 'LIMITE_CREDITO_EXCEDIDO',
+          severidade: 'aviso',
+          titulo: 'Cliente Cliente Teste acima do limite de crédito',
+          mensagem: 'O saldo em aberto (R$ 600,00) passou do limite de crédito (R$ 500,00) em R$ 100,00.',
+          lojaNome: 'Loja 1 - Centro',
+          criadoEm: '2027-01-02T12:00:00.000Z',
+          resolvidoEm: null,
+          resolvidoPorNome: null,
+          resolucao: null,
+          pessoa: { id: PESSOA, nome: 'Cliente Teste' },
+          vendas: [{ id: 'v9', numeroExibicao: 'L01-C02-000090' }],
+        },
+      },
+    });
+    renderizarComSessao(<ResumoFinanceiroDaPessoa pessoaId={PESSOA} />);
+    const credito = await screen.findByTestId('credito-pessoa');
+    const alerta = within(credito).getByTestId('alertas-vendas');
+    expect(alerta).toHaveTextContent('Cliente acima do limite de crédito');
+    expect(alerta).toHaveTextContent('passou do limite de crédito (R$ 500,00) em R$ 100,00');
+    expect(within(alerta).getByRole('link', { name: 'L01-C02-000090' })).toHaveAttribute(
+      'href',
+      '/vendas/v9',
+    );
+    // O alerta fecha sozinho: sem "Ciente"; o cliente é a própria ficha, sem link.
+    expect(within(alerta).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+    expect(within(alerta).queryByRole('link', { name: /Cliente/ })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('os recebimentos de crediário no caixa com aviso (F4-B25): o crédito gerado, a sessão e o "Ciente"', async () => {
+    api(['pessoas.ver', 'contas_receber.ver', 'vendas.ver', 'vendas.cancelar', 'fechamentos_caixa.ver'], {
+      ...RESUMO,
+      credito: {
+        ...RESUMO.credito!,
+        alertasRecebimento: [
+          {
+            id: 'al7',
+            tipo: 'RECEBIMENTO_CREDIARIO_A_MAIOR',
+            severidade: 'aviso',
+            titulo: 'Recebimento de crediário no caixa 02 de Cliente Teste acima do que a nuvem devia',
+            mensagem: 'O caixa recebeu R$ 80,00 acima do saldo das parcelas na nuvem.',
+            lojaNome: 'Loja 1 - Centro',
+            criadoEm: '2027-01-02T12:00:00.000Z',
+            resolvidoEm: null,
+            resolvidoPorNome: null,
+            resolucao: null,
+            pessoa: { id: PESSOA, nome: 'Cliente Teste' },
+            recebimento: { id: 'rc1', sessaoCaixaId: 'ss1', excedente: '80.00' },
+          },
+        ],
+      },
+    });
+    renderizarComSessao(<ResumoFinanceiroDaPessoa pessoaId={PESSOA} />);
+    const credito = await screen.findByTestId('credito-pessoa');
+    const alerta = within(credito).getByTestId('alertas-vendas');
+    expect(alerta).toHaveTextContent('Recebimentos de crediário no caixa');
+    expect(alerta).toHaveTextContent('Crédito do cliente: R$ 80,00');
+    expect(within(alerta).getByRole('link', { name: 'Sessão de caixa' })).toHaveAttribute(
+      'href',
+      '/financeiro/fechamentos-caixa/ss1',
+    );
+    expect(within(alerta).getByRole('button', { name: 'Ciente' })).toBeInTheDocument();
+    // O cliente é a própria ficha: sem link.
+    expect(within(alerta).queryByRole('link', { name: /Cliente/ })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('o recebimento sem `fechamentos_caixa.ver`: o crédito gerado aparece, sem o link da sessão', async () => {
+    api(['pessoas.ver', 'contas_receber.ver'], {
+      ...RESUMO,
+      credito: {
+        ...RESUMO.credito!,
+        alertasRecebimento: [
+          {
+            id: 'al8',
+            tipo: 'RECEBIMENTO_CREDIARIO_DIVERGENTE',
+            severidade: 'info',
+            titulo: 'Recebimento de crediário no caixa 02: juros ou saldo diferentes dos da nuvem',
+            mensagem: null,
+            lojaNome: null,
+            criadoEm: '2027-01-02T12:00:00.000Z',
+            resolvidoEm: null,
+            resolvidoPorNome: null,
+            resolucao: null,
+            pessoa: { id: PESSOA, nome: 'Cliente Teste' },
+            recebimento: { id: 'rc2', sessaoCaixaId: 'ss2', excedente: '0.00' },
+          },
+        ],
+      },
+    });
+    renderizarComSessao(<ResumoFinanceiroDaPessoa pessoaId={PESSOA} />);
+    const credito = await screen.findByTestId('credito-pessoa');
+    const alerta = within(credito).getByTestId('alertas-vendas');
+    expect(alerta).toHaveTextContent('juros ou saldo diferentes dos da nuvem');
+    expect(within(alerta).queryByRole('link', { name: 'Sessão de caixa' })).not.toBeInTheDocument();
+    expect(alerta).not.toHaveTextContent('Crédito do cliente:');
   }, 30_000);
 
   it('sem as permissões: só as últimas vendas, sem o link da venda', async () => {

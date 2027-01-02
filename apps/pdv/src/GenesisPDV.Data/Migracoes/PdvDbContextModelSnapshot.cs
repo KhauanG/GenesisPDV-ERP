@@ -5063,6 +5063,18 @@ namespace GenesisPDV.Data.Migracoes
                         .HasColumnType("TEXT")
                         .HasColumnName("excluido_em");
 
+                    b.Property<string>("InicioJuros")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("inicio_juros");
+
+                    b.Property<long>("JurosPagosPeriodo")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("juros_pagos_periodo");
+
+                    b.Property<long>("MultaPaga")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("multa_paga");
+
                     b.Property<short>("Numero")
                         .HasColumnType("INTEGER")
                         .HasColumnName("numero");

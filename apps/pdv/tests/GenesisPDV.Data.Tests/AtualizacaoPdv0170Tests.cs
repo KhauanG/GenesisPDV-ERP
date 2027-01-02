@@ -16,7 +16,8 @@ namespace GenesisPDV.Data.Tests;
 /// <c>antes-migracao</c>, e a primeira troca em sombra não toca a fila. E a volta para a 0.16.1 (o caminho da R4,
 /// F3-B52c): sem migração, não há backup a restaurar; o banco com uma troca ainda por limpar (as <c>__velho</c>, com a
 /// venda em andamento) e a sombra pela metade continua o mesmo esquema EF que a 0.16.1 lê e grava, e
-/// a 0.17.0 de volta arruma tudo na abertura.
+/// a 0.17.0 de volta arruma tudo na abertura. Desde o F4-B21 a árvore tem migração depois da 0.17.0
+/// (<c>MigracoesDepoisDa0170</c>): o banco da 0.16.1 recebe só ela, com a cópia de antes.
 /// </summary>
 public class AtualizacaoPdv0170Tests
 {
@@ -27,6 +28,13 @@ public class AtualizacaoPdv0170Tests
 
     /// <summary>Última migração do <c>pdv-v0.16.0</c> e do <c>pdv-v0.16.1</c> (a da R5, F3-B63) e, sem migração nova, a da 0.17.0.</summary>
     private const string MigracaoPdv0161 = "20261228231452_OrcamentosCaixa";
+
+    /// <summary>
+    /// As migrações desta árvore depois da 0.17.0, na ordem: a <c>CreditoParcelas</c> (Fase 4, F4-B21), que só põe colunas
+    /// no espelho <c>parcelas_credito_pessoas</c> e volta o cursor do <c>pessoas</c> (o do <c>catalogo</c>, que este teste
+    /// olha, fica). Uma migração nova entra nesta lista.
+    /// </summary>
+    private static readonly string[] MigracoesDepoisDa0170 = ["20270102005100_CreditoParcelas"];
 
     [Theory]
     [InlineData(MigracaoPdv0161, 3)]
@@ -41,13 +49,15 @@ public class AtualizacaoPdv0170Tests
         Assert.False(resultado.BancoNovo);
         if (migracaoInstalada == MigracaoPdv0161)
         {
-            // A 0.17.0 não traz migração: um caso fixo de propósito (uma migração nova por engano no PR-30 o reprova).
-            Assert.Empty(resultado.MigracoesAplicadas);
-            Assert.Null(resultado.ArquivoBackup);
+            // A 0.17.0 não trouxe migração (um caso fixo de propósito no PR-30); desde o F4-B21 a árvore tem as
+            // `MigracoesDepoisDa0170`, e só elas rodam, com a cópia de antes.
+            Assert.Equal(MigracoesDepoisDa0170, resultado.MigracoesAplicadas);
+            Assert.True(File.Exists(resultado.ArquivoBackup), resultado.ArquivoBackup);
         }
         else
         {
-            Assert.Equal(MigracaoPdv0161, resultado.MigracoesAplicadas[^1]);
+            Assert.Equal(MigracaoPdv0161, resultado.MigracoesAplicadas[^(MigracoesDepoisDa0170.Length + 1)]);
+            Assert.Equal(MigracoesDepoisDa0170, resultado.MigracoesAplicadas.TakeLast(MigracoesDepoisDa0170.Length));
             Assert.True(File.Exists(resultado.ArquivoBackup), resultado.ArquivoBackup);
         }
 
@@ -92,12 +102,14 @@ public class AtualizacaoPdv0170Tests
 
         // A 0.16.1: o mesmo histórico de migrações (nenhuma pendente, nada a restaurar) e o modelo EF lê e grava os espelhos
         // trocados (o pull dela é o upsert por versão; os índices de nome provisório, quando há, valem como os do modelo).
+        // O modelo aqui é o desta árvore, com as `MigracoesDepoisDa0170` (a volta de uma versão com migração restaura a cópia
+        // de antes, o caminho da R4 que o `AtualizacaoReleaseR4Tests` cobre); o que este caso fixa é a troca em sombra.
         SqliteConnection.ClearAllPools();
         await using (var db = banco.Fabrica.CreateDbContext())
         {
             Assert.Empty(await db.Database.GetPendingMigrationsAsync(Ct));
-            Assert.Equal(MigracaoPdv0161, (await db.Database.GetAppliedMigrationsAsync(Ct)).Last());
-            Assert.Equal(MigracaoPdv0161, db.Database.GetMigrations().Last());
+            Assert.Equal(MigracoesDepoisDa0170[^1], (await db.Database.GetAppliedMigrationsAsync(Ct)).Last());
+            Assert.Equal(MigracoesDepoisDa0170[^1], db.Database.GetMigrations().Last());
             Assert.Equal(2_102, await db.Set<Entidades.MarcaRegistro>().CountAsync(Ct));
         }
 

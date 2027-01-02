@@ -1044,7 +1044,9 @@ describe('o financeiro da venda do ERP', () => {
       .http()
       .post(`/api/vendas/${rascunho.body.id}/finalizar`)
       .set(bearer())
-      .send({ versao: rascunho.body.versao, ...corpo });
+      // O cliente do teste não tem limite próprio (o padrão é R$ 0,00): desde o F4-B24 o Finalizar recusa o a prazo
+      // acima do disponível, e o admin (Master, com `pessoas.editar_credito`) passa com a confirmação.
+      .send({ versao: rascunho.body.versao, confirmarLimite: true, ...corpo });
     return { id: rascunho.body.id as string, r };
   };
 

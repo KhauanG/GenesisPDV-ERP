@@ -313,7 +313,10 @@ export const pessoasRelevanciaLoja = pgTable(
 /**
  * P: parcelas a receber abertas por pessoa (MD 3.5.5). A FK de `parcela_financeira_id` (→ `parcelas_financeiras`) entrou
  * `not valid` na 0036 (`fk_parcelas_credito_pessoas_parcela_financeira_id`, migração customizada, fora deste esquema para
- * o `Esquema.g.cs` não mudar; README da API › decisão 305).
+ * o `Esquema.g.cs` não mudar; README da API › decisão 305). Desde a 0038 (F4-B21, decisão 331), a base dos juros e da
+ * multa que o caixa precisa para o `alocarRecebimento` (decisão 308): `inicio_juros`, `juros_pagos_periodo` e
+ * `multa_paga`, calculadas pela nuvem com o `resumoBaixas` (F4-B22; até lá, nulo e zeros). O PDV instalado descarta as
+ * colunas desconhecidas (SYNC 17.4.2); o PDV novo as mapeia e volta o cursor do `pessoas` na migração EF.
  */
 export const parcelasCreditoPessoas = pgTable(
   'parcelas_credito_pessoas',
@@ -327,6 +330,14 @@ export const parcelasCreditoPessoas = pgTable(
     valor: numeric('valor', { precision: 15, scale: 2 }).notNull(),
     saldo: numeric('saldo', { precision: 15, scale: 2 }).notNull(),
     diasAtraso: integer('dias_atraso').notNull().default(0),
+    // O início do período dos juros (`resumoBaixas.inicioJuros`): a data da última baixa válida que abateu principal.
+    // Nula quando não há nenhuma: os juros correm do vencimento (valor definitivo, não "ainda não calculado"; a coluna
+    // nunca guarda o vencimento). A baixa que ficou só nos juros e na multa não muda o início.
+    inicioJuros: date('inicio_juros'),
+    // `resumoBaixas.jurosPagosPeriodo`: os juros das baixas válidas sem principal datadas depois de `inicio_juros`
+    // (todas, com ele nulo); `resumoBaixas.multaPaga`: a soma das multas válidas (a multa é uma vez só).
+    jurosPagosPeriodo: numeric('juros_pagos_periodo', { precision: 15, scale: 2 }).notNull().default('0'),
+    multaPaga: numeric('multa_paga', { precision: 15, scale: 2 }).notNull().default('0'),
   },
   (t) => [
     primaryKey({ name: 'pk_parcelas_credito_pessoas', columns: [t.id] }),

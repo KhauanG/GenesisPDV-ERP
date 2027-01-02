@@ -23,8 +23,9 @@ export interface ParcelaRecebivel {
   /**
    * O início do período dos juros, os juros já pagos nele e a multa já paga (`resumoBaixas`: `inicioJuros`,
    * `jurosPagosPeriodo`, `multaPaga`). Obrigatórios: sem eles a parcela que já teve baixa parcial cobraria de novo os
-   * juros desde o vencimento e a multa. A nuvem os tira das baixas; o caixa, do espelho `parcelas_credito_pessoas`,
-   * que ainda não os tem (pendência do F4-B21/B22, README da API › decisão 308).
+   * juros desde o vencimento e a multa. A nuvem os tira das baixas; o caixa, do espelho `parcelas_credito_pessoas`
+   * (as colunas `inicio_juros`, `juros_pagos_periodo` e `multa_paga`, da 0038, F4-B21, calculadas pela nuvem no
+   * F4-B22; README da API › decisões 308 e 331).
    */
   inicioJuros: string | null;
   jurosPagosPeriodo: Valor;

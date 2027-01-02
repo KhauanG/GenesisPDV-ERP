@@ -38,6 +38,7 @@ const fechamento = (n: number, extra: Partial<LinhaFechamentoCaixa> = {}): Linha
   valorDigitado: '495.00',
   diferenca: '-5.00',
   diferencaFormas: null,
+  recebimentosCrediarioDinheiro: '0.00',
   situacao: 'divergente',
   valorConferido: '495.00',
   ...extra,
@@ -63,6 +64,8 @@ const LINHAS: LinhaFechamentoCaixa[] = [
     valorDigitado: '150.00',
     diferenca: '0.00',
     diferencaFormas: '10.00',
+    // F4-B25b: o crediário recebido em dinheiro na sessão (o termo do calculado).
+    recebimentosCrediarioDinheiro: '40.00',
     situacao: 'fechada',
     valorConferido: null,
   }),
@@ -75,6 +78,7 @@ const RESUMO: ResumoFechamentoCaixa = {
   diferencaAbsoluta: '7.00',
   diferencaFormas: '17.00',
   saldo: '-3.00',
+  recebimentosCrediarioDinheiro: '40.00',
 };
 
 interface Opcoes {
@@ -98,7 +102,14 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
       const itens = (opcoes.itens ?? LINHAS).map((l) =>
         ver
           ? l
-          : { ...l, valorCalculado: null, diferenca: null, diferencaFormas: null, valorConferido: null },
+          : {
+              ...l,
+              valorCalculado: null,
+              diferenca: null,
+              diferencaFormas: null,
+              recebimentosCrediarioDinheiro: null,
+              valorConferido: null,
+            },
       );
       return {
         corpo: {
@@ -115,6 +126,7 @@ function api(permissoes: string[], opcoes: Opcoes = {}) {
                 diferencaAbsoluta: null,
                 diferencaFormas: null,
                 saldo: null,
+                recebimentosCrediarioDinheiro: null,
               },
           sessoesSemFechamento: opcoes.sessoesSemFechamento ?? 1,
           verEsperado: ver,
@@ -153,6 +165,7 @@ describe('<FechamentoCaixa> (ERP 16.7; REL-B4)', () => {
       'Valor digitado',
       'Diferença',
       'Diferença entre formas',
+      'Crediário em dinheiro',
       'Conferido',
       'Ações',
     ]);
@@ -180,6 +193,11 @@ describe('<FechamentoCaixa> (ERP 16.7; REL-B4)', () => {
       linhas[i]!.querySelectorAll('td')[cabecalho.indexOf(coluna)]!.textContent;
     expect([celulas(2, 'Operador'), celulas(2, 'Fechado por')]).toEqual(['OPERADOR UM', 'Operadora Caixa']);
     expect([celulas(0, 'Operador'), celulas(0, 'Fechado por')]).toEqual(['OPERADOR UM', 'OPERADOR UM']);
+    // F4-B25b: o crediário recebido em dinheiro na sessão, a parcela do calculado que não é venda.
+    expect([celulas(0, 'Crediário em dinheiro'), celulas(2, 'Crediário em dinheiro')]).toEqual([
+      'R$ 0,00',
+      'R$ 40,00',
+    ]);
     // O "Fechado em" na hora da loja: 15:00Z = 12:00 em Brasília.
     expect(within(linhas[0] as HTMLElement).getByText('14/11/2026 12:00')).toBeInTheDocument();
     expect(within(linhas[0] as HTMLElement).getByRole('link', { name: /Abrir a sessão/ })).toHaveAttribute(
@@ -192,6 +210,8 @@ describe('<FechamentoCaixa> (ERP 16.7; REL-B4)', () => {
     expect(rodape.textContent).toContain('R$ 947,00');
     // Sob a coluna Diferença, a soma das diferenças sem o sinal (5 + 2 + 0).
     expect(rodape.textContent).toContain('R$ 7,00');
+    // E o crediário recebido em dinheiro somado (0 + 0 + 40).
+    expect([...rodape.querySelectorAll('td, th')].map((c) => c.textContent)).toContain('R$ 40,00');
   });
 
   it('sem fechamentos_caixa.ver (fechamento cego): sem o calculado, as diferenças e o Abrir', async () => {
@@ -199,7 +219,13 @@ describe('<FechamentoCaixa> (ERP 16.7; REL-B4)', () => {
     renderizarComSessao(<FechamentoCaixa />, URL_GERADA);
     const tabela = await screen.findByRole('table', { name: 'Fechamento de caixa' });
     const cabecalho = [...tabela.querySelectorAll('thead th')].map((c) => c.textContent);
-    for (const c of ['Valor calculado', 'Diferença', 'Diferença entre formas', 'Ações'])
+    for (const c of [
+      'Valor calculado',
+      'Diferença',
+      'Diferença entre formas',
+      'Crediário em dinheiro',
+      'Ações',
+    ])
       expect(cabecalho).not.toContain(c);
     expect(cabecalho).toContain('Valor digitado');
     expect(cabecalho).toContain('Conferido');

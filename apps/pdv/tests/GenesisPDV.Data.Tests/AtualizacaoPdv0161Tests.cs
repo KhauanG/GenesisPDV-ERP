@@ -22,6 +22,7 @@ namespace GenesisPDV.Data.Tests;
 /// com o orçamento e com o que a renovação da reserva ao recuperá-la (F3-B74, <c>RenovarReservaOrcamentoAsync</c>) compara
 /// com o espelho (o desconto, a base e cada linha), sem nenhuma coluna nova; o recurso da R5, o mesmo portão do F9 e do
 /// "Salvar como orçamento" (F3-B73), abre pelo anúncio guardado, lido pelo <see cref="RepositorioCaixa"/> como o portão lê.
+/// Desde o F4-B21 a árvore tem migração depois da 0.16.1 (<c>MigracoesDepoisDa0161</c>): o banco da 0.16.0 recebe só ela.
 /// </summary>
 public class AtualizacaoPdv0161Tests
 {
@@ -32,6 +33,13 @@ public class AtualizacaoPdv0161Tests
 
     /// <summary>Última migração do <c>pdv-v0.16.0</c> (a da R5, F3-B63).</summary>
     private const string MigracaoPdv0160 = "20261228231452_OrcamentosCaixa";
+
+    /// <summary>
+    /// As migrações desta árvore depois da 0.16.1 (e da 0.17.0, que não trouxe nenhuma), na ordem: a <c>CreditoParcelas</c>
+    /// (Fase 4, F4-B21) só põe colunas no espelho <c>parcelas_credito_pessoas</c> e volta o cursor do <c>pessoas</c>, sem
+    /// mexer nas tabelas que a suspensa com orçamento grava.
+    /// </summary>
+    private static readonly string[] MigracoesDepoisDa0161 = ["20270102005100_CreditoParcelas"];
 
     /// <summary>O anúncio da API da R5 (F3-B65), como o caixa o guardou: a v3 da venda e os dois <c>orcamento.*</c> na v1.</summary>
     private const string AnuncioDaR5 =
@@ -59,18 +67,19 @@ public class AtualizacaoPdv0161Tests
 
         var resultado = await banco.InicializarAsync();
 
-        // Só as migrações depois das da tag instalada. A 0.16.1 não traz nenhuma: o banco da 0.16.0 abre sem migração e sem
-        // a cópia "antes de atualizar o banco" (o que o README › decisão 146 e o roteiro da Treino, passo 1.3, prometem).
-        // Este caso fixa a 0.16.1 de propósito: uma migração nova por engano no PR-29b o reprova. Uma versão seguinte com
-        // migração revê o teste (este caso passa a esperar só as dela, depois da `OrcamentosCaixa`), como o R4 e o R5 têm o
-        // seu; e, se a migração mexer nas tabelas que a suspensa grava, também o `SuspenderComOrcamentoAsync` (ver lá).
+        // Só as migrações depois das da tag instalada. A 0.16.1 não trouxe nenhuma: o banco da 0.16.0 abria sem migração e
+        // sem a cópia "antes de atualizar o banco" (o que o README › decisão 146 e o roteiro da Treino, passo 1.3,
+        // prometem). Desde o F4-B21 a árvore tem as `MigracoesDepoisDa0161`: este caso espera só elas, depois da
+        // `OrcamentosCaixa`, com a cópia de antes; uma migração nova revê a lista (e, se mexer nas tabelas que a suspensa
+        // grava, também o `SuspenderComOrcamentoAsync`, ver lá).
         Assert.False(resultado.BancoNovo);
         Assert.All(resultado.MigracoesAplicadas, m => Assert.True(string.CompareOrdinal(m, migracaoInstalada) > 0, m));
         if (migracaoInstalada == MigracaoPdv0130)
         {
-            // O 0.13.0 pula a R3, a R4 e a R5: a `OrcamentosCaixa` vem junto, por último, com a cópia de antes e as tabelas
-            // vazias.
-            Assert.Equal(MigracaoPdv0160, resultado.MigracoesAplicadas[^1]);
+            // O 0.13.0 pula a R3, a R4 e a R5: a `OrcamentosCaixa` vem junto, por último antes das desta árvore, com a cópia
+            // de antes e as tabelas vazias.
+            Assert.Equal(MigracaoPdv0160, resultado.MigracoesAplicadas[^(MigracoesDepoisDa0161.Length + 1)]);
+            Assert.Equal(MigracoesDepoisDa0161, resultado.MigracoesAplicadas.TakeLast(MigracoesDepoisDa0161.Length));
             Assert.NotNull(resultado.ArquivoBackup);
             Assert.True(File.Exists(resultado.ArquivoBackup), resultado.ArquivoBackup);
             foreach (var tabela in TabelasDaR5)
@@ -80,8 +89,9 @@ public class AtualizacaoPdv0161Tests
         }
         else
         {
-            Assert.Empty(resultado.MigracoesAplicadas);
-            Assert.Null(resultado.ArquivoBackup);
+            Assert.Equal(MigracoesDepoisDa0161, resultado.MigracoesAplicadas);
+            Assert.NotNull(resultado.ArquivoBackup);
+            Assert.True(File.Exists(resultado.ArquivoBackup), resultado.ArquivoBackup);
         }
 
         // A venda pendente sobe igual (o status, a versão, o payload e as tentativas).

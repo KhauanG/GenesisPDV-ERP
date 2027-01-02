@@ -63,8 +63,29 @@ export const ACOES_AUDITORIA_FASE3 = [
 ] as const;
 
 /**
+ * Ações de auditoria que o caixa da Fase 4 vai gravar (F4-B21; plano da Fase 4 › Padrões, "Liberação e auditoria são duas
+ * listas"), no catálogo da nuvem **antes** de qualquer PDV que as grave, como as da Fase 3: o PDV publicado não as
+ * conhece (o `CatalogosNuvem.AcoesAuditoria` continua sem elas, conferido pelo `CicloOnlineTests`), e o caixa do crediário
+ * só as envia com o recurso `CrediarioR7` anunciado (`CatalogosNuvem.AcoesAuditoriaFase4`, F4-B29). Sem elas no catálogo,
+ * a API as gravaria como `acao_desconhecida` (e a anterior ao F3-B4 recusaria o lote). README da API › decisão 331.
+ */
+export const ACOES_AUDITORIA_FASE4 = [
+  // O crediário acima do limite, ou do cliente em atraso, liberado pelo PIN de quem tem
+  // `pdv.pagamento.exceder_limite_credito` (PDV 16.8): a liberação `limite_credito` da venda e esta linha, com o
+  // disponível e o valor em `depois`.
+  'limite_credito_liberado',
+  // Cinco erros seguidos na senha do cliente (o PIN do crediário) bloquearam o pagamento com a senha por 30 min neste
+  // caixa (MD 4.4.11): o cliente e o bloqueio, nunca a senha.
+  'senha_cliente_bloqueada',
+  // O recebimento de crediário cancelado na sessão aberta (PDV 16.13 item 10), com o motivo; o evento
+  // `crediario.recebimento_cancelado` leva o cancelamento à nuvem.
+  'recebimento_crediario_cancelado',
+] as const;
+
+/**
  * Catálogo único das ações de `auditoria.acao` (ERP 17.1: lista aberta, sem CHECK no banco; a API e o PDV só gravam
- * ações daqui). MD 3.1.7 + ERP 17.1 + as citadas no MD 1.10 e 2.4, mais as da Fase 3 (`ACOES_AUDITORIA_FASE3`).
+ * ações daqui). MD 3.1.7 + ERP 17.1 + as citadas no MD 1.10 e 2.4, mais as da Fase 3 (`ACOES_AUDITORIA_FASE3`) e as da
+ * Fase 4 (`ACOES_AUDITORIA_FASE4`).
  */
 export const ACOES_AUDITORIA = [
   'criar',
@@ -136,6 +157,7 @@ export const ACOES_AUDITORIA = [
   'baixar',
   'transferir',
   ...ACOES_AUDITORIA_FASE3,
+  ...ACOES_AUDITORIA_FASE4,
 ] as const;
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number];
 

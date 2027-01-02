@@ -266,6 +266,8 @@ export function DetalheFechamentoCaixa() {
     ['Sangrias', '−', c.sangrias],
     ['Estornos de vendas canceladas em dinheiro', '−', c.estornosDinheiro],
     ['Devoluções em dinheiro', '−', c.devolucoes],
+    // F4-B25b: o crediário recebido no caixa em dinheiro, sem o cancelado (PDV 20.4).
+    ['Recebimentos de crediário em dinheiro', '+', c.recebimentosCrediarioDinheiro],
   ];
   return (
     <Stack gap="md">

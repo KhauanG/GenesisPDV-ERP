@@ -38,6 +38,11 @@ export const TABELAS_MOVIMENTO_PDV = [
   'trocas',
   'itens_troca',
   'movimentos_vale',
+  // Fase 4, F4-B21 (MD 3.12.5; SYNC 9.25): o recebimento de crediário no caixa e os pagamentos dele, que sobem no
+  // `crediario.recebido`; o PDV os mapeia no F4-B28 (até lá o `EsquemaNuvemTests` pula a tabela sem entidade). O
+  // `excedente`, o `saldo_local_antes` e a sessão do cancelamento a nuvem grava (`COLUNAS_FORA_DO_PAYLOAD`).
+  'recebimentos_crediario',
+  'pagamentos_recebimento_crediario',
 ] as const;
 
 /** Como a coluna chega ao PDV pelo `/sync/pull` (igual a `consultaTabela`/`expressaoColuna` de `sync/pull.ts`). */

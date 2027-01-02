@@ -132,8 +132,9 @@ conexão e sempre com fallback offline definido na especificação do PDV): `GET
 `POST /pix/cobrancas/{txid}/devolucao`, `GET /sync/consultas/vendas/busca` (por `codigo_ct`, por `loja`, `caixa` e `numero`, ou por `cpf`),
 `GET /sync/consultas/vendas/{id}/estado` (venda do próprio caixa, antes de cancelar ou trocar; F3-B45),
 `GET /sync/consultas/pessoas?q=` (prevista, **não implementada**, D208: pessoas fora da relevância da loja, por nome, CPF/CNPJ ou telefone, até 20 resultados, sem
-`senha_hash` — modelo 3.5.4 e 6.2, ERP 7.2), `GET /pessoas/{id}/credito`, `POST /pessoas/{id}/credito/reservar`,
-`DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (reserva de crédito, `reservas_credito`, 14.1),
+`senha_hash` — modelo 3.5.4 e 6.2, ERP 7.2), `GET /sync/consultas/pessoas/{id}/credito`,
+`POST /sync/consultas/pessoas/{id}/credito/reservar`, `PUT /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}/em-uso`,
+`DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (reserva de crédito, `reservas_credito`, 14.1; F4-B23),
 `POST /comandas`, `GET /comandas/{id}`, `POST /comandas/{id}/itens`,
 `POST /comandas/{id}/fechar` (comandas online, seção 9.20), `POST /operadores/autenticar` (senha do ERP validada
 online, 4.1), `GET /cep/{cep}`. Todo endpoint online que altera estado exige `X-Requisicao-Id` (20.4).
@@ -246,6 +247,8 @@ escala com `zod` (`/^-?\d{1,13}\.\d{2}$/` para dinheiro etc.) e recusa número J
 | 409 | `REQUISICAO_EM_ANDAMENTO` | Chamada online que altera estado repetida enquanto a original (mesmo terminal e `X-Requisicao-Id`) ainda está sendo atendida, além da espera de 10 s (20.4) | Repete com o mesmo id depois do `Retry-After` | sim |
 | 409 | `SALDO_INSUFICIENTE` | Reserva online do vale (14.4; F3-B45) que não cabe no disponível (o saldo menos as reservas ativas dos outros pagamentos), ou vale cancelado; `detalhes` com o saldo e o disponível | Mostra o disponível; com outra forma ou outro valor | não |
 | 409 | `RESERVA_DIVERGENTE` | O pagamento da reserva já é de outra reserva (outro terminal, vale ou venda), já foi baixado pela venda, ou a reserva foi liberada (`detalhes.motivo`; 14.4) | Bug do caixa: registra em `log_local`, não repete | não |
+| 409 | `LIMITE_CREDITO_INSUFICIENTE` | Reserva online do crédito (14.1; F4-B23) que não cabe no disponível (o limite efetivo menos o saldo aberto e as reservas vivas dos outros pagamentos); `detalhes` com o `limite`, o `saldo_aberto`, o `reservado` e o `disponivel` | Mostra o disponível; oferece a liberação `pdv.pagamento.exceder_limite_credito` (PDV 16.8) ou outra forma | não |
+| 409 | `CREDITO_BLOQUEADO` | Reserva online do crédito recusada pela pessoa: `detalhes.motivo` `inativa`, `manual` (`bloqueada_credito`), `atraso` (com o `atraso` e o `dias_bloqueio_atraso`) ou `nao_funcionario` (crédito de funcionário sem a categoria) (14.1; F4-B23). Na reserva, a forma é conferida antes do atraso (`nao_funcionario` antes de `atraso`) | Mostra o motivo. Só o `atraso` tem a liberação `pdv.pagamento.exceder_limite_credito` (14.1, falha em 3–5; PDV 16.8 item 4); `inativa`, `manual` e `nao_funcionario` não têm: outra forma | não |
 | 409 | `ORCAMENTO_INDISPONIVEL` | Reserva online do orçamento (9.19; F3-B60) recusada: `detalhes.motivo` `reservado` (a reserva vigente de outro terminal, com `numero_caixa` e `reservado_ate`), `convertido`, `cancelado`, `inativo` ou `excluido` | Mostra o motivo ("em uso no caixa 02 até 15:40"); o orçamento não é importado | não |
 | 413 | `LOTE_GRANDE_DEMAIS` | Lote acima dos limites (19.2) | Divide o lote ao meio e reenvia | sim |
 | 422 | `CODIGO_INVALIDO`, `CODIGO_EXPIRADO`, `CODIGO_USADO` (só a repetição da mesma requisição: tardia ou com o token já usado), `LIMITE_PLANO`, `CAIXA_OCUPADO` | Ativação (3.3); código usado/cancelado por outra ativação responde `CODIGO_INVALIDO` genérico | Mensagem específica no assistente | não |
@@ -3528,7 +3531,61 @@ parcelas de crediário/caderneta no caixa, **aceito offline**. Depende da sessã
 `crediario.recebimento_cancelado` (só na sessão aberta, permissão `pdv.caixa.cancelar_movimento`, PDV 16.13):
 `recebimentos_crediario` só com as colunas de cancelamento (`id`, `cancelado = true`, `cancelado_em`,
 `cancelado_por_id`, `motivo_cancelamento`) + `sessao_caixa_cancelamento_id` (só payload) + `pagamentos_recebimento_crediario`
-com `status = "estornado"` e `estorno` (mesma lista de 9.9).
+com `status = "estornado"` e `estorno` (a lista `ESTORNOS_RECEBIMENTO_CREDIARIO` do shared por forma, um subconjunto da
+9.9; ver o handler abaixo). Ficam de fora o `dinheiro_nao_devolvido` (o cancelamento técnico deixaria a parcela em aberto
+com o dinheiro na gaveta), o `devolvido_em_dinheiro` do PIX e do cartão (O22: a nuvem teria de tirar o dinheiro da gaveta
+e manter o PIX ou a conta da adquirente) e os estornos só da venda (`credito_cancelado`, `vale_restituido`,
+`transferido`): o zod os recusa (`PAYLOAD_INVALIDO`).
+
+Esquema e contratos desde o F4-B21 (migração `0038_credito_caixa`, MD 3.12.5; README da API › decisão 331), no catálogo
+**sem anúncio** (o anúncio é da R7, F4-B29); o `crediario.recebido` tem handler desde o F4-B25 (`anunciada: false`, README
+da API › decisões 336 e 337; o `crediario.recebimento_cancelado` no F4-B25b): o exemplo acima é aceito como está
+(`eventos.spec.ts`), e a fixture `packages/shared/testes/sync/crediario.recebido.payload.json`, que é a referência (o
+`payload_sha256` e a paridade com o PDV), é o mesmo recebimento com todas as colunas do pagamento (as de
+`pagamentos_venda`, inclusive `data_pagamento`, `indicador_pagamento` e `valor_taxa_servico`, que o exemplo omite); a
+fábrica do evento no PDV (F4-B28) se monta pela fixture, não pelo exemplo. O `saldo_local_antes` e o
+`sessao_caixa_cancelamento_id` são "só payload" para o caixa, mas a nuvem os **grava** em `recebimentos_crediario` (a
+auditoria do recebimento offline e a sessão do cancelamento, que é do mesmo terminal e pode ser outra que a do
+recebimento), junto com o `excedente` que o handler calcula; as três ficam fora das colunas do payload
+(`COLUNAS_FORA_DO_PAYLOAD`), como a `conta_financeira_id` do pagamento. O zod recusa a parcela repetida, o pagamento de
+outro recebimento, a sequência ou o id repetidos, o troco fora do dinheiro e as formas fora de dinheiro, PIX e cartão;
+não confere somas (o valor acima das parcelas não rejeita, P6).
+
+O handler (F4-B25): cada item de `parcelas`, na ordem do evento, pago pelos pagamentos na ordem da `sequencia`, juros e
+multa primeiro (os do caixa, **sem recalcular**: D314, padrão até a confirmação do dono), depois o principal até o saldo
+da parcela na nuvem; o que passa (a parcela paga no escritório ou por outro caixa, a desconhecida, a de outra pessoa, a
+cancelada ou renegociada) vai ao **excedente**, que vira a conta a pagar "Crédito do cliente" (`credito_cliente`, plano
+`creditos_clientes`; F4-Q10 = D303) com o `RECEBIMENTO_CREDIARIO_A_MAIOR` (`aviso`). Os juros ou a multa diferentes dos que
+a nuvem sugeriria no dia, ou o `saldo_local_antes` diferente do `saldo_aberto`, abrem o `RECEBIMENTO_CREDIARIO_DIVERGENTE`
+(`info`, não muda nada). O reenvio com o mesmo conteúdo volta `ja_existia`; outro conteúdo no mesmo `id`,
+`AGREGADO_DIVERGENTE`. O cadastro incompleto deixa o recebimento gravado com o `FINANCEIRO_PENDENTE` (10.1), que o
+retroativo (fase `recebimentos`) fecha.
+
+O handler do `crediario.recebimento_cancelado` (F4-B25b, `anunciada: false`; README da API › decisão 338): o payload
+traz **todos** os pagamentos do recebimento, cada um com o estorno da forma dele (o dinheiro `dinheiro_devolvido`; o PIX
+`pix_devolvido_api`, `pix_devolucao_manual` ou `pix_devolucao_pendente`; o cartão `tef_cancelado`,
+`tef_estorno_pendente` ou `pos_cancelado_na_maquininha`, e o TEF só no pagamento que passou pelo TEF integrado); fora
+disso, `PAYLOAD_INVALIDO`. A nuvem **aceita o cancelamento mesmo com a sessão já fechada** (normal ou à força, na
+substituição do terminal), com `sessao_fechada: true` no resultado e o `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR`
+(`aviso`): o cancelamento feito offline antes de um fechamento à força não pode ficar em erro para sempre; a recusa com
+a sessão fechada é do caixa, na hora (PDV 16.13). Com a integração ligada, estorna as baixas do recebimento (o dinheiro
+sai da conta corrente em que entrou), cancela a conta da adquirente (a parcela que ela já pagou fica, com o mesmo alerta)
+e a conta quitada do excedente, e cancela o crédito do cliente se ninguém o usou (usado: fica, com o alerta); o crédito
+da pessoa se refaz e fecham o `RECEBIMENTO_CREDIARIO_A_MAIOR` e o `RECEBIMENTO_CREDIARIO_DIVERGENTE`. O reenvio com o
+mesmo conteúdo volta `ja_existia`; outro cancelamento do mesmo recebimento, `AGREGADO_DIVERGENTE`. Com a integração
+desligada (ou com o núcleo recusando), o retroativo (fase `recebimentos`) desfaz depois, uma vez só. O
+`RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` é um por recebimento: o retroativo que acha depois o crédito usado ou o cartão
+repassado junta o motivo ao aviso aberto (sem repetir) e refaz a mensagem; o link da sessão é o da sessão do
+cancelamento (`dados.sessao_caixa_cancelamento_id`). O dinheiro do recebimento entra no calculado da sessão em que foi
+recebido e sai do da sessão em que foi cancelado (PDV 20.4); o cancelamento que chega depois do fechamento faz o aviso
+`calculo_divergente` do detalhe da sessão dizer isso (em vez de "ainda falta chegar algum evento").
+
+A venda a prazo com a parcela paga no caixa e a sessão desse recebimento já fechada (o portão do F4-B29; D315, padrão
+(A) até a confirmação do dono; README da API › decisão 339): cancelada pelo ERP ou pelo `venda.cancelada` (9.9), o valor
+já pago **vira crédito do cliente** (a conta a pagar `credito_cliente` da pessoa e a conta a receber quitada que devolve
+o dinheiro à conta corrente, as duas do recebimento), em vez do `FINANCEIRO_PENDENTE`. Com a sessão do recebimento ainda
+aberta (ou uma baixa do escritório misturada), o estorno segue pendente e a mensagem manda cancelar o recebimento no
+próprio caixa.
 
 ### 9.26 `vasilhame.movimentado` (novo)
 
@@ -3592,8 +3649,8 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 | `auditoria.registros` | `auditoria`, `historico_logins` | — | — | — |
 | `terminal.configuracao_alterada` | `terminais`, `auditoria` | — | — | — |
 | `alerta.cadastro` | `alertas` (`CADASTRO_PRODUTO`, T25) | — | — | — |
-| `crediario.recebido` | `recebimentos_crediario` + pagamentos (9.25) | — | `baixas_financeiras` nas parcelas, na ordem FIFO do evento (principal, juros, multa, desconto); formas não-dinheiro lançadas conforme as flags da forma (10.2); `saldos_credito_pessoas` | Dinheiro entra no calculado do fechamento da sessão (`recebimento_crediario_dinheiro`, PDV 20.4); excedente → crédito do cliente + `RECEBIMENTO_CREDIARIO_A_MAIOR`; `parcelas_credito_pessoas` desce atualizada |
-| `crediario.recebimento_cancelado` | Colunas de cancelamento de `recebimentos_crediario`; status dos pagamentos | — | Baixas de estorno (`estorno_de_id`) das baixas do recebimento; `saldos_credito_pessoas` recalculado | — |
+| `crediario.recebido` | `recebimentos_crediario` + pagamentos (9.25) | — | `baixas_financeiras` (origem `crediario_caixa`) nas parcelas, na ordem FIFO do evento (juros, multa, principal, desconto; os do caixa, sem recalcular); o dinheiro na "Caixa – loja", o PIX na conta corrente da forma; o cartão numa conta a receber da adquirente por pagamento (origem `recebimento_crediario`, sem pessoa, com a taxa como na venda) e a baixa da parcela sem conta corrente; `saldos_credito_pessoas` (F4-B25) | Dinheiro entra no calculado do fechamento da sessão (`recebimento_crediario_dinheiro`, PDV 20.4; F4-B25b); excedente → crédito do cliente (`credito_cliente`) + `RECEBIMENTO_CREDIARIO_A_MAIOR`, e o excedente em dinheiro ou PIX numa conta a receber já quitada no plano `creditos_clientes`; juros ou saldo diferentes → `RECEBIMENTO_CREDIARIO_DIVERGENTE`; `parcelas_credito_pessoas` desce atualizada |
+| `crediario.recebimento_cancelado` | Colunas de cancelamento de `recebimentos_crediario`; status dos pagamentos | — | Baixas de estorno (`estorno_de_id`) das baixas do recebimento; a conta da adquirente, a do excedente e o crédito do cliente não usado cancelados; `saldos_credito_pessoas` recalculado (F4-B25b) | Sai do calculado da sessão do cancelamento (PDV 20.4); aceito com a sessão já fechada, com `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (também no crédito já usado e no cartão já repassado) |
 | `vasilhame.movimentado` | `movimentos_vasilhame`, `vales`/`movimentos_vale` (destino `vale`) | `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`) | — | `movimentos_comodato` e `saldos_vasilhame_pessoas` (destino `baixa_comodato`); saldo abaixo de 0 → `VASILHAME_COMODATO_NEGATIVO` |
 
 Toda aplicação também: grava `eventos_recebidos` (`aplicado`, `versao_nuvem`, `versao_nuvem_fim`, `resultado`), `entidades_evento`, `auditoria` com
@@ -3648,7 +3705,7 @@ Regras do financeiro (ERP 14.10):
 | `lanca_quitada = true` e `financeiro.consolidar_vendas_quitadas = 'por_venda'` | 1 `contas_financeiras` (`tipo = 'receber'`, `origem = 'venda'`, `venda_id`, `pessoa_id` = `pagamentos_venda.pessoa_id` ?? `vendas.cliente_id` ?? nulo (venda sem cliente, exibida como "Consumidor final", modelo 3.9.4/7.12), `plano_contas_id` da forma, `competencia` = 1º dia do mês do `dia_operacional`) + 1 parcela quitada + `baixas_financeiras` (`origem = 'venda'`, `conta_corrente_id` da forma ou "Caixa – loja" para dinheiro) + `movimentos_conta_corrente` |
 | `lanca_quitada = true` e `por_sessao` (padrão) | Nada agora; consolidado no `caixa.fechado` (10.3) |
 | `lanca_quitada = false` (cartões, vales refeição/alimentação, caderneta, crédito funcionário, boleto) | 1 conta por pagamento, `origem = 'venda'`. Parcelas: as de `parcelas_venda` quando houver (caderneta, boleto); cartão: `parcelas` parcelas com vencimento `dia_operacional + dias_recebimento × n`, valores iguais com a diferença na primeira; `taxa_valor = round(valor × taxa_pct / 100, 2)` no cartão e no vale-alimentação e refeição (a `taxa_pct` do snapshot do pagamento; a adquirente ou o emissor paga o líquido), repartida como o `desconto` das parcelas (o `valor_liquido` é o líquido previsto; a diferença para o pago entra na baixa); as outras (caderneta, crédito funcionário, boleto, cheque) sem taxa; no cartão, sem `pessoa_id`; a gorjeta (`valor_taxa_servico`) numa segunda conta do pagamento no passivo `gorjetas_a_repassar` (`origem_item = <pagamento>:gorjeta`). `pagamentos_venda.conta_financeira_id` preenchido |
-| `a_prazo`, `credito_funcionario`, `e_boleto` | Além da conta: `saldos_credito_pessoas` (`saldo_aberto += valor`, `parcelas_abertas += n`), a `reservas_credito` ativa do mesmo `pagamento_venda_id` passa a `consumida` (14.1) e verificação do limite (14.3) |
+| `a_prazo`, `credito_funcionario`, `e_boleto` | Além da conta: `saldos_credito_pessoas` (`saldo_aberto += valor`, `parcelas_abertas += n`), a `reservas_credito` ativa do mesmo `pagamento_venda_id` passa a `consumida` (14.1; com o financeiro pendente, só quando o reprocessamento gera a conta) e verificação do limite (14.3) |
 | `vale` | Só no evento que nasceu na v3 (a v1 e a v2 não baixam vale): `movimentos_vale` (`utilizacao`, `−valor`, `pagamento_venda_id`), `vales.saldo −= valor`; saldo 0 → `status = 'utilizado'`; a `reservas_vale` ativa do mesmo `pagamento_venda_id` passa a `consumida` (`consumida_em`), na mesma transação (14.4); saldo < 0 → alerta `VALE_SALDO_NEGATIVO`; vale vencido/cancelado → aplica + alerta `VALE_INVALIDO_UTILIZADO`. Lançamento financeiro conforme as flags da forma. Vale desconhecido → o pagamento fica gravado sem `movimentos_vale`, com `VALE_DESCONHECIDO`, e a utilização é lançada quando o vale chegar (D212) |
 | PIX dinâmico | `cobrancas_pix` (criada antes pela API) recebe `venda_id`/`pagamento_venda_id`; se ainda `ativa`, a conciliação com o PSP muda para `paga`; se já `paga_sem_venda` → volta a `paga` e resolve o alerta "PIX recebido sem venda" |
 
@@ -4141,33 +4198,49 @@ garantiria unicidade em 11 dígitos.
 | 7 | `pdv.crediario_exige_online = true` e offline → recusa | `estado_conexao.online` |
 
 Falha em 3–5 → liberação com `pdv.pagamento.exceder_limite_credito` (PDV 16.8). **Online**, o PDV consulta também
-`GET /pessoas/{id}/credito` (tempo limite 2 s), que devolve o saldo aberto da nuvem (inclui vendas já enviadas por
-outros caixas); sem resposta, vale a regra local.
+`GET /sync/consultas/pessoas/{id}/credito[?pagamento_venda_id=]` (tempo limite 2 s), que devolve o crédito da nuvem
+(inclui vendas já enviadas por outros caixas); sem resposta, ou 404 sem `detalhes` (a API antiga), vale a regra local.
+A resposta (F4-B23; README da API › decisão 333): o `pessoa_id` canônico (o id que virou alias devolve a pessoa
+mesclada), o `limite` efetivo e o `limite_proprio`, o `saldo_aberto`, o `saldo_vencido`, o `maior_atraso_dias`, o
+`calculado_em` e a `versao` da linha de `saldos_credito_pessoas` (sem linha: zeros e nulos), o `reservado` (as reservas
+vivas dos outros pagamentos; a do `pagamento_venda_id` da query fica de fora), o `disponivel`
+(`limite − saldo_aberto − reservado`, nunca abaixo de zero), o `atraso` estimado hoje e o `dias_bloqueio_atraso`, e o
+bloqueio derivado (`bloqueada`, `motivo_bloqueio`: `inativa`, `manual` ou `atraso`, nessa ordem). O 404 da pessoa que
+a nuvem não tem (o cliente cadastrado no caixa que ainda não subiu) vem **sem `detalhes`**, como o da API antiga: vale a
+regra local. O 404 da reserva que não é deste terminal traz `detalhes.pagamento_venda_id`.
 
 **Reserva atômica de crédito (online).** Consultar não basta quando dois caixas online vendem a prazo ao mesmo cliente
 ao mesmo tempo. Antes de lançar o pagamento `a_prazo`/`credito_funcionario`/`e_boleto`, o PDV online chama
-`POST /pessoas/{id}/credito/reservar {valor, venda_id, pagamento_venda_id, requisicao_id}` (tempo limite 2 s,
-`X-Requisicao-Id`, 20.4). Mesmo desenho da reserva de vale (14.4, modelo 3.13.2), na tabela `reservas_credito`
-(modelo 3.9.9):
+`POST /sync/consultas/pessoas/{id}/credito/reservar {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}` (tempo
+limite 2 s, `X-Requisicao-Id`, 20.4; o mesmo id devolve a mesma resposta). Mesmo desenho da reserva de vale (14.4,
+modelo 3.13.2), na tabela `reservas_credito` (modelo 3.9.9); F4-Q12 = D305:
 
 | Item | Regra |
 |---|---|
-| Disponível na nuvem | `limite efetivo − saldos_credito_pessoas.saldo_aberto − Σ reservas_credito ativas de outros pagamentos`, calculado com `select … for update` na linha de `saldos_credito_pessoas` da pessoa (criada com zero se não existe) |
-| Resposta | `200 {reserva_id, expira_em}` ou `409 LIMITE_CREDITO_INSUFICIENTE {disponivel}` → o PDV oferece a liberação `pdv.pagamento.exceder_limite_credito` (PDV 16.8); a venda liberada segue sem reserva e cai na reconciliação (14.3) |
-| Consumo | Só pela aplicação do `venda.finalizada` que traz o mesmo `pagamento_venda_id`, na mesma transação que soma `saldos_credito_pessoas.saldo_aberto` (10.2) |
-| Liberação | `venda.cancelada` da venda em andamento ou `DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa) |
-| TTL | Longo: `now() + pdv.dias_max_offline dias` desde a criação (o pagamento a prazo é gravado logo em seguida e o caixa pode cair offline antes do push); tarefa a cada minuto marca `expirada` as vencidas |
+| Disponível na nuvem | `limite efetivo − saldos_credito_pessoas.saldo_aberto − Σ reservas_credito ativas e não vencidas de outros pagamentos`, calculado com a linha da **pessoa** `for no key update` (a mesma trava do recálculo do crédito que o push e a baixa tomam depois da 7300001; a rota não toma a 7300001); a linha do saldo só é lida, nunca criada (sem linha, saldo zero) |
+| Recusas | `409 CREDITO_BLOQUEADO {motivo}` (pessoa inativa ou excluída, `bloqueada_credito`, atraso acima de `financeiro.dias_bloqueio_atraso`, crédito de funcionário sem a categoria; só o `atraso` tem a liberação `pdv.pagamento.exceder_limite_credito`, os outros pedem outra forma); `409 LIMITE_CREDITO_INSUFICIENTE {limite, saldo_aberto, reservado, disponivel}` → o PDV oferece a liberação `pdv.pagamento.exceder_limite_credito` (PDV 16.8); a venda liberada segue sem reserva e cai na reconciliação (14.3); `409 RESERVA_DIVERGENTE {motivo}` (o pagamento já é de outra reserva, `outra_reserva`, ou já chegou na venda, `consumida`); `400 REQUISICAO_INVALIDA` (a `forma_pagamento_id` não é forma ativa de crédito) |
+| Resposta | `201 {reserva_id, pessoa_id, venda_id, pagamento_venda_id, valor, status, expira_em, em_uso_desde, limite, saldo_aberto, reservado, disponivel}` (o crédito depois da reserva, esta inclusive). O mesmo pagamento do mesmo terminal refaz a reserva com o valor novo |
+| Em uso | `PUT /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}/em-uso` quando o pagamento entra na venda gravada: a reserva passa a valer `pdv.dias_max_offline` dias (7 com a chave nula), sem encurtar; a vencida volta com as mesmas recusas da reserva nova; a liberada é `RESERVA_DIVERGENTE` |
+| Consumo | Só pela aplicação do `venda.finalizada` (qualquer versão) que traz o mesmo `pagamento_venda_id`, na mesma transação que soma `saldos_credito_pessoas.saldo_aberto` pela conta (10.2; com a `financeiro.integracao_ligada`): no fim da transação do evento, depois do financeiro, a pessoa `for no key update` e então a reserva (7300001 → pessoa → reserva, a ordem das rotas). Consome a `ativa` e a vencida ou `expirada` (deixaram de segurar o limite, e a venda que chegou é a delas); a `liberada` fica. O resultado do evento e a auditoria da venda levam o `reservas_credito_consumidas` (F4-B23b). **Com o financeiro da venda pendente** (o `FINANCEIRO_PENDENTE`: nenhuma conta, e o `saldo_aberto` sem a venda) **não consome**: a reserva segue `ativa`, segurando o limite até vencer, e o reprocessamento retroativo que gera a conta a consome na mesma transação. Se a pendência durar mais que a reserva (10 min, ou os dias do em-uso), o disponível fica maior que o real até o reprocessamento, como o de qualquer venda a prazo com o financeiro pendente (o alerta crítico é o aviso). Com a `financeiro.integracao_ligada` desligada consome também (o crédito online não acompanha a venda por conta nenhuma) |
+| Liberação | `venda.cancelada` da venda em andamento (forma B: as `ativa` com o `venda_id` dela ou com um `pagamento_venda_id` do payload, as pessoas travadas antes; `reservas_credito_liberadas` no resultado; F4-B23b) ou `DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa) |
+| TTL | **10 min** desde a reserva (`RESERVA_CREDITO_TTL_MINUTOS`) e, depois do em-uso, `pdv.dias_max_offline` dias (F4-Q12 = D305). A vencida sai do disponível pela própria soma (`expira_em > now()`); a tarefa a cada minuto (20.4, a mesma do vale) a marca `expirada` em lotes, com `for update skip locked` e sem travar a pessoa (não espera a rota, o push nem o heartbeat; a pulada vence no minuto seguinte); o `reservas_credito_em_uso` do heartbeat (21.1) estende as vivas do terminal (F4-B23b) |
+| Concorrência com o push | A reserva e o push de uma venda a prazo da mesma pessoa se serializam na linha da pessoa: quem chega depois lê o que o outro gravou (a reserva vê o saldo somado pelo push; o push aceita a venda sempre, e o disponível seguinte conta as duas). Sem deadlock: a rota não toma a 7300001 |
 | Sem resposta em 2 s | Vale a regra local (risco aceito, 14.2) |
 
 O que o PDV **não** sabe offline: vendas a prazo de outros caixas ainda não sincronizadas, parcelas que venceram
 depois do último cálculo de atraso, baixas feitas no ERP após o último pull. Por isso o limite local é uma estimativa.
+A nuvem refaz o `saldo_vencido` de quem teve parcela vencendo desde o `calculado_em` na tarefa diária das 04:43 de
+Brasília (F4-B22; README da API › decisão 332), e só dele: o atraso do item 5 cresce com os dias sem versão nova da
+linha, e o bloqueio é derivado (atraso > `financeiro.dias_bloqueio_atraso`) nos dois lados. A baixa e o estorno no
+escritório refazem o crédito na transação deles, com a base dos juros e da multa das parcelas
+(`parcelas_credito_pessoas.inicio_juros`, `juros_pagos_periodo`, `multa_paga`, modelo 3.5.5).
 
 ### 14.2 Riscos aceitos
 
 | Risco | Exposição máxima | Mitigação |
 |---|---|---|
 | Mesmo cliente compra a prazo em N caixas offline | Até N × limite disponível | `pdv.crediario_exige_online` (por loja); `pdv.limite_valor_venda`; `pdv.dias_max_offline` |
-| Mesmo cliente compra a prazo em N caixas **online** ao mesmo tempo | Nenhuma com a reserva respondida; até N × limite quando a reserva não responde em 2 s | Reserva atômica `POST /pessoas/{id}/credito/reservar` (`reservas_credito`, 14.1) |
+| Mesmo cliente compra a prazo em N caixas **online** ao mesmo tempo | Nenhuma com a reserva respondida; até N × limite quando a reserva não responde em 2 s | Reserva atômica `POST /sync/consultas/pessoas/{id}/credito/reservar` (`reservas_credito`, 14.1) |
 | Cliente pagou parcelas no ERP mas o PDV não sabe | Recusa indevida (cliente pede liberação) | aviso SSE do fluxo `pessoas` (pull imediato, prioridade normal, 18.1); consulta online |
 | Cliente entrou em atraso enquanto o PDV estava offline | Venda a prazo concedida a inadimplente | Atraso estimado (regra 5) |
 | Funcionário usa crédito para si | — | Bloqueio por CPF (PDV 16.9) |
@@ -4179,6 +4252,17 @@ depois do último cálculo de atraso, baixas feitas no ERP após o último pull.
    (`dados`: pessoa, limite, saldo, vendas envolvidas com terminal e se houve liberação). Excesso **com liberação** →
    severidade `info`; sem liberação (corrida offline) → `aviso`.
 3. O ERP decide (cobrar, ajustar limite, marcar `bloqueada_credito`). A nuvem não bloqueia sozinha.
+
+**Implementado no F4-B24 (README da API › decisão 335).** Um alerta aberto **por pessoa** (`entidade = 'pessoas'`,
+`chave_deduplicacao = limite_credito_excedido:<pessoa_id>`): a venda seguinte acima do limite com ele aberto entra em
+`dados.vendas` (as 20 mais recentes: venda, número, loja, caixa, terminal, `liberada`, `com_reserva`, valor e hora) e
+refaz o limite, o saldo e o excedido, sem alerta novo no resultado do push; a severidade é `info` só enquanto todas as
+vendas que entraram no alerta vieram com a liberação `limite_credito` (ou, do ERP, com a confirmação), e `aviso` a
+partir da primeira sem ela (guardado em `dados.alguma_sem_liberacao`: não volta a `info` quando a lista das 20 gira). Vale só com o financeiro da venda `gerado` (com a chave desligada ou a venda pendente não há saldo para
+conferir). O alerta **fecha sozinho** (`resolvido_em`, a resolução escrita) quando o recálculo do crédito da pessoa
+deixa o saldo dentro do limite (a baixa, o estorno, o cancelamento, a tarefa do atraso) e quando o cadastro muda o
+limite da pessoa; quando o saldo ainda não cabe, os dois refazem no aberto o limite, o saldo, o excedido e a mensagem; mudar o `financeiro.limite_credito_padrao` não recalcula ninguém (decisão 332), então o alerta de quem
+usa o padrão fecha no próximo recálculo. A venda do ERP (caixa 0) entra no mesmo alerta (ERP 7.2).
 
 ### 14.4 Vale-compra
 
@@ -4851,7 +4935,7 @@ asserção auditada).
 | `POST /sync/push` por terminal | 60 / min | |
 | `POST /sync/heartbeat` por terminal | 6 / min | |
 | `GET /sync/arquivos/*` por terminal | 300 / min | |
-| Endpoints online por terminal | 120 / min | Desde o F3-B45: a consulta e as reservas de vale e as consultas de venda (`SYNC_ONLINE_POR_MINUTO`); o F4 "Outras lojas" tem o próprio (30 / min) |
+| Endpoints online por terminal | 120 / min | Desde o F3-B45: a consulta e as reservas de vale e as consultas de venda (`SYNC_ONLINE_POR_MINUTO`); a consulta e a reserva do orçamento (F3-B60) e, desde o F4-B23, a consulta e as reservas de crédito entram na mesma conta; o F4 "Outras lojas" tem o próprio (30 / min) |
 | Busca de vendas por CPF/CNPJ por terminal | 10 / min | F3-B45 (`SYNC_CONSULTA_CLIENTE_POR_MINUTO`), além do limite dos endpoints online; limites de privacidade (20.7) |
 | Conferência de 4 dígitos do vale na reserva online | 5 erros por vale e 10 por terminal em 15 min | D214 (F3-B45): conferido antes do resumo; só o dígito errado conta; `Retry-After` até o erro mais antigo sair da janela |
 | Por empresa (soma dos terminais) | 3.000 / min | Protege o banco da empresa |
@@ -5002,6 +5086,7 @@ lá). Intervalo: 30 s sem SSE, 60 s com SSE (18.2). Requisição:
   ],
   "vendas_cancelamento_pendente": [],
   "reservas_vale_em_uso": [],
+  "reservas_credito_em_uso": [],
   "eventos_resolvidos_ack": [ "01a18776-e909-7fa4-91b7-e948d0e6e660" ],
   "comandos_resultado": [
     { "comando_id": "01a1878b-3a74-7009-a104-61e32a25a888", "status": "executado", "resultado": { "fluxo": "catalogo", "linhas": 251877 } },
@@ -5016,6 +5101,7 @@ lá). Intervalo: 30 s sem SSE, 60 s com SSE (18.2). Requisição:
 | `venda_ultimo_numero`, `vale_ultimo_numero` | Inteiros a partir de 0: o de venda até 999.999.999.999 (o que cabe no número exibido da venda, 13.1); o de vale até 9.999.999 (os 7 dígitos do sequencial no código do vale, 13.4); fora disso, 400 `REQUISICAO_INVALIDA`. `terminais` guarda o **maior** já informado (`greatest`: um heartbeat menor, como o de um backup antigo restaurado, não baixa o contador), e tanto a ativação seguinte do caixa (13.3) quanto o `numeracoes` do `GET /sync/estado` (5) só o consideram até o que a nuvem conhece + a margem (README da API › decisão 212) |
 | `vendas_cancelamento_pendente` | Ids de vendas com `venda.cancelada` gravado no outbox e ainda não confirmado (no máximo 50); usado pelo ERP para não cancelar a mesma venda (10.4). **O PDV ainda não preenche** (vai `[]`); a API já grava e o cancelamento pelo ERP já lê |
 | `reservas_vale_em_uso` | `pagamento_venda_id` dos pagamentos com vale gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50). A nuvem marca `em_uso_desde` e estende `expira_em` das `reservas_vale` ativas correspondentes, como `PUT /sync/consultas/vales/{id}/reservas/{pagamento_venda_id}/em-uso` (14.4, modelo 3.13.2). Desde o F3-B45 a API aplica: só as reservas **vivas** (`ativa` e não vencida) **deste terminal**, numa transação à parte depois da do heartbeat (o vale travado antes da reserva); a vencida não volta por aqui (quem decide é o `PUT`, com o disponível). Campo opcional (padrão `[]`): o caixa instalado não manda; desde o F3-B46 o PDV preenche com os pagamentos em vale aprovados da venda aberta ou do `venda.finalizada` ainda por confirmar (`RepositorioVales.ReservasEmUsoAsync`; o do vale lido offline, sem reserva, a nuvem ignora) |
+| `reservas_credito_em_uso` | `pagamento_venda_id` dos pagamentos a prazo (`a_prazo`, `credito_funcionario`, `e_boleto`) gravados localmente cujo `venda.finalizada` ainda não foi confirmado (no máximo 50, o mesmo `MAX_RESERVAS_EM_USO_HEARTBEAT`). Desde o F4-B23b a API faz o mesmo que no vale com as `reservas_credito` (14.1, modelo 3.9.9): só as **vivas** **deste terminal** passam a valer `pdv.dias_max_offline` dias (o `em_uso_desde` da primeira vez), numa transação à parte depois da do vale (as pessoas travadas antes das reservas, em ordem de id); a vencida e a `expirada` não voltam por aqui (quem decide é o `PUT …/credito/reservas/{pagamento_venda_id}/em-uso`, com o disponível e o bloqueio). Campo opcional (padrão `[]`): o caixa instalado não manda; o PDV passa a preencher com o crediário no caixa (F4-B26 a F4-B28) |
 | `eventos_resolvidos_ack` | `evento_id` dos itens de `eventos_resolvidos` que o PDV já aplicou localmente (inclusive os que já estavam aplicados: repetição). A nuvem grava `eventos_recebidos.resolucao_entregue_em` e para de reenviá-los |
 | `comandos_resultado` | Também é o **ack** dos comandos: `recebido` (gravado no PDV, ainda não executado), `executado`, `falhou` (com `resultado.erro`). Um comando sem ack continua sendo reenviado. No máximo 100 por heartbeat: a resposta nunca traz mais de 100 comandos (os demais, por ordem de criação, nos heartbeats seguintes) e o PDV manda os acks em fatias de até 100 |
 
@@ -5054,6 +5140,7 @@ Resposta:
 | `estado_local` = `desativando_confirmado` | `estado_local`, `desativacao_confirmada_em` + números finais `desativacao_ultima_sequencia`, `desativacao_venda_ultimo_numero`, `desativacao_vale_ultimo_numero`, `desativacao_nfce_ultimo_numero` (modelo 3.15.1) | `status = 'revogado'` (3.8) |
 | `vendas_cancelamento_pendente` | `terminais.vendas_cancelamento_pendente uuid[]` (modelo 3.15.1) | — |
 | `reservas_vale_em_uso` | `reservas_vale.em_uso_desde`/`expira_em` (não é guardado em `terminais`) | — |
+| `reservas_credito_em_uso` | `reservas_credito.em_uso_desde`/`expira_em` (não é guardado em `terminais`; F4-B23b) | — |
 | `eventos_resolvidos_ack` | `eventos_recebidos.resolucao_entregue_em` | — |
 | `resumo_vendas` | Reconciliação (11.6), não é guardado como coluna | — |
 | `comandos_resultado` | `comandos_terminal.status/entregue_em/executado_em/resultado` (ack, inclusive `recebido`) | — |

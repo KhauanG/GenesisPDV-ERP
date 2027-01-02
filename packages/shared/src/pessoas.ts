@@ -14,6 +14,7 @@ import {
 } from './campos.js';
 import type { SituacaoParcelaExibida } from './financeiro/contratos.js';
 import type { SituacaoOrcamento } from './orcamentos-erp.js';
+import type { AlertaVendasErp } from './vales-erp.js';
 import { paginacaoQuerySchema } from './paginacao.js';
 import { normalizarCnpj, somenteDigitos, validarCnpj, validarCpf } from './validadores.js';
 import { FILTROS_TREINO } from './vendas.js';
@@ -397,6 +398,20 @@ export interface CreditoPessoa {
   /** O bloqueio derivado: atraso maior que `financeiro.dias_bloqueio_atraso` (PDV 16.8 item 4). */
   bloqueadoPorAtraso: boolean;
   diasBloqueioAtraso: number;
+  /**
+   * O `LIMITE_CREDITO_EXCEDIDO` aberto da pessoa (F4-B24; SYNC 14.3): o saldo passou do limite numa venda aceita (o
+   * caixa offline, a liberação do supervisor, a confirmação do ERP), com as vendas envolvidas. Fecha sozinho quando o
+   * saldo volta para dentro do limite. Nulo sem alerta aberto.
+   */
+  alertaLimite: AlertaVendasErp | null;
+  /**
+   * Os alertas abertos dos recebimentos de crediário da pessoa no caixa (F4-B25), das lojas da sessão, do mais grave
+   * ao mais leve: o `FINANCEIRO_PENDENTE` do recebimento (crítico: as baixas não saíram pelo cadastro incompleto; sem
+   * "Ciente", fecha sozinho quando o reprocessamento lança o financeiro), o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o excedente
+   * que virou crédito do cliente) e o `RECEBIMENTO_CREDIARIO_DIVERGENTE`, esses dois com o "Ciente". Opcional: a API
+   * anterior ao F4-B25 não o manda.
+   */
+  alertasRecebimento?: AlertaVendasErp[];
 }
 
 /** Uma parcela em aberto da pessoa (o link leva à conta, ERP 14.2). */

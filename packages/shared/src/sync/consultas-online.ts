@@ -2,7 +2,9 @@
  * Consultas e reservas online do caixa (Fase 3, F3-B45; SYNC 1.4, 14.4, 20.3, 20.4, 21.1; MD 3.13.2; PDV 16.11, 23.1;
  * README da API › decisão 271): os contratos das rotas `/sync/consultas/vales/*` e `/sync/consultas/vendas/*`, as
  * mesmas fixtures no Vitest e no xUnit do PDV (`packages/shared/testes/sync/`), e desde o F3-B60 (decisão 289) os de
- * `/sync/consultas/orcamentos/*` (a fixture e o cliente do PDV chegam no F3-B63). Ficam num arquivo próprio porque usam
+ * `/sync/consultas/orcamentos/*` (a fixture e o cliente do PDV chegam no F3-B63) e desde o F4-B23 (decisão 333) os de
+ * `/sync/consultas/pessoas/:id/credito*` (as fixtures e o cliente do PDV chegam com o crediário no caixa, F4-B26,
+ * porque o `ContratosTests` do PDV exige um record para cada fixture da pasta). Ficam num arquivo próprio porque usam
  * o código do vale e do cupom de troca (`vales.ts`, que já importa de `contratos.ts`).
  *
  * São chamadas **fora do T13**: nenhum tipo de evento nem versão nova em `versoes_schema`. A API antiga responde 404
@@ -140,6 +142,103 @@ export const respostaReservaValeSchema = z.strictObject({
   disponivel: dinheiroSemSinal,
 });
 export type RespostaReservaVale = z.infer<typeof respostaReservaValeSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Crédito do cliente (SYNC 14.1; MD 3.9.9; Fase 4, F4-B23; F4-Q12 = D305; README da API › decisão 333)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * A reserva de crédito sem `em-uso` vence em 10 min, como a do vale (F4-Q12 = D305): o limite que o caixa travado no
+ * meio da venda segurava volta sozinho. Com o `em-uso`, vale `pdv.dias_max_offline` (`DIAS_RESERVA_EM_USO_PADRAO`).
+ */
+export const RESERVA_CREDITO_TTL_MINUTOS = 10;
+
+/**
+ * Por que o crédito está bloqueado (`409 CREDITO_BLOQUEADO`, `detalhes.motivo`, e o `motivo_bloqueio` da consulta):
+ * `inativa` (a pessoa inativa ou excluída na nuvem, SYNC 14.1 item 1), `manual` (`pessoas.bloqueada_credito`, item 2),
+ * `atraso` (o atraso estimado hoje maior que `financeiro.dias_bloqueio_atraso`, item 5) e, só na reserva com a forma
+ * de crédito de funcionário, `nao_funcionario` (a pessoa sem a categoria, item 1). O primeiro que vale: na consulta (e
+ * no `em-uso`) só há `inativa`, `manual` e `atraso`, nessa ordem; na reserva, a forma é conferida antes da trava da
+ * pessoa e o atraso depois dela, então a ordem é `inativa`, `manual`, `nao_funcionario`, `atraso`.
+ * Só o `atraso` tem a liberação do caixa `pdv.pagamento.exceder_limite_credito` (SYNC 14.1 "falha em 3–5", PDV 16.8
+ * item 4), como o limite; `inativa`, `manual` e `nao_funcionario` são recusas sem ela: o caixa pede outra forma.
+ */
+export const MOTIVOS_CREDITO_BLOQUEADO = ['inativa', 'manual', 'atraso', 'nao_funcionario'] as const;
+export type MotivoCreditoBloqueado = (typeof MOTIVOS_CREDITO_BLOQUEADO)[number];
+
+/**
+ * Query do `GET /sync/consultas/pessoas/:id/credito`: com o `pagamento_venda_id`, o `reservado` não conta a reserva
+ * deste pagamento (o caixa que vai refazer a própria reserva com outro valor vê o disponível para ela).
+ */
+export const creditoPessoaQuerySchema = z.object({
+  pagamento_venda_id: z.preprocess(minusculo, uuid).optional(),
+});
+export type CreditoPessoaQuery = z.infer<typeof creditoPessoaQuerySchema>;
+
+/**
+ * Resposta `200` do `GET /sync/consultas/pessoas/:id/credito` (SYNC 14.1): o crédito da pessoa na nuvem, que já conta
+ * as vendas a prazo que outros caixas enviaram. O `pessoa_id` é o da **pessoa canônica** (o id que virou alias responde
+ * por ela). O `limite` é o efetivo (`pessoas.limite_compras ?? financeiro.limite_credito_padrao`; `limite_proprio`
+ * diz qual); o `saldo_aberto`, o `saldo_vencido`, o `maior_atraso_dias`, o `calculado_em` e a `versao` são os da linha
+ * de `saldos_credito_pessoas` (sem linha: zeros e nulos); o `reservado` é a soma das reservas `ativa` e não vencidas de
+ * **outros** pagamentos; o `disponivel`, `limite − saldo_aberto − reservado`, nunca abaixo de zero. O `atraso` e o
+ * bloqueio são **derivados** (plano da Fase 4 › Padrões, sem coluna nova): o atraso estimado hoje (`atrasoCredito`,
+ * no fuso da empresa) e o bloqueio pelo primeiro motivo de `MOTIVOS_CREDITO_BLOQUEADO`.
+ */
+export const respostaConsultaCreditoSchema = z.strictObject({
+  agora_servidor: instante,
+  pessoa_id: uuid,
+  limite: dinheiroSemSinal,
+  limite_proprio: z.boolean(),
+  saldo_aberto: dinheiro,
+  reservado: dinheiroSemSinal,
+  disponivel: dinheiroSemSinal,
+  saldo_vencido: dinheiro,
+  maior_atraso_dias: inteiro.min(0),
+  atraso: inteiro.min(0),
+  dias_bloqueio_atraso: inteiro.min(0),
+  bloqueada: z.boolean(),
+  motivo_bloqueio: z.enum(MOTIVOS_CREDITO_BLOQUEADO).nullable(),
+  calculado_em: instante.nullable(),
+  /** `saldos_credito_pessoas.versao`: o caixa compara com a do espelho (o saldo da nuvem já chegou a ele?). */
+  versao: inteiro.min(0).nullable(),
+});
+export type RespostaConsultaCredito = z.infer<typeof respostaConsultaCreditoSchema>;
+
+/**
+ * `POST /sync/consultas/pessoas/:id/credito/reservar` (SYNC 14.1; MD 3.9.9): o pagamento a prazo que o caixa vai
+ * lançar, com os ids gerados no PDV antes da reserva. A `forma_pagamento_id` é opcional: com ela, a nuvem confere que é
+ * uma forma de crédito (a prazo, crédito de funcionário ou boleto) e, no crédito de funcionário, a categoria da pessoa.
+ * Com a mesma venda e o mesmo pagamento, a reserva do próprio terminal é refeita com o valor novo.
+ */
+export const reservarCreditoSchema = z.object({
+  venda_id: z.preprocess(minusculo, uuid),
+  pagamento_venda_id: z.preprocess(minusculo, uuid),
+  valor: dinheiroPositivo,
+  forma_pagamento_id: z.preprocess(minusculo, uuid).nullable().optional(),
+});
+export type ReservarCredito = z.infer<typeof reservarCreditoSchema>;
+
+/**
+ * Resposta das três rotas que gravam a reserva de crédito (`reservar` 201, `em-uso` e o `DELETE` 200): a reserva como
+ * ficou e o crédito da pessoa depois dela (o `reservado` de **todas** as reservas vivas, esta inclusive, e o
+ * `disponivel` que sobra). É a resposta gravada em `requisicoes_terminal` (SYNC 20.4).
+ */
+export const respostaReservaCreditoSchema = z.strictObject({
+  reserva_id: uuid,
+  pessoa_id: uuid,
+  venda_id: uuid,
+  pagamento_venda_id: uuid,
+  valor: dinheiroSemSinal,
+  status: z.enum(['ativa', 'consumida', 'liberada', 'expirada']),
+  expira_em: instante,
+  em_uso_desde: instante.nullable(),
+  limite: dinheiroSemSinal,
+  saldo_aberto: dinheiro,
+  reservado: dinheiroSemSinal,
+  disponivel: dinheiroSemSinal,
+});
+export type RespostaReservaCredito = z.infer<typeof respostaReservaCreditoSchema>;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Venda (D143 item 6, D222, D223, F3-Q23)

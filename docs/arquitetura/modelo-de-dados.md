@@ -1776,7 +1776,7 @@ que altera `parcelas_financeiras`/`baixas_financeiras` de contas a receber dessa
 | `saldo_vencido` | `numeric(15,2)` | não | `0` | Parte vencida |
 | `maior_atraso_dias` | `integer` | não | `0` | Dias da parcela vencida mais antiga |
 | `parcelas_abertas` | `integer` | não | `0` | |
-| `calculado_em` | `timestamptz` | não | `now()` | Atrasos mudam com o tempo: tarefa diária recalcula `saldo_vencido`/`maior_atraso_dias` |
+| `calculado_em` | `timestamptz` | não | `now()` | O instante do último recálculo que gravou a linha: o `maior_atraso_dias` vale nele, e o atraso de hoje é `maior_atraso_dias + dias desde calculado_em` (com `saldo_vencido > 0`). A tarefa diária recalcula só quem teve parcela vencendo desde ele |
 
 - `uq_saldos_credito_pessoas_pessoa_id (pessoa_id)`.
 - Mantida pelo `recalcularCreditoPessoa` da API (F4-B3; README da API › decisão 310), junto com
@@ -1784,6 +1784,13 @@ que altera `parcelas_financeiras`/`baixas_financeiras` de contas a receber dessa
   forma de crédito, na mesma transação e com a 7300001 já presa. Grava só o que mudou: no dia seguinte, só o atraso
   maior (o caixa estima pelo `calculado_em`) não regrava a linha nem sobe a versão. A pessoa sem nada aberto e sem
   limite próprio não ganha linha (o caixa usa o limite padrão).
+- **Tarefa diária do atraso** (F4-B22; README da API › decisão 332): `genesis-credito-atraso`, às 04:43 de Brasília, por
+  empresa, refaz (em lotes curtos com a 7300001) só as pessoas com parcela de crédito aberta que **venceu desde o
+  último `calculado_em`** (no fuso da loja da conta): o `saldo_vencido` muda uma vez por parcela. Quem não teve parcela
+  vencendo não ganha versão; o bloqueio por atraso (atraso > `financeiro.dias_bloqueio_atraso`) é derivado na leitura,
+  pela API e pelo caixa, sem coluna. Mudar a `dias_bloqueio_atraso` ou o `limite_credito_padrao` não recalcula nada (as
+  chaves descem e são lidas na hora). A reconstrução de uma empresa é o `db:recalcular-credito` (sem `--corrigir`, só
+  confere).
 
 #### 3.5.4 `pessoas_relevancia_loja` (P, ↓ loja)
 
@@ -1856,8 +1863,14 @@ logicamente (a exclusão desce).
 | `vencimento` | `date` | não | — | |
 | `valor` | `numeric(15,2)` | não | — | Valor original |
 | `saldo` | `numeric(15,2)` | não | — | Em aberto |
-| `dias_atraso` | `integer` | não | `0` | Recalculado pela tarefa diária de `saldos_credito_pessoas`; o PDV recalcula pela data corrigida para juros/multa |
+| `dias_atraso` | `integer` | não | `0` | Vale no recálculo que gravou a linha (não é regravado todo dia: só junto com outra coluna); o PDV recalcula pela data corrigida para juros/multa |
+| `inicio_juros` | `date` | sim | — | Início do período dos juros (`resumoBaixas.inicioJuros`, D309): a data da última baixa válida que abateu principal; nulo quando não há nenhuma (os juros correm do vencimento). O nulo é um valor definitivo, não "ainda não calculado", e a coluna nunca guarda o vencimento; a baixa que ficou só nos juros e na multa não muda o início. Desde a 0038 (F4-B21; README da API › decisão 331); calculada pela nuvem desde o F4-B22 (decisão 332), pelo `resumoBaixas` das baixas da parcela, no recálculo que a baixa e o estorno chamam na transação deles |
+| `juros_pagos_periodo` | `numeric(15,2)` | não | `0` | `resumoBaixas.jurosPagosPeriodo`: os juros das baixas válidas sem principal datadas depois de `inicio_juros` (todas, com ele nulo); a baixa que fica toda nos juros não fecha o período (D309) |
+| `multa_paga` | `numeric(15,2)` | não | `0` | `resumoBaixas.multaPaga`: a soma das multas das baixas válidas (a multa se cobra uma vez) |
 
+- O caixa aloca o recebimento (PDV 16.13) com as três últimas colunas, para não cobrar de novo os juros desde o
+  vencimento e a multa da parcela que já teve baixa parcial; o PDV instalado descarta as colunas que não conhece, e o
+  PDV novo volta o cursor do `pessoas` na migração EF `CreditoParcelas` (D313, padrão até a confirmação do dono).
 - `uq_parcelas_credito_pessoas_parcela (parcela_financeira_id) where excluido_em is null`; `ix_parcelas_credito_pessoas_pessoa_id`.
 
 #### 3.5.6 `saldos_vasilhame_pessoas` (P, ↓ pela pessoa)
@@ -3250,27 +3263,43 @@ pessoa (pagamentos em caixas diferentes).
 | CP | | | | |
 | `pessoa_id` | `uuid` | não | — | → `pessoas` |
 | `terminal_id` | `uuid` | não | — | → `terminais` |
-| `venda_id` | `uuid` | não | — | Venda local que vai usar o crédito (id gerado no PDV) |
-| `pagamento_venda_id` | `uuid` | não | — | Id do pagamento gerado no PDV antes da reserva |
+| `loja_id` | `uuid` | não | — | → `lojas` (a do terminal; desde a 0038, F4-B21) |
+| `venda_id` | `uuid` | não | — | Venda local que vai usar o crédito (id gerado no PDV; **sem FK**: a reserva nasce antes de a venda chegar) |
+| `pagamento_venda_id` | `uuid` | não | — | Id do pagamento gerado no PDV antes da reserva (sem FK, pelo mesmo motivo) |
 | `valor` | `numeric(15,2)` | não | — | > 0 |
 | `status` | `varchar(10)` | não | `'ativa'` | `ativa`, `consumida`, `liberada`, `expirada` |
-| `expira_em` | `timestamptz` | não | — | `now() + pdv.dias_max_offline dias` (7 dias com a chave nula, roadmap D35) na criação (TTL longo: o pagamento a prazo é gravado logo em seguida e o caixa pode cair offline antes do push) |
+| `em_uso_desde` | `timestamptz` | sim | — | A reserva que o caixa marcou em uso (o pagamento gravado, ainda sem push) |
+| `requisicao_id` | `uuid` | não | — | O `X-Requisicao-Id` da reserva (idempotente, SYNC 14.1) |
+| `expira_em` | `timestamptz` | não | — | `now() + 10 min` na reserva (`RESERVA_CREDITO_TTL_MINUTOS`) e, no em-uso, `now() + pdv.dias_max_offline dias` (7 dias com a chave nula, roadmap D35), sem encurtar (F4-Q12 = D305; F4-B23) |
 | `consumida_em`, `liberada_em` | `timestamptz` | sim | — | |
 
 - `uq_reservas_credito_pagamento (pagamento_venda_id)`; `ix_reservas_credito_pessoa_id_status (pessoa_id, status)`;
-  `ck_reservas_credito_status`, `ck_reservas_credito_valor (valor > 0)`.
+  `ix_reservas_credito_terminal_id`, `ix_reservas_credito_loja_id`; `ck_reservas_credito_status`,
+  `ck_reservas_credito_valor (valor > 0)`. Versão local (`fn_versao_local`): só da nuvem, não desce nem sobe. Criada na
+  0038 (F4-B21; README da API › decisão 331); as rotas chegaram no F4-B23 (decisão 333), o consumo e a expiração no
+  F4-B23b.
 - **Disponível na nuvem** = limite efetivo (`pessoas.limite_compras ?? financeiro.limite_credito_padrao`) −
   `saldos_credito_pessoas.saldo_aberto` − Σ `valor` das reservas ativas (`status = 'ativa' and expira_em > now()`) de
-  outros pagamentos. `POST /pessoas/{id}/credito/reservar {valor, venda_id, pagamento_venda_id, requisicao_id}` grava a
-  reserva com `select … for update` na linha de `saldos_credito_pessoas` da pessoa (criada com zero se não existe) e
-  responde `200 {reserva_id, expira_em}` ou `409 LIMITE_CREDITO_INSUFICIENTE {disponivel}`; `GET /pessoas/{id}/credito`
-  também desconta as reservas ativas de outros pagamentos.
-- **Consumo**: só pela aplicação do `venda.finalizada` que traz o mesmo `pagamento_venda_id`, na mesma transação que
-  soma o pagamento a `saldos_credito_pessoas.saldo_aberto` (`status = 'consumida'`, `consumida_em`).
-- **Liberação**: `venda.cancelada` da venda em andamento (B) ou
-  `DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa) → `status = 'liberada'`,
-  `liberada_em`.
-- **Expiração**: tarefa a cada minuto marca `expirada` as reservas `ativa` com `expira_em <= now()`. Venda a prazo
+  outros pagamentos (F4-B23; README da API › decisão 333). `POST /sync/consultas/pessoas/{id}/credito/reservar
+  {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}` grava a reserva com a linha da **pessoa** `for no key
+  update` (a mesma trava do recálculo do crédito; a linha de `saldos_credito_pessoas` só é lida, nunca criada: sem ela,
+  saldo zero) e responde `201` com a reserva e o crédito depois dela, ou `409 LIMITE_CREDITO_INSUFICIENTE {limite,
+  saldo_aberto, reservado, disponivel}` ou `409 CREDITO_BLOQUEADO {motivo}` (pessoa inativa, `bloqueada_credito`,
+  atraso, crédito de funcionário sem a categoria); `GET /sync/consultas/pessoas/{id}/credito` também desconta as
+  reservas ativas de outros pagamentos. O mesmo pagamento do mesmo terminal refaz a reserva (`requisicao_id` novo);
+  `PUT …/reservas/{pagamento_venda_id}/em-uso` grava o `em_uso_desde` e estende o `expira_em`.
+- **Consumo**: só pela aplicação do `venda.finalizada` (qualquer versão) que traz o mesmo `pagamento_venda_id`, na
+  mesma transação que soma o pagamento a `saldos_credito_pessoas.saldo_aberto` (`status = 'consumida'`,
+  `consumida_em`; a `ativa` e também a vencida ou `expirada`; a `liberada` fica), no fim dela, com a pessoa travada
+  antes da reserva (F4-B23b; README da API › decisão 334). Com o financeiro da venda pendente (sem conta, o saldo
+  aberto sem a venda) a reserva fica `ativa`, e o reprocessamento retroativo que gera a conta a consome.
+- **Liberação**: `venda.cancelada` da venda em andamento (B: as `ativa` da venda e dos pagamentos dela; F4-B23b) ou
+  `DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa; F4-B23) →
+  `status = 'liberada'`, `liberada_em`.
+- **Expiração**: a tarefa a cada minuto (`genesis-manutencao-online`, a mesma do vale) marca `expirada` as reservas
+  `ativa` com `expira_em <= now()`, em lotes com `for update skip locked` e sem travar a pessoa (a vencida já saía do
+  disponível pela soma); o `reservas_credito_em_uso` do heartbeat estende as vivas do terminal, como o em-uso
+  (F4-B23b). Venda a prazo
   liberada com `pdv.pagamento.exceder_limite_credito` depois de um `409` segue sem reserva e cai na reconciliação
   (sincronizacao.md 14.3).
 
@@ -4080,15 +4109,31 @@ Recebimento de parcelas de crediário/caderneta no caixa (PDV 16.13), aceito off
 | `ocorrido_em` | `timestamptz` | não | — | |
 | `cancelado` | `boolean` | não | `false` | |
 | `cancelado_em`, `cancelado_por_id`, `motivo_cancelamento` | | sim | — | Só na sessão aberta, com `pdv.caixa.cancelar_movimento` |
+| `saldo_local_antes` | `numeric(15,2)` | sim | — | O saldo em aberto que o caixa viu antes do recebimento (do payload; a auditoria do recebimento offline). Só da nuvem (fora das colunas do payload) |
+| `excedente` | `numeric(15,2)` | não | `0` | O recebido acima das parcelas abertas na nuvem, calculado pelo handler (F4-B25); >= 0 |
+| `sessao_caixa_cancelamento_id` | `uuid` | sim | — | → `sessoes_caixa`: a sessão do cancelamento (do mesmo terminal, pode ser outra que a do recebimento); só com `cancelado` |
 
 - `ix_recebimentos_crediario_sessao_caixa_id`; `ix_recebimentos_crediario_pessoa_id`;
-  `ck_recebimentos_crediario_valores (valor_total > 0 and valor_juros >= 0 and valor_multa >= 0 and valor_desconto >= 0)`;
-  `ck_recebimentos_crediario_cancelado (not cancelado or (cancelado_em is not null and motivo_cancelamento is not null))`.
-  Imutável exceto as colunas de cancelamento (1.6).
+  `ck_recebimentos_crediario_valores (valor_total > 0 and valor_juros >= 0 and valor_multa >= 0 and valor_desconto >= 0
+  and excedente >= 0)`;
+  `ck_recebimentos_crediario_cancelado (not cancelado or (cancelado_em is not null and motivo_cancelamento is not null))`;
+  `ck_recebimentos_crediario_sessao_cancelamento (sessao_caixa_cancelamento_id is null or cancelado)`;
+  `ck_recebimentos_crediario_aberto (cancelado or (cancelado_em is null and cancelado_por_id is null and
+  motivo_cancelamento is null))` (o aberto não leva a data, o autor nem o motivo do cancelamento);
+  `ck_recebimentos_crediario_parcelas (jsonb_typeof(parcelas) = 'array')`.
+  Imutável exceto as colunas de cancelamento e o `excedente` (1.6); nasce sem cancelamento
+  (`tg_recebimentos_crediario_nasce_aberto`), e o cancelamento é de mão única e só numa sessão do mesmo terminal
+  (`tg_recebimentos_crediario_cancelamento`); sem exclusão física. Versão local (`fn_versao_local`): não desce.
+  Criada na 0038 (F4-B21; README da API › decisão 331); o handler do `crediario.recebido` desde o F4-B25 (README da API ›
+  decisão 336: grava o `excedente` e, no cartão, a `conta_financeira_id` do pagamento; o cancelamento no F4-B25b).
 
 `pagamentos_recebimento_crediario`: mesmas colunas de `pagamentos_venda` (3.11.4) com `recebimento_crediario_id uuid
 not null → recebimentos_crediario` no lugar de `venda_id`; formas permitidas: dinheiro, PIX, cartão (sem crediário nem
-vale). `uq_pagamentos_recebimento_crediario_sequencia (recebimento_crediario_id, sequencia)`. O dinheiro entra no
+vale): `ck_pagamentos_recebimento_crediario_tipo_forma (tipo_forma in ('dinheiro','pix','cartao_credito','cartao_debito'))`,
+e o troco só no dinheiro (`ck_pagamentos_recebimento_crediario_troco`). `uq_pagamentos_recebimento_crediario_sequencia
+(recebimento_crediario_id, sequencia)`. A `conta_financeira_id` (o gancho do financeiro, F4-B25) é só da nuvem; TEF, PIX
+e vale **sem FK** (ids do PDV, como em `pagamentos_venda`). Imutável exceto o `status` (o estorno do cancelamento) e a
+`conta_financeira_id`; sem exclusão física; versão local. O dinheiro entra no
 calculado da sessão (`recebimento_crediario_dinheiro`, PDV 20.4) e no fechamento por forma.
 
 #### 3.12.6 `movimentos_vasilhame` (D, ↑)

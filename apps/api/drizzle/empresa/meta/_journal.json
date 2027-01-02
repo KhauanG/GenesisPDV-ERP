@@ -267,6 +267,13 @@
       "when": 1798721857465,
       "tag": "0037_compensacao_baixas",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798850553917,
+      "tag": "0038_credito_caixa",
+      "breakpoints": true
     }
   ]
 }
