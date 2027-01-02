@@ -436,11 +436,19 @@ describe('migração 0036_fase4_financeiro (F4-B1 e F4-B1b)', () => {
     // A validação das FKs dos ganchos é a única diferença: a existente parou na 0037 (como a 0036 as deixa), e a nova
     // passou pela preparação da 0038, que as valida (tabelas vazias).
     const ehGancho = (conname: string) => FKS_GANCHOS_FINANCEIRO.some(([, fk]) => fk === conname);
+    // A 0038 também põe colunas NOT NULL no espelho parcelas_credito_pessoas; o PostgreSQL 18 registra o NOT NULL
+    // como restrição (contype 'n'), que a existente, parada na 0037, ainda não tem.
+    const daMigracao0038 = new Set([
+      'parcelas_credito_pessoas_juros_pagos_periodo_not_null',
+      'parcelas_credito_pessoas_multa_paga_not_null',
+    ]);
     const semValidacaoDosGanchos = (e: Awaited<ReturnType<typeof estrutura>>) => ({
       ...e,
-      restricoes: e.restricoes.map((r) =>
-        ehGancho(r.conname) ? { ...r, valida: null, definicao: r.definicao.replace(/ NOT VALID$/, '') } : r,
-      ),
+      restricoes: e.restricoes
+        .filter((r) => !daMigracao0038.has(r.conname))
+        .map((r) =>
+          ehGancho(r.conname) ? { ...r, valida: null, definicao: r.definicao.replace(/ NOT VALID$/, '') } : r,
+        ),
     });
     expect(semValidacaoDosGanchos(existente)).toEqual(semValidacaoDosGanchos(nova));
     expect(nova.seq).toEqual({ cache_size: 1 });
