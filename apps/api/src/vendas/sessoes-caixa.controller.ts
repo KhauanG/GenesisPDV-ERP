@@ -36,7 +36,11 @@ import {
   COLUNAS_SESSOES_CAIXA as COLUNAS,
   COM_DIFERENCA_SESSOES_CAIXA as COM_DIFERENCA,
   DE_SESSOES_CAIXA as DE,
+  esperadoDinheiroSessao,
   situacaoSessao,
+  sqlCanceladosDepoisDoFechamento,
+  sqlTermosDinheiroSessao,
+  type TermosDinheiroSessao,
 } from './sessoes-caixa-comum.js';
 
 /** A tolerância da conferência (D114): a diferença de cada forma até este valor ainda é "Conferida". */
@@ -378,24 +382,8 @@ async function detalheSessao(
             left join formas_pagamento fp on fp.id = m.forma_pagamento_id
             left join usuarios ur on ur.id = m.quem_retira_usuario_id
            where m.sessao_caixa_id = ${sessaoId} order by m.ocorrido_em, m.id`),
-    // PDV 20.4 (`ApuracaoCaixa`): pagamentos aprovados de vendas finalizadas na sessão, mesmo canceladas depois
-    // (o estorno subtrai pelo movimento, na sessão em que o dinheiro saiu), e os movimentos não cancelados.
-    db.execute<Record<string, string>>(sql`
-          select
-            coalesce((select sum(pg.valor) from pagamentos_venda pg join vendas v on v.id = pg.venda_id
-                       where v.sessao_caixa_id = ${sessaoId} and v.finalizada_em is not null
-                         and pg.status in ('aprovado', 'estornado') and pg.tipo_forma = 'dinheiro'), 0)::numeric(15, 2)::text as vendas,
-            coalesce((select sum(pg.troco) from pagamentos_venda pg join vendas v on v.id = pg.venda_id
-                       where v.sessao_caixa_id = ${sessaoId} and v.finalizada_em is not null
-                         and pg.status in ('aprovado', 'estornado') and pg.tipo_forma <> 'dinheiro'), 0)::numeric(15, 2)::text as troco,
-            coalesce(sum(m.valor) filter (where m.tipo = 'reforco'), 0)::numeric(15, 2)::text as reforcos,
-            coalesce(sum(m.valor) filter (where m.tipo = 'sangria'), 0)::numeric(15, 2)::text as sangrias,
-            coalesce(sum(m.valor) filter (where m.tipo = 'estorno_venda'
-                                            and (fp.id is null or fp.tipo_forma = 'dinheiro')), 0)::numeric(15, 2)::text as estornos,
-            coalesce(sum(m.valor) filter (where m.tipo = 'devolucao_troca'), 0)::numeric(15, 2)::text as devolucoes,
-            coalesce(sum(m.valor) filter (where m.tipo = 'sangria_fechamento'), 0)::numeric(15, 2)::text as sangria_fechamento
-            from movimentos_caixa m left join formas_pagamento fp on fp.id = m.forma_pagamento_id
-           where m.sessao_caixa_id = ${sessaoId} and not m.cancelado`),
+    // PDV 20.4 (`ApuracaoCaixa`): os termos do dinheiro, com o recebimento de crediário (F4-B25b).
+    db.execute<TermosDinheiroSessao & Record<string, string>>(sqlTermosDinheiroSessao(sessaoId)),
     // F3-B52b (README › decisão 278): a baixa interna (`baixaInterna`) fica fora das vendas e das canceladas, como no
     // resumo diário do caixa (PDV 16.14), e é contada à parte (a finalizada), para a quantidade do caixa bater.
     db.execute<Record<string, unknown>>(sql`
@@ -409,16 +397,10 @@ async function detalheSessao(
            where v.sessao_caixa_id = ${sessaoId}`),
   ]);
   const d = dinheiro[0]!;
-  const esperado = dec(r.fundo_troco as string)
-    .plus(dec(d.vendas))
-    .minus(dec(d.troco))
-    .plus(dec(d.reforcos))
-    .minus(dec(d.sangrias))
-    .minus(dec(d.estornos))
-    .minus(dec(d.devolucoes));
+  const esperado = esperadoDinheiroSessao(r.fundo_troco as string, d);
   const v = vendas[0]!;
   const lojaId = r.loja_id as string;
-  const [conferidas, tolerancia, pendentes, quebraSobra] = await Promise.all([
+  const [conferidas, tolerancia, pendentes, quebraSobra, canceladosDepois] = await Promise.all([
     r.conferencia_id
       ? db.execute<Record<string, string>>(sql`
               select cf.forma_pagamento_id, cf.valor_conferido::text as conferido, cf.diferenca::text as diferenca
@@ -448,6 +430,10 @@ async function detalheSessao(
                               where p.conta_id = c.id and p.excluido_em is null and p.situacao <> 'cancelada')
                order by c.codigo`)
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    // F4-B25b: o recebimento de crediário cancelado nesta sessão que chegou depois do fechamento (o aviso abaixo).
+    r.fechamento_id
+      ? db.execute<{ quantidade: number; valor: string }>(sqlCanceladosDepoisDoFechamento(sessaoId))
+      : Promise.resolve({ rows: [] as { quantidade: number; valor: string }[] }),
   ]);
   const avisos: AvisoConferenciaCaixa[] = [];
   if (pendentes.length)
@@ -459,13 +445,32 @@ async function detalheSessao(
         'erro do terminal antes de conferir.',
     });
   const dinheiroCaixa = formas.find((f) => f.tipo_forma === 'dinheiro');
-  if (dinheiroCaixa && !dec(dinheiroCaixa.calculado as string).equals(esperado))
+  if (dinheiroCaixa && !dec(dinheiroCaixa.calculado as string).equals(esperado)) {
+    const divergencia =
+      `O caixa calculou ${reais(dinheiroCaixa.calculado as string)} em dinheiro e o cálculo da nuvem dá ` +
+      `${reais(decTexto(esperado, 2))}`;
+    const tardios = canceladosDepois.rows[0];
+    // O cancelamento do recebimento que chegou depois do fechamento explica a diferença (ou parte dela): o evento
+    // chegou, e a causa está no alerta do recebimento cancelado, não num evento retido.
+    const explicada =
+      tardios && tardios.quantidade > 0
+        ? dec(dinheiroCaixa.calculado as string)
+            .minus(esperado)
+            .equals(dec(tardios.valor))
+        : null;
     avisos.push({
       codigo: 'calculo_divergente',
       mensagem:
-        `O caixa calculou ${reais(dinheiroCaixa.calculado as string)} em dinheiro e o cálculo da nuvem dá ` +
-        `${reais(decTexto(esperado, 2))}: ainda falta chegar (ou está retido) algum evento desta sessão.`,
+        explicada === null
+          ? `${divergencia}: ainda falta chegar (ou está retido) algum evento desta sessão.`
+          : `${divergencia}: o cancelamento de ${tardios!.quantidade} recebimento(s) de crediário desta sessão ` +
+            `(${reais(tardios!.valor)} devolvido(s) em dinheiro) chegou à nuvem depois do fechamento (o cálculo da ` +
+            'nuvem já o tira). Confira a gaveta pelo alerta do recebimento cancelado (no Resumo financeiro da pessoa)' +
+            (explicada
+              ? '.'
+              : '; o resto da diferença é de algum evento desta sessão que ainda falta chegar (ou está retido).'),
     });
+  }
   const conferencia: ConferenciaCaixaDetalhe | null = r.conferencia_id
     ? {
         id: r.conferencia_id as string,
@@ -526,6 +531,7 @@ async function detalheSessao(
       sangrias: d.sangrias!,
       estornosDinheiro: d.estornos!,
       devolucoes: d.devolucoes!,
+      recebimentosCrediarioDinheiro: d.recebimentos_crediario!,
       esperado: decTexto(esperado, 2),
       sangriaFechamento: d.sangria_fechamento!,
     },

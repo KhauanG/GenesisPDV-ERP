@@ -9,6 +9,8 @@ import {
   ACOES_LIBERACAO_FASE3,
   ACOES_LIBERACAO_VENDA,
   CONTRATOS_EVENTOS,
+  ESTORNOS_PAGAMENTO,
+  ESTORNOS_RECEBIMENTO_CREDIARIO,
   formaVendaCancelada,
   MOTIVO_CANCELAMENTO_VENDA_MAX,
   MOTIVO_CANCELAMENTO_VENDA_MIN,
@@ -1102,5 +1104,31 @@ describe('crediario.* v1 (F4-B21; SYNC 9.25; PDV 16.13)', () => {
     recusa((x) => (x.pagamentos_recebimento_crediario[0].status = 'aprovado'));
     recusa((x) => (x.pagamentos_recebimento_crediario = []));
     recusa((x) => x.pagamentos_recebimento_crediario.push({ ...x.pagamentos_recebimento_crediario[0] }));
+  });
+
+  it('o estorno do cancelamento: só a lista menor por forma (`ESTORNOS_RECEBIMENTO_CREDIARIO`), não a da venda', () => {
+    const c = 'crediario.recebimento_cancelado.payload.json';
+    const s = payloadCrediarioRecebimentoCanceladoSchema;
+    const comEstorno = (estorno: string) =>
+      s.safeParse(com(c, (x) => (x.pagamentos_recebimento_crediario[0].estorno = estorno))).success;
+    const aceitos = new Set<string>(Object.values(ESTORNOS_RECEBIMENTO_CREDIARIO).flat());
+    // Cada estorno da união passa no zod (o handler confere a forma gravada do pagamento).
+    for (const e of aceitos) expect(comEstorno(e), e).toBe(true);
+    // Os da 9.9 que ficam de fora: o técnico, o O22 e os só da venda.
+    const deFora = ESTORNOS_PAGAMENTO.filter((e) => !aceitos.has(e));
+    expect([...deFora].sort()).toEqual(
+      [
+        'credito_cancelado',
+        'devolvido_em_dinheiro',
+        'dinheiro_nao_devolvido',
+        'transferido',
+        'vale_restituido',
+      ].sort(),
+    );
+    for (const e of deFora) expect(comEstorno(e), e).toBe(false);
+    // O dinheiro só volta em dinheiro; o PIX e o cartão, pela forma deles.
+    expect(ESTORNOS_RECEBIMENTO_CREDIARIO.dinheiro).toEqual(['dinheiro_devolvido']);
+    expect(ESTORNOS_RECEBIMENTO_CREDIARIO.pix).not.toContain('dinheiro_devolvido');
+    expect(ESTORNOS_RECEBIMENTO_CREDIARIO.cartao_credito).not.toContain('dinheiro_devolvido');
   });
 });

@@ -1371,6 +1371,7 @@ const SESSAO_DETALHE: SessaoCaixaDetalhe = {
     sangrias: '0.00',
     estornosDinheiro: '40.00',
     devolucoes: '0.00',
+    recebimentosCrediarioDinheiro: '0.00',
     esperado: '225.00',
     sangriaFechamento: '223.50',
   },

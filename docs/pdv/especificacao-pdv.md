@@ -2800,12 +2800,19 @@ Junto com o crediário (16.8): o cliente paga parcelas no balcão, sem ir ao esc
    as baixas seguem as parcelas, os juros e a multa que o caixa calculou e imprimiu (sem recalcular, D314); os juros
    ou o saldo diferentes dos da nuvem só avisam ("Juros ou saldo do recebimento diferentes").
 10. **Cancelamento**: só na sessão aberta, com `pdv.caixa.cancelar_movimento` e motivo; sobe
-    `crediario.recebimento_cancelado` e a nuvem estorna as baixas.
+    `crediario.recebimento_cancelado` e a nuvem estorna as baixas. Na nuvem (F4-B25b; README da API › decisões 338 e
+    339): cada pagamento com o estorno da forma dele (o dinheiro devolvido; o PIX pela devolução; o cartão pelo TEF, só
+    no pagamento que passou por ele, ou na maquininha); o excedente e o crédito do cliente ainda não usado cancelam
+    junto. Um cancelamento que chega com a sessão já fechada (o caixa offline fechado à força, por exemplo) é aceito,
+    com o aviso "Recebimento de crediário cancelado para conferir" no ERP; a recusa com a sessão fechada é daqui, na
+    hora. A venda a prazo cancelada depois de fechada a sessão do recebimento de uma parcela dela deixa o valor pago
+    como crédito do cliente (D315).
 
 Critérios de aceite:
 - [ ] Receber R$ 150,00 de um cliente com 3 parcelas de R$ 100,00 baixa a 1ª inteira e R$ 50,00 da 2ª (o lado da nuvem
   desde o F4-B25, `recebimento-crediario-eventos.test.ts`; o do caixa no F4-B27/B28).
-- [ ] O dinheiro recebido aparece no calculado do fechamento e no dinheiro da gaveta.
+- [ ] O dinheiro recebido aparece no calculado do fechamento e no dinheiro da gaveta. (O lado da nuvem desde o F4-B25b: o detalhe da
+  sessão, a conferência e o relatório "Fechamento de caixa", sem o cancelado; `recebimento-crediario-cancelamento.test.ts`.)
 - [ ] Recebimento offline sobe ao reconectar e o ERP mostra as baixas nas contas a receber.
 
 ### 16.14 Baixa interna (avarias / uso e consumo) — Fase PDV-2 (Fase 3, F3-B51 a B52b)
@@ -3467,7 +3474,13 @@ dinheiro_gaveta = sessoes_caixa.fundo_troco
   − Σ movimentos_caixa 'estorno_venda' de forma dinheiro (registrados nesta sessão, de qualquer venda)
   − Σ movimentos_caixa 'devolucao_troca' (troca em dinheiro e resgate de vale, 23 / sincronizacao.md 9.16–9.17)
   + Σ recebimentos de crediário em dinheiro na sessão (16.13)
+  − Σ recebimentos de crediário em dinheiro cancelados NA sessão (de qualquer sessão)
 ```
+
+O recebimento de crediário entra pelo `valor` do pagamento em dinheiro (o troco já descontado) e, cancelado, sai da
+sessão em que foi cancelado (como o estorno da venda): recebido e cancelado na mesma sessão soma zero. Na nuvem é o
+termo `recebimentosCrediarioDinheiro` de `apps/api/src/vendas/sessoes-caixa-comum.ts` (F4-B25b; README da API ›
+decisão 338), o mesmo do detalhe da sessão, do aviso da conferência e do relatório "Fechamento de caixa".
 
 O troco de dinheiro (`pagamentos_venda.troco` da forma dinheiro) já está descontado do `valor` (16.4). O troco que
 sai da gaveta por uma forma **não dinheiro** com Permite Troco (ex.: vale-alimentação de R$ 50 numa compra de R$ 45)

@@ -265,6 +265,119 @@ describe('estornoDaVenda (F4-B17)', () => {
     expect(mensagem(r)).not.toContain('Estorne o recebimento no financeiro');
   });
 
+  describe('o portão do F4-B29 (D315): a parcela paga no caixa com a sessão do recebimento fechada', () => {
+    const PLANO_CREDITOS = id(23);
+    const PESSOA = id(24);
+    const RECEBIMENTO = id(25);
+    /** A caderneta com a primeira parcela paga no caixa: a baixa `crediario_caixa` da sessão fechada. */
+    const doCaixaFechado = (pg: PagamentoDoEstorno) => {
+      const k = contaDe(pg, ['10.00', '10.00', '10.00'], 1, { pessoaId: PESSOA });
+      const baixa = k.parcelas[0]!.baixasValidas[0]!;
+      const fechada = {
+        id: baixa,
+        recebimentoId: RECEBIMENTO,
+        valorPago: '10.00',
+        contaCorrenteId: CAIXA_LOJA,
+        formaPagamentoId: FORMAS.dinheiro,
+      };
+      const conta: ContaDoEstorno = {
+        ...k,
+        parcelas: [
+          { ...k.parcelas[0]!, baixasDoCaixa: [baixa], baixasDoCaixaFechadas: [fechada] },
+          ...k.parcelas.slice(1),
+        ],
+      };
+      return { conta, baixa };
+    };
+
+    it('o valor pago vira crédito do cliente: a baixa estornada, a conta cancelada e as duas contas do recebimento', () => {
+      const cad = pagamento(FORMAS.caderneta, 'a_prazo', '30.00', { estorno: 'credito_cancelado' });
+      const { conta: k, baixa } = doCaixaFechado(cad);
+      for (const contexto of [ctx(), doErp(null)]) {
+        const r = estornoDaVenda(VENDA, [cad], [k], TODAS, {
+          ...contexto,
+          planoCreditos: plano(PLANO_CREDITOS),
+        });
+        const ops = gerado(r);
+        expect(ops.filter((o) => o.tipo !== 'conta')).toEqual([
+          { tipo: 'estornar_baixa', contaId: k.id, baixaId: baixa },
+          { tipo: 'cancelar', contaId: k.id, parcelaIds: null },
+        ]);
+        const [devolve, credito] = contas(ops);
+        // O dinheiro volta à Caixa – loja (o estorno da baixa o tirou), numa conta quitada do recebimento.
+        expect(devolve!.conta).toMatchObject({
+          tipo: 'receber',
+          origem: 'recebimento_crediario',
+          origemId: RECEBIMENTO,
+          origemItem: `${baixa}:credito`,
+          pessoaId: null,
+          planoContasId: PLANO_CREDITOS,
+        });
+        expect(devolve!.baixa).toMatchObject({
+          valorPago: '10.00',
+          contaCorrenteId: CAIXA_LOJA,
+          origem: 'crediario_caixa',
+        });
+        // E o crédito do cliente (a conta a pagar da pessoa), em aberto.
+        expect(credito!.conta).toMatchObject({
+          tipo: 'pagar',
+          origem: 'credito_cliente',
+          origemId: RECEBIMENTO,
+          origemItem: `venda:${baixa}`,
+          pessoaId: PESSOA,
+          planoContasId: PLANO_CREDITOS,
+          parcelas: [{ valor: '10.00' }],
+        });
+        expect(credito!.baixa).toBeNull();
+        expect(r.anotacoes.map((a) => a.tipo)).toContain('credito_do_cliente');
+      }
+    });
+
+    it('sem o plano de créditos de clientes: pendente (plano_creditos_ausente), nada lançado', () => {
+      const cad = pagamento(FORMAS.caderneta, 'a_prazo', '30.00', { estorno: 'credito_cancelado' });
+      const { conta: k } = doCaixaFechado(cad);
+      expect(
+        pendencias(estornoDaVenda(VENDA, [cad], [k], TODAS, doErp(null, { planoCreditos: null }))),
+      ).toEqual(['plano_creditos_ausente']);
+    });
+
+    it('com uma baixa de fora do caixa fechado (a sessão aberta ou o financeiro): continua credito_recebido', () => {
+      const cad = pagamento(FORMAS.caderneta, 'a_prazo', '30.00', { estorno: 'credito_cancelado' });
+      const { conta: k } = doCaixaFechado(cad);
+      const outra = id(seq++);
+      const mista: ContaDoEstorno = {
+        ...k,
+        parcelas: [
+          k.parcelas[0]!,
+          { ...k.parcelas[1]!, situacao: 'quitada', baixasValidas: [outra] },
+          k.parcelas[2]!,
+        ],
+      };
+      const r = estornoDaVenda(
+        VENDA,
+        [cad],
+        [mista],
+        TODAS,
+        doErp(null, { planoCreditos: plano(PLANO_CREDITOS) }),
+      );
+      expect(pendencias(r)).toEqual(['credito_recebido']);
+      // Com a sessão do recebimento aberta, a mensagem continua mandando ao caixa.
+      const aberta: ContaDoEstorno = {
+        ...k,
+        parcelas: [{ ...k.parcelas[0]!, baixasDoCaixaFechadas: [] }, ...k.parcelas.slice(1)],
+      };
+      const r2 = estornoDaVenda(
+        VENDA,
+        [cad],
+        [aberta],
+        TODAS,
+        doErp(null, { planoCreditos: plano(PLANO_CREDITOS) }),
+      );
+      expect(pendencias(r2)).toEqual(['credito_recebido']);
+      expect(mensagem(r2)).toContain('cancele o recebimento no próprio caixa');
+    });
+  });
+
   it('por sessão: sem o plano Gorjetas a repassar, a gorjeta devolvida fica pendente', () => {
     const cheque = pagamento(FORMAS.cheque, 'cheque', '50.00', { valorTaxaServico: '5.00' });
     const r = estornoDaVenda(

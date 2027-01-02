@@ -1845,6 +1845,30 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   (`recebimento-crediario-eventos.test.ts`).
 - **Pronto:** a nuvem cancela recebimentos de crediário de um caixa de teste e o fechamento confere com eles.
 - **Depende de:** F4-B25.
+- **Feito (02/01/2027, PR-36; README da API › decisões 338 e 339, do ERP › decisão 157; sem migração, sem mudança no PDV).**
+  O portão virou a **D315**, no padrão (A) até a confirmação do dono (o valor pago no caixa de sessão fechada vira
+  crédito do cliente; sem chave, é o caminho do estorno da venda; roadmap §16). Desvios e acréscimos: o handler confere
+  o estorno pela forma do pagamento (`ESTORNOS_RECEBIMENTO_CREDIARIO` no shared; o TEF só no pagamento com a transação
+  TEF) e exige todos os pagamentos no payload; o alerta novo `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (em
+  `packages/shared/src/vales-erp.ts`, com os outros do recebimento) junta os três motivos de conferir: a sessão já
+  fechada (com "fechada à força" na mensagem), o crédito do cliente já usado e o cartão que a adquirente já pagou; o
+  financeiro do cancelamento é uma função só (`cancelarFinanceiroDoRecebimento`) para o handler e o retroativo (a fase
+  `recebimentos` trata o cancelado), com o marcador `financeiro_cancelamento` na auditoria; o `caixa.ts` não mudou (o
+  calculado do caixa vem no payload do fechamento e a consolidação do F4-B16 não toca as contas do recebimento); o termo
+  ficou em `recebimentosCrediarioDinheiro` de `sessoes-caixa-comum.ts`, com o SQL dos termos do dinheiro e a conta do
+  esperado tirados do controller (`sqlTermosDinheiroSessao`, `esperadoDinheiroSessao`), e o cancelado sai da sessão em
+  que foi cancelado (a seguinte fica negativa); a conferência segue com o calculado do caixa e o termo entra no aviso
+  `calculo_divergente` do detalhe; o relatório ganhou a coluna "Crediário recebido em dinheiro" (do esperado, nula no
+  cego), na tela como "Crediário em dinheiro". O portão (D315, `creditoDoRecebido` em `estornos.ts`): todas as baixas
+  válidas do pagamento `crediario_caixa` com a sessão do recebimento fechada viram crédito (a conta a receber quitada
+  `<baixa>:credito` que devolve o dinheiro à conta corrente e a conta a pagar `credito_cliente` `venda:<baixa>` da
+  pessoa, as duas do recebimento); a baixa do escritório misturada ou a sessão aberta mantêm o `credito_recebido`; o
+  cancelamento do recebimento depois cancela as duas. Testes: `test/integracao/recebimento-crediario-cancelamento.test.ts`
+  (os do bloco e o portão pelo ERP e pelo caixa), `estornos.spec.ts` (o portão puro), `contratos-eventos.spec.ts` e os
+  ajustes do `consultas-vendas-caixa.test.ts`, do `relatorio-fechamento-caixa.test.ts` e das telas do ERP.
+  **Fica para o PDV** (F4-B26+ e o anúncio no F4-B29): gravar o evento no caixa e recusar ali o cancelamento com a
+  sessão do recebimento fechada (PDV 16.13). **De fora**: o `dinheiro_nao_devolvido` e o `devolvido_em_dinheiro` (O22)
+  no cancelamento do recebimento. **Fica para a Fase 5**: o DRE tem de tirar a origem `recebimento_crediario`.
 
 ### PR-37 – Crediário no caixa e release R7 (PDV 0.18.0)
 
@@ -2025,7 +2049,8 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
   do merge (D70).
 - **Pronto:** a segunda metade do critério dos dois caixas da Definição de pronto demonstrada com dois PDVs reais; o merge publica a 0.18.0.
 - **Portão:** o caminho de cancelamento da venda a prazo com parcela paga no caixa (o portão do F4-B25b) resolvido antes
-  do anúncio dos handlers.
+  do anúncio dos handlers. Resolvido no F4-B25b (D315, padrão (A): o valor pago vira crédito do cliente; README da API
+  › decisão 339).
 - **Depende de:** F4-B27b, F4-B28b.
 
 ### PR-38 – Fechamento da Fase 4

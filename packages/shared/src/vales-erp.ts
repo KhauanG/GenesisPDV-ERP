@@ -210,10 +210,11 @@ export interface AlertaVendasErp {
   /** As vendas citadas no alerta (`dados.vendas`), para o link a cada uma: hoje, o `LIMITE_CREDITO_EXCEDIDO`. */
   vendas?: { id: string; numeroExibicao: string | null }[];
   /**
-   * O recebimento de crediário do alerta (F4-B25: o `RECEBIMENTO_CREDIARIO_A_MAIOR`, o `_DIVERGENTE` e o
-   * `FINANCEIRO_PENDENTE` do recebimento, pelo `dados.recebimento_id`), com a sessão de caixa em que ele aconteceu (o
-   * link à conferência dela) e o excedente que virou crédito do cliente (nulo no pendente e no divergente). Ausente nos
-   * outros.
+   * O recebimento de crediário do alerta (F4-B25: o `RECEBIMENTO_CREDIARIO_A_MAIOR`, o `_DIVERGENTE`, o
+   * `_CANCELADO_CONFERIR` do F4-B25b e o `FINANCEIRO_PENDENTE` do recebimento, pelo `dados.recebimento_id`), com a
+   * sessão de caixa em que ele aconteceu (o link à conferência dela; no `_CANCELADO_CONFERIR`, a sessão do
+   * cancelamento, de onde o dinheiro saiu) e o excedente que virou crédito do cliente (nulo no pendente, no divergente e
+   * no cancelado). Ausente nos outros.
    */
   recebimento?: { id: string; sessaoCaixaId: string | null; excedente: string | null } | null;
 }
@@ -367,10 +368,24 @@ export const ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR = 'RECEBIMENTO_CREDIARIO_A_MAI
  */
 export const ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE = 'RECEBIMENTO_CREDIARIO_DIVERGENTE';
 
+/**
+ * Aviso (F4-B25b; SYNC 9.25; PDV 16.13 item 10): o cancelamento de um recebimento de crediário do caixa foi aceito e
+ * deixou algo para o escritório conferir (`dados.itens`, cada um com o `motivo`): a sessão do cancelamento já estava
+ * fechada na nuvem quando ele chegou (`sessao_fechada`: o fechamento ou a conferência dela não o contaram), o crédito do
+ * excedente já tinha sido usado numa compensação (`credito_usado`: a nuvem não o cancela), a adquirente já tinha pago
+ * parte da conta do cartão (`cartao_recebido`: ela desconta o estorno no repasse). O crédito do cliente que a venda a
+ * prazo cancelada antes gerou com o recebimento (D315) é do recebimento e cai junto (usado, `credito_usado`). A nuvem
+ * **nunca recusa** o cancelamento (P6): estorna o que dá e avisa. Um por recebimento (`recebimento_cancelado_conferir:<id>`,
+ * `entidade = 'recebimentos_crediario'`), com a pessoa, a sessão do recebimento e a do cancelamento em `dados`; o
+ * segundo cancelamento do financeiro (o retroativo) junta os itens novos ao aviso aberto. Fecha pelo "Ciente".
+ */
+export const ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR = 'RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR';
+
 /** Os alertas do recebimento de crediário no caixa (F4-B25), avisos da pessoa e do Dashboard, fora do painel de críticos. */
 export const ALERTAS_RECEBIMENTO_CREDIARIO = [
   ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR,
   ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE,
+  ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR,
 ] as const;
 
 /** A chave de deduplicação do `RECEBIMENTO_CREDIARIO_A_MAIOR` (um por recebimento). */
@@ -380,6 +395,10 @@ export const chaveRecebimentoAMaior = (recebimentoId: string) =>
 /** A chave de deduplicação do `RECEBIMENTO_CREDIARIO_DIVERGENTE` (um por recebimento). */
 export const chaveRecebimentoDivergente = (recebimentoId: string) =>
   `recebimento_divergente:${recebimentoId.toLowerCase()}`;
+
+/** A chave de deduplicação do `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (um por recebimento). */
+export const chaveRecebimentoCanceladoConferir = (recebimentoId: string) =>
+  `recebimento_cancelado_conferir:${recebimentoId.toLowerCase()}`;
 
 /**
  * Os críticos de Vendas no painel do Dashboard (D231): para quem tem `vendas.ver`, com o link ao vale ou à venda. Os
@@ -434,6 +453,7 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_LIMITE_CREDITO_EXCEDIDO]: 'Cliente acima do limite de crédito',
   [ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR]: 'Recebimento de crediário a maior',
   [ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE]: 'Juros ou saldo do recebimento diferentes',
+  [ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR]: 'Recebimento de crediário cancelado para conferir',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

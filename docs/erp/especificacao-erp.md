@@ -4268,7 +4268,7 @@ fechamento e troca de turno).
 |---|---|
 | Cabeçalho | loja, caixa, terminal, operador, abertura (data/hora, valor de abertura/fundo de troco), encerramento (data/hora, tipo, usuário subsequente), dia operacional |
 | Resumo por forma de pagamento | Forma · **Valor calculado** · **Valor informado** (contado pelo operador no PDV) · **Diferença** (`informado − calculado`) |
-| Cálculo do dinheiro | Fórmula do PDV 20.4: abertura (fundo de troco) + vendas em dinheiro − troco dado por formas não dinheiro com Permite Troco + reforços − sangrias (inclusive `sangria_fechamento`) − estornos de vendas canceladas em dinheiro (`estorno_venda`) − devoluções/resgates em dinheiro (`devolucao_troca`) + recebimentos de crediário em dinheiro |
+| Cálculo do dinheiro | Fórmula do PDV 20.4: abertura (fundo de troco) + vendas em dinheiro − troco dado por formas não dinheiro com Permite Troco + reforços − sangrias (inclusive `sangria_fechamento`) − estornos de vendas canceladas em dinheiro (`estorno_venda`) − devoluções/resgates em dinheiro (`devolucao_troca`) + recebimentos de crediário em dinheiro (os feitos na sessão menos os cancelados nela; linha "Recebimentos de crediário em dinheiro" desde o F4-B25b, README do ERP › decisão 157) |
 | Movimentos | abertura, reforços e sangrias (data/hora, valor, quem retira, observação, cancelado), vendas (quantidade e total, link para a listagem filtrada), cancelamentos, trocas/devoluções |
 | Conferência | **(Novo)** gerente informa o valor conferido por forma (dinheiro recontado no cofre, comprovantes de cartão), observação; situação vira Conferida (sem diferença) ou Divergente |
 
@@ -5174,6 +5174,11 @@ tipo de estoque nem a variação, então o link de cada linha do produto abre a 
 > `fechamentos_caixa.ver` (a de quem vê o esperado na 14.9); sem ela, ficam vazios na tela, nos quadros e no Excel, e
 > ordenar por eles é recusado; o link Abrir também exige a permissão. **Diferenças com a 14.9:** a sessão aberta não é
 > listada, e a linha de totais soma a diferença sem o sinal (a 14.9 soma com o sinal, o saldo líquido daqui).
+>
+> **[F4-B25b; README da API › decisão 338, do ERP › decisão 157]** A coluna **Crediário em dinheiro (Novo)** ("Crediário
+> recebido em dinheiro" no Excel), depois da Diferença entre formas: o dinheiro dos recebimentos de crediário feitos na
+> sessão menos o dos cancelados nela (a parcela do calculado que não é venda, PDV 20.4), com o total na linha de totais;
+> é do esperado (vazia sem `fechamentos_caixa.ver`).
 
 ### 16.8 Sangria/Reforço
 

@@ -348,16 +348,19 @@ describe('contrato dos payloads × tabelas da nuvem', () => {
 });
 
 /**
- * Tipos com contrato e sem handler (nada anunciado): o `crediario.recebimento_cancelado` do F4-B21, com handler no
- * F4-B25b e anúncio no F4-B29 (a R7). O tipo sai daqui quando o handler entra (o `crediario.recebido` saiu no F4-B25).
+ * Tipos com contrato e sem handler (nada anunciado). Vazio desde o F4-B25b: o `crediario.recebido` ganhou o handler no
+ * F4-B25 e o `crediario.recebimento_cancelado` no F4-B25b. O próximo contrato antes do handler entra aqui.
  */
-const CONTRATOS_SEM_HANDLER = ['crediario.recebimento_cancelado'];
+const CONTRATOS_SEM_HANDLER: readonly string[] = [];
 
 /**
  * A onda do crediário no caixa (Fase 4, a R7): o handler já aceita, fora do `versoes_schema` (`anunciada: false`) até o
  * F4-B29, que anuncia os dois juntos com o caixa que os grava.
  */
-const ACEITOS_SEM_ANUNCIO: readonly (readonly [string, number])[] = [['crediario.recebido', 1]];
+const ACEITOS_SEM_ANUNCIO: readonly (readonly [string, number])[] = [
+  ['crediario.recebido', 1],
+  ['crediario.recebimento_cancelado', 1],
+];
 
 describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
   it('os contratos sem handler estão no catálogo do contrato, sem handler e sem anúncio', async () => {

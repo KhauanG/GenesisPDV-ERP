@@ -1476,8 +1476,9 @@ export interface SessaoCaixaDetalhe extends SessaoCaixaResumo {
   formas: FormaFechamentoDetalhe[];
   /**
    * Cálculo do dinheiro (PDV 20.4) refeito na nuvem com o que já chegou da sessão: fundo + vendas em dinheiro −
-   * troco de outras formas + reforços − sangrias − estornos em dinheiro − devoluções = esperado na gaveta antes da
-   * sangria do fechamento. Diferente do calculado do PDV quando ainda falta evento da sessão (pendente ou retido).
+   * troco de outras formas + reforços − sangrias − estornos em dinheiro − devoluções + recebimentos de crediário em
+   * dinheiro (F4-B25b: os da sessão menos os cancelados nela) = esperado na gaveta antes da sangria do fechamento.
+   * Diferente do calculado do PDV quando ainda falta evento da sessão (pendente ou retido).
    */
   calculoDinheiro: {
     fundoTroco: string;
@@ -1487,6 +1488,8 @@ export interface SessaoCaixaDetalhe extends SessaoCaixaResumo {
     sangrias: string;
     estornosDinheiro: string;
     devolucoes: string;
+    /** Σ recebimentos de crediário em dinheiro feitos na sessão − os cancelados nela (F4-B25b; PDV 16.13). */
+    recebimentosCrediarioDinheiro: string;
     esperado: string;
     sangriaFechamento: string;
   };

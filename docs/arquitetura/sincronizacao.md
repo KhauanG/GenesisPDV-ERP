@@ -3531,7 +3531,11 @@ parcelas de crediário/caderneta no caixa, **aceito offline**. Depende da sessã
 `crediario.recebimento_cancelado` (só na sessão aberta, permissão `pdv.caixa.cancelar_movimento`, PDV 16.13):
 `recebimentos_crediario` só com as colunas de cancelamento (`id`, `cancelado = true`, `cancelado_em`,
 `cancelado_por_id`, `motivo_cancelamento`) + `sessao_caixa_cancelamento_id` (só payload) + `pagamentos_recebimento_crediario`
-com `status = "estornado"` e `estorno` (mesma lista de 9.9).
+com `status = "estornado"` e `estorno` (a lista `ESTORNOS_RECEBIMENTO_CREDIARIO` do shared por forma, um subconjunto da
+9.9; ver o handler abaixo). Ficam de fora o `dinheiro_nao_devolvido` (o cancelamento técnico deixaria a parcela em aberto
+com o dinheiro na gaveta), o `devolvido_em_dinheiro` do PIX e do cartão (O22: a nuvem teria de tirar o dinheiro da gaveta
+e manter o PIX ou a conta da adquirente) e os estornos só da venda (`credito_cancelado`, `vale_restituido`,
+`transferido`): o zod os recusa (`PAYLOAD_INVALIDO`).
 
 Esquema e contratos desde o F4-B21 (migração `0038_credito_caixa`, MD 3.12.5; README da API › decisão 331), no catálogo
 **sem anúncio** (o anúncio é da R7, F4-B29); o `crediario.recebido` tem handler desde o F4-B25 (`anunciada: false`, README
@@ -3556,6 +3560,32 @@ a nuvem sugeriria no dia, ou o `saldo_local_antes` diferente do `saldo_aberto`, 
 (`info`, não muda nada). O reenvio com o mesmo conteúdo volta `ja_existia`; outro conteúdo no mesmo `id`,
 `AGREGADO_DIVERGENTE`. O cadastro incompleto deixa o recebimento gravado com o `FINANCEIRO_PENDENTE` (10.1), que o
 retroativo (fase `recebimentos`) fecha.
+
+O handler do `crediario.recebimento_cancelado` (F4-B25b, `anunciada: false`; README da API › decisão 338): o payload
+traz **todos** os pagamentos do recebimento, cada um com o estorno da forma dele (o dinheiro `dinheiro_devolvido`; o PIX
+`pix_devolvido_api`, `pix_devolucao_manual` ou `pix_devolucao_pendente`; o cartão `tef_cancelado`,
+`tef_estorno_pendente` ou `pos_cancelado_na_maquininha`, e o TEF só no pagamento que passou pelo TEF integrado); fora
+disso, `PAYLOAD_INVALIDO`. A nuvem **aceita o cancelamento mesmo com a sessão já fechada** (normal ou à força, na
+substituição do terminal), com `sessao_fechada: true` no resultado e o `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR`
+(`aviso`): o cancelamento feito offline antes de um fechamento à força não pode ficar em erro para sempre; a recusa com
+a sessão fechada é do caixa, na hora (PDV 16.13). Com a integração ligada, estorna as baixas do recebimento (o dinheiro
+sai da conta corrente em que entrou), cancela a conta da adquirente (a parcela que ela já pagou fica, com o mesmo alerta)
+e a conta quitada do excedente, e cancela o crédito do cliente se ninguém o usou (usado: fica, com o alerta); o crédito
+da pessoa se refaz e fecham o `RECEBIMENTO_CREDIARIO_A_MAIOR` e o `RECEBIMENTO_CREDIARIO_DIVERGENTE`. O reenvio com o
+mesmo conteúdo volta `ja_existia`; outro cancelamento do mesmo recebimento, `AGREGADO_DIVERGENTE`. Com a integração
+desligada (ou com o núcleo recusando), o retroativo (fase `recebimentos`) desfaz depois, uma vez só. O
+`RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` é um por recebimento: o retroativo que acha depois o crédito usado ou o cartão
+repassado junta o motivo ao aviso aberto (sem repetir) e refaz a mensagem; o link da sessão é o da sessão do
+cancelamento (`dados.sessao_caixa_cancelamento_id`). O dinheiro do recebimento entra no calculado da sessão em que foi
+recebido e sai do da sessão em que foi cancelado (PDV 20.4); o cancelamento que chega depois do fechamento faz o aviso
+`calculo_divergente` do detalhe da sessão dizer isso (em vez de "ainda falta chegar algum evento").
+
+A venda a prazo com a parcela paga no caixa e a sessão desse recebimento já fechada (o portão do F4-B29; D315, padrão
+(A) até a confirmação do dono; README da API › decisão 339): cancelada pelo ERP ou pelo `venda.cancelada` (9.9), o valor
+já pago **vira crédito do cliente** (a conta a pagar `credito_cliente` da pessoa e a conta a receber quitada que devolve
+o dinheiro à conta corrente, as duas do recebimento), em vez do `FINANCEIRO_PENDENTE`. Com a sessão do recebimento ainda
+aberta (ou uma baixa do escritório misturada), o estorno segue pendente e a mensagem manda cancelar o recebimento no
+próprio caixa.
 
 ### 9.26 `vasilhame.movimentado` (novo)
 
@@ -3620,7 +3650,7 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 | `terminal.configuracao_alterada` | `terminais`, `auditoria` | — | — | — |
 | `alerta.cadastro` | `alertas` (`CADASTRO_PRODUTO`, T25) | — | — | — |
 | `crediario.recebido` | `recebimentos_crediario` + pagamentos (9.25) | — | `baixas_financeiras` (origem `crediario_caixa`) nas parcelas, na ordem FIFO do evento (juros, multa, principal, desconto; os do caixa, sem recalcular); o dinheiro na "Caixa – loja", o PIX na conta corrente da forma; o cartão numa conta a receber da adquirente por pagamento (origem `recebimento_crediario`, sem pessoa, com a taxa como na venda) e a baixa da parcela sem conta corrente; `saldos_credito_pessoas` (F4-B25) | Dinheiro entra no calculado do fechamento da sessão (`recebimento_crediario_dinheiro`, PDV 20.4; F4-B25b); excedente → crédito do cliente (`credito_cliente`) + `RECEBIMENTO_CREDIARIO_A_MAIOR`, e o excedente em dinheiro ou PIX numa conta a receber já quitada no plano `creditos_clientes`; juros ou saldo diferentes → `RECEBIMENTO_CREDIARIO_DIVERGENTE`; `parcelas_credito_pessoas` desce atualizada |
-| `crediario.recebimento_cancelado` | Colunas de cancelamento de `recebimentos_crediario`; status dos pagamentos | — | Baixas de estorno (`estorno_de_id`) das baixas do recebimento; `saldos_credito_pessoas` recalculado | — |
+| `crediario.recebimento_cancelado` | Colunas de cancelamento de `recebimentos_crediario`; status dos pagamentos | — | Baixas de estorno (`estorno_de_id`) das baixas do recebimento; a conta da adquirente, a do excedente e o crédito do cliente não usado cancelados; `saldos_credito_pessoas` recalculado (F4-B25b) | Sai do calculado da sessão do cancelamento (PDV 20.4); aceito com a sessão já fechada, com `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (também no crédito já usado e no cartão já repassado) |
 | `vasilhame.movimentado` | `movimentos_vasilhame`, `vales`/`movimentos_vale` (destino `vale`) | `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`) | — | `movimentos_comodato` e `saldos_vasilhame_pessoas` (destino `baixa_comodato`); saldo abaixo de 0 → `VASILHAME_COMODATO_NEGATIVO` |
 
 Toda aplicação também: grava `eventos_recebidos` (`aplicado`, `versao_nuvem`, `versao_nuvem_fim`, `resultado`), `entidades_evento`, `auditoria` com

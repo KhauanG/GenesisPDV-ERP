@@ -1726,10 +1726,32 @@ export const payloadCrediarioRecebidoSchema = z
 export type PayloadCrediarioRecebido = z.infer<typeof payloadCrediarioRecebidoSchema>;
 
 /**
+ * Os estornos do cancelamento do recebimento de crediário por forma (F4-B25b; README da API › decisão 338): o dinheiro
+ * volta ao cliente pela forma em que entrou. O dinheiro sai da gaveta (`dinheiro_devolvido`); o PIX, pela devolução do
+ * PIX; o cartão, pelo cancelamento na maquininha ou no TEF. Ficam de fora o `dinheiro_nao_devolvido` (o cancelamento
+ * técnico deixaria a parcela em aberto com o dinheiro na gaveta), o `devolvido_em_dinheiro` do PIX e do cartão (O22:
+ * a nuvem teria de tirar o dinheiro da gaveta e manter o PIX ou a conta da adquirente; fica para depois, se o dono
+ * pedir) e os da venda (`credito_cancelado`, `vale_restituido`, `transferido`). O contrato aceita a união das listas; o handler
+ * confere a forma gravada do pagamento (`PAYLOAD_INVALIDO` na que não casa, que o caixa nunca gera).
+ */
+export const ESTORNOS_RECEBIMENTO_CREDIARIO = {
+  dinheiro: ['dinheiro_devolvido'],
+  pix: ['pix_devolvido_api', 'pix_devolucao_manual', 'pix_devolucao_pendente'],
+  cartao_credito: ['tef_cancelado', 'tef_estorno_pendente', 'pos_cancelado_na_maquininha'],
+  cartao_debito: ['tef_cancelado', 'tef_estorno_pendente', 'pos_cancelado_na_maquininha'],
+} as const satisfies Record<(typeof TIPOS_FORMA_RECEBIMENTO_CREDIARIO)[number], readonly EstornoPagamento[]>;
+const ESTORNOS_DO_RECEBIMENTO = [...new Set(Object.values(ESTORNOS_RECEBIMENTO_CREDIARIO).flat())] as [
+  EstornoPagamento,
+  ...EstornoPagamento[],
+];
+
+/**
  * `crediario.recebimento_cancelado` v1 (SYNC 9.25; PDV 16.13 item 10): só na sessão aberta, com
  * `pdv.caixa.cancelar_movimento` e o motivo. O recebimento só com as colunas de cancelamento, a sessão em que ele
- * aconteceu (`sessao_caixa_cancelamento_id`, gravada na linha) e cada pagamento estornado com o `estorno` (a lista da
- * 9.9, só payload, como no `venda.cancelada` forma A); a nuvem estorna as baixas (handler no F4-B25b).
+ * aconteceu (`sessao_caixa_cancelamento_id`, gravada na linha) e cada pagamento estornado com o `estorno` (só payload,
+ * como no `venda.cancelada` forma A, da lista `ESTORNOS_RECEBIMENTO_CREDIARIO`); a nuvem estorna as baixas (handler
+ * desde o F4-B25b, `sync/handlers/crediario.ts` da API, fora do `versoes_schema` até o F4-B29). Todos os pagamentos do
+ * recebimento vêm estornados (o cancelamento é do recebimento inteiro).
  */
 export const payloadCrediarioRecebimentoCanceladoSchema = z
   .object({
@@ -1742,7 +1764,7 @@ export const payloadCrediarioRecebimentoCanceladoSchema = z
     }),
     sessao_caixa_cancelamento_id: uuid,
     pagamentos_recebimento_crediario: z
-      .array(z.object({ id: uuid, status: z.literal('estornado'), estorno: z.enum(ESTORNOS_PAGAMENTO) }))
+      .array(z.object({ id: uuid, status: z.literal('estornado'), estorno: z.enum(ESTORNOS_DO_RECEBIMENTO) }))
       .min(1),
   })
   .superRefine((p, ctx) => {

@@ -34,13 +34,26 @@
  *   caixa diferentes da sugestão da nuvem no mesmo dia (`sugestaoBaixa`, com as baixas de agora, limitada ao dinheiro do
  *   item como o `alocarRecebimento` do caixa: o pagamento menor que os encargos não diverge), ou o
  *   `saldo_local_antes` diferente do `saldos_credito_pessoas.saldo_aberto` de antes das baixas. Não muda nada.
+ * - **O cancelamento** (F4-B25b; `cancelarFinanceiroDoRecebimento`; README da API › decisão 338): o mesmo caminho para o
+ *   handler do `crediario.recebimento_cancelado` e o retroativo. Desfaz o que a aplicação gravou (a lista do marcador e
+ *   as contas do recebimento pela origem): as baixas estornadas (o núcleo grava o movimento inverso na conta corrente de
+ *   cada uma), a conta da adquirente cancelada (as parcelas que a adquirente já pagou ficam, com o aviso `cartao_recebido`:
+ *   ela desconta o estorno no repasse), a conta quitada do excedente estornada e cancelada, e o crédito do cliente
+ *   cancelado se ainda não foi usado (usado numa compensação: fica, com o aviso `credito_usado`). Fecha o a maior e o
+ *   divergente do recebimento; o recebimento que nunca teve o financeiro (a pendência, a integração desligada na hora)
+ *   só fecha o `FINANCEIRO_PENDENTE` dele. Idempotente pelo estado (o estornado e o cancelado não se repetem) e marcado
+ *   na auditoria (`depois.financeiro_cancelamento`: o `cancelar` do handler ou o `editar` do retroativo). A recusa do
+ *   núcleo (a parcela renegociada depois do recebimento) desfaz só o financeiro e abre o `FINANCEIRO_PENDENTE` com a
+ *   mesma chave, que o retroativo fecha depois.
  */
 import {
   ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR,
+  ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR,
   ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE,
   CHAVE_INTEGRACAO_LIGADA,
   chaveRecebimentoAMaior,
+  chaveRecebimentoCanceladoConferir,
   chaveRecebimentoDivergente,
   Dec,
   dec,
@@ -55,11 +68,17 @@ import { AuditoriaService, type OrigemAcao } from '../../auditoria/auditoria.ser
 import { lerConfiguracao } from '../../configuracoes/valores.js';
 import { gravarAlerta } from '../../sync/handlers/comum.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
-import { baixarParcela, saldoDaParcela, sugestaoBaixa, travarParcelasEmOrdem } from '../baixas.js';
+import {
+  baixarParcela,
+  estornarBaixa,
+  saldoDaParcela,
+  sugestaoBaixa,
+  travarParcelasEmOrdem,
+} from '../baixas.js';
 import { TIPOS_FORMA_COM_TAXA_ADQUIRENTE } from '../classificacao.js';
 import { cortar, INTEGRACAO_FINANCEIRA, reais, type DepsFinanceiro } from '../comum.js';
 import { recalcularCreditoPessoas } from '../credito-pessoas.js';
-import { criarConta, type NovaParcela } from '../lancamentos.js';
+import { cancelarConta, cancelarParcela, criarConta, type NovaParcela } from '../lancamentos.js';
 import { fecharPendente } from './aplicar-caixa.js';
 import { lerCaixaLoja, lerFormas, recusaDeDado } from './aplicar.js';
 import type { FormaDoFinanceiro, PlanoDoFinanceiro } from './venda.js';
@@ -881,6 +900,404 @@ async function alertarDivergente(tx: DbEmpresa, r: RecebimentoLido, d: Divergenc
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// O cancelamento (F4-B25b)
+
+/** Um item do `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (o que o escritório confere depois do cancelamento). */
+export interface ItemConferirCancelamento {
+  motivo: 'sessao_fechada' | 'credito_usado' | 'cartao_recebido';
+  mensagem: string;
+  conta_financeira_id?: string;
+}
+
+export type ResultadoCancelamentoRecebimento =
+  | { situacao: 'desligada' }
+  /** O recebimento nunca teve o financeiro (a pendência, a integração desligada na hora): nada a desfazer. */
+  | { situacao: 'nada'; pendenteFechado: boolean }
+  /** O cancelamento já foi desfeito no financeiro (o marcador da auditoria). */
+  | { situacao: 'em_dia' }
+  | {
+      situacao: 'gerado';
+      baixasEstornadas: string[];
+      contasCanceladas: string[];
+      /** O que fica para o escritório conferir (sem a sessão fechada, que o handler acrescenta). */
+      conferir: ItemConferirCancelamento[];
+      pendenteFechado: boolean;
+    }
+  | { situacao: 'pendente'; mensagem: string; codigo?: string; alertaNovo: boolean };
+
+/** O resumo do cancelamento para a auditoria (o marcador é a lista `baixas_estornadas`). */
+export function resumoCancelamentoDoRecebimento(r: ResultadoCancelamentoRecebimento): {
+  financeiro_cancelamento?: Record<string, unknown>;
+} {
+  if (r.situacao === 'desligada' || r.situacao === 'em_dia') return {};
+  if (r.situacao === 'nada')
+    return {
+      financeiro_cancelamento: {
+        sem_financeiro: true,
+        ...(r.pendenteFechado ? { pendente_fechado: true } : {}),
+      },
+    };
+  if (r.situacao === 'pendente')
+    return { financeiro_cancelamento: { pendente: true, codigo: r.codigo ?? null } };
+  return {
+    financeiro_cancelamento: {
+      baixas_estornadas: r.baixasEstornadas,
+      contas_canceladas: r.contasCanceladas,
+      ...(r.conferir.length ? { conferir: r.conferir.map((i) => i.motivo) } : {}),
+      ...(r.pendenteFechado ? { pendente_fechado: true } : {}),
+    },
+  };
+}
+
+interface ParcelaDaConta {
+  id: string;
+  situacao: string;
+  baixas: string[];
+}
+
+interface ContaGravadaDoRecebimento {
+  id: string;
+  codigo: number;
+  tipo: string;
+  origem: string;
+  origemItem: string;
+  parcelas: ParcelaDaConta[];
+}
+
+/**
+ * Desfaz o financeiro de um recebimento de crediário cancelado (ver o cabeçalho). Exige a 7300001 presa (o crédito do
+ * cliente muda) e o recebimento já com `cancelado = true`. Nunca lança a pendência: devolve-a (e abre o alerta quando
+ * `alertar`).
+ */
+export async function cancelarFinanceiroDoRecebimento(
+  tx: DbEmpresa,
+  recebimentoId: string,
+  opcoes: OpcoesFinanceiroRecebimento,
+): Promise<ResultadoCancelamentoRecebimento> {
+  if ((await lerConfiguracao<boolean>(tx, CHAVE_INTEGRACAO_LIGADA)) !== true)
+    return { situacao: 'desligada' };
+  const r = await lerRecebimento(tx, minusculo(recebimentoId));
+  if (!r.cancelado) throw new Error(`Cancelamento do recebimento ${r.id}: o recebimento não está cancelado`);
+  const caixa = String(r.numeroCaixa).padStart(2, '0');
+  const chave = chaveFinanceiroPendenteRecebimento(r.id);
+  const contasGravadas = await lerContasDoRecebimento(tx, r.id);
+  // Sem o financeiro da aplicação (nem as contas do portão do F4-B29): nada a desfazer; a pendência dele fecha.
+  if (!r.aplicado && !contasGravadas.length)
+    return {
+      situacao: 'nada',
+      pendenteFechado: await fecharPendente(
+        tx,
+        chave,
+        'O recebimento de crediário foi cancelado no caixa: não há financeiro a lançar.',
+      ),
+    };
+  if (await cancelamentoMarcado(tx, r.id)) return { situacao: 'em_dia' };
+
+  const localAdiado = new Set<string>();
+  const deps: DepsFinanceiro = {
+    auditoria: new AuditoriaService(),
+    origem: opcoes.origem,
+    integracao: INTEGRACAO_FINANCEIRA,
+    creditoAdiado: opcoes.creditoAdiado ?? localAdiado,
+  };
+  const motivo = cortar(`Cancelamento do recebimento de crediário no caixa ${caixa}`, 255);
+  const estornadas = new Set<string>();
+  const baixasEstornadas: string[] = [];
+  const contasCanceladas: string[] = [];
+  const conferir: ItemConferirCancelamento[] = [];
+  const estornar = async (baixaId: string) => {
+    if (estornadas.has(baixaId)) return;
+    const e = await estornarBaixa(tx, deps, baixaId, motivo);
+    for (const b of e.estornadas) estornadas.add(b);
+    baixasEstornadas.push(baixaId);
+  };
+  await tx.execute(sql.raw('savepoint financeiro_recebimento'));
+  try {
+    // As baixas das parcelas do cliente e as do excedente que a aplicação gravou (as já estornadas ficam de fora).
+    const validas = await baixasValidas(tx, await baixasDoMarcador(tx, r.id));
+    for (const b of validas) await estornar(b);
+    for (const k of contasGravadas) {
+      const vivas = k.parcelas.filter((p) => p.situacao !== 'cancelada' && p.situacao !== 'renegociada');
+      if (!vivas.length) continue;
+      const ehCartaoDaConta = k.origem === 'recebimento_crediario' && !k.origemItem.includes(':');
+      if (k.origem === 'credito_cliente') {
+        // O crédito do cliente: cancela se ninguém o usou; usado (a compensação, a devolução), fica com o aviso.
+        if (vivas.some((p) => p.baixas.length)) {
+          conferir.push({
+            motivo: 'credito_usado',
+            mensagem:
+              `O crédito do cliente da conta ${k.codigo} já foi usado (compensado ou devolvido): a nuvem não o ` +
+              'cancela. Confira com o cliente o valor que ele recebeu de volta no caixa.',
+            conta_financeira_id: k.id,
+          });
+          continue;
+        }
+        await cancelarConta(tx, deps, k.id, motivo);
+        contasCanceladas.push(k.id);
+        continue;
+      }
+      if (ehCartaoDaConta) {
+        // A conta da adquirente: as parcelas que ela já pagou ficam (ela desconta o estorno do repasse).
+        const pagas = vivas.filter((p) => p.baixas.length);
+        if (pagas.length) {
+          for (const p of vivas.filter(
+            (x) => !x.baixas.length && SITUACOES_CANCELAVEIS_CARTAO.has(x.situacao),
+          ))
+            await cancelarParcela(tx, deps, p.id, motivo);
+          conferir.push({
+            motivo: 'cartao_recebido',
+            mensagem:
+              `A adquirente já pagou ${pagas.length} parcela(s) da conta ${k.codigo} do cartão: elas ficam, e a ` +
+              'adquirente desconta o cancelamento no repasse. Confira o extrato dela.',
+            conta_financeira_id: k.id,
+          });
+          continue;
+        }
+        await cancelarConta(tx, deps, k.id, motivo);
+        contasCanceladas.push(k.id);
+        continue;
+      }
+      // A conta quitada do excedente e a do portão do F4-B29: o dinheiro sai da conta corrente (o estorno) e ela cancela.
+      for (const p of vivas) for (const b of p.baixas) await estornar(b);
+      await cancelarConta(tx, deps, k.id, motivo);
+      contasCanceladas.push(k.id);
+    }
+    if (!opcoes.creditoAdiado) await recalcularCreditoPessoas(tx, [...localAdiado, r.pessoaId]);
+    else opcoes.creditoAdiado.add(r.pessoaId);
+    await tx.execute(sql.raw('release savepoint financeiro_recebimento'));
+  } catch (e) {
+    const recusa = recusaDeDado(e);
+    if (!recusa) throw e;
+    await tx.execute(sql.raw('rollback to savepoint financeiro_recebimento'));
+    const mensagem = `O financeiro recusou o cancelamento do recebimento no caixa ${caixa}: ${recusa.mensagem}`;
+    let alertaNovo = false;
+    if (opcoes.alertar)
+      alertaNovo = await gravarAlerta(tx, {
+        tipo: ALERTA_FINANCEIRO_PENDENTE,
+        severidade: 'critico',
+        titulo: cortar(
+          `Recebimento de crediário cancelado no caixa ${caixa}: o estorno financeiro não foi lançado.`,
+          150,
+        ),
+        mensagem:
+          `O recebimento${r.pessoaNome ? ` de ${r.pessoaNome}` : ''} foi cancelado no caixa, mas as baixas das ` +
+          `parcelas não foram estornadas: ${mensagem} Corrija o indicado: o reprocessamento do financeiro lança o ` +
+          'estorno depois.',
+        lojaId: r.lojaId,
+        entidade: 'recebimentos_crediario',
+        registroId: r.id,
+        dados: {
+          recebimento_id: r.id,
+          sessao_caixa_id: r.sessaoCaixaId,
+          pessoa_id: r.pessoaId,
+          pessoa_nome: r.pessoaNome,
+          canal: opcoes.canal,
+          cancelamento: true,
+          pendencias: [{ motivo: 'nucleo_recusou', mensagem, pagamentoId: null, codigo: recusa.codigo }],
+        },
+        chaveDeduplicacao: chave,
+      });
+    return { situacao: 'pendente', mensagem, codigo: recusa.codigo, alertaNovo };
+  }
+
+  // O a maior e o divergente perdem o objeto (o recebimento não vale mais); a pendência do cancelamento, se havia, fecha.
+  await fecharAlertasDoRecebimento(tx, r.id, 'O recebimento de crediário foi cancelado no caixa.');
+  const pendenteFechado = await fecharPendente(
+    tx,
+    chave,
+    'O estorno financeiro do recebimento de crediário cancelado foi lançado.',
+  );
+  const resultado: Extract<ResultadoCancelamentoRecebimento, { situacao: 'gerado' }> = {
+    situacao: 'gerado',
+    baixasEstornadas,
+    contasCanceladas,
+    conferir,
+    pendenteFechado,
+  };
+  // O marcador do retroativo (o push grava o dele no `cancelar` do handler).
+  if (opcoes.canal === 'retroativo') {
+    if (opcoes.alertar && conferir.length) await alertarCanceladoConferir(tx, r.id, conferir);
+    await deps.auditoria.registrar(tx, opcoes.origem, {
+      acao: 'editar',
+      entidade: 'recebimentos_crediario',
+      registroId: r.id,
+      localizacao: LOCALIZACAO,
+      lojaId: r.lojaId,
+      descricao: cortar(
+        `Recebimento de crediário no caixa ${caixa}: o estorno do cancelamento lançado pelo reprocessamento`,
+        255,
+      ),
+      depois: { retroativo: true, ...resumoCancelamentoDoRecebimento(resultado) },
+    });
+  }
+  return resultado;
+}
+
+/** As situações da parcela do cartão que o cancelamento cancela (a quitada e a parcial ficam com a adquirente). */
+const SITUACOES_CANCELAVEIS_CARTAO: ReadonlySet<string> = new Set(['em_aberto', 'boleto_enviado']);
+
+/**
+ * O `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (aviso) com os itens (ver o `vales-erp.ts` do shared). Um por
+ * recebimento: o aviso aberto **recebe** os itens novos (o retroativo que acha o crédito usado ou o cartão repassado
+ * depois de o handler o abrir só com a sessão fechada, quando o núcleo recusou ou a integração estava desligada), sem
+ * repetir o mesmo motivo da mesma conta, e a mensagem se refaz com todos. `dados.sessao_caixa_cancelamento_id` é a
+ * sessão do cancelamento (a do dinheiro que saiu da gaveta e do motivo `sessao_fechada`: o link da tela);
+ * `dados.sessao_caixa_id`, a do recebimento. Devolve se o aviso é novo ou ganhou itens.
+ */
+export async function alertarCanceladoConferir(
+  tx: DbEmpresa,
+  recebimentoId: string,
+  itens: readonly ItemConferirCancelamento[],
+): Promise<boolean> {
+  if (!itens.length) return false;
+  const r = await lerRecebimento(tx, minusculo(recebimentoId));
+  const caixa = String(r.numeroCaixa).padStart(2, '0');
+  const chave = chaveRecebimentoCanceladoConferir(r.id);
+  const { rows: cancelamento } = await tx.execute<{ sessao: string | null }>(sql`
+    select sessao_caixa_cancelamento_id as sessao from recebimentos_crediario where id = ${r.id}`);
+  // O aberto com a mesma chave (o índice único dos abertos): trancado, a junção dos itens não perde uma gravação.
+  const { rows: abertos } = await tx.execute<{ id: string; dados: { itens?: unknown } | null }>(sql`
+    select id, dados from alertas
+     where chave_deduplicacao = ${chave} and resolvido_em is null and excluido_em is null
+     for update`);
+  const aberto = abertos[0];
+  const mesmo = (a: ItemConferirCancelamento, b: ItemConferirCancelamento) =>
+    a.motivo === b.motivo && (a.conta_financeira_id ?? null) === (b.conta_financeira_id ?? null);
+  const todos: ItemConferirCancelamento[] = Array.isArray(aberto?.dados?.itens)
+    ? [...(aberto.dados.itens as ItemConferirCancelamento[])]
+    : [];
+  const antes = todos.length;
+  for (const i of itens) if (!todos.some((t) => mesmo(t, i))) todos.push(i);
+  if (aberto && todos.length === antes) return false;
+  const mensagem = cortar(`O cancelamento foi aceito. ${todos.map((i) => i.mensagem).join(' ')}`, 1000);
+  const dados = {
+    recebimento_id: r.id,
+    sessao_caixa_id: r.sessaoCaixaId,
+    sessao_caixa_cancelamento_id: cancelamento[0]?.sessao ?? null,
+    numero_caixa: r.numeroCaixa,
+    pessoa_id: r.pessoaId,
+    pessoa_nome: r.pessoaNome,
+    itens: todos,
+  };
+  if (aberto) {
+    await tx.execute(sql`
+      update alertas set mensagem = ${mensagem}, dados = ${JSON.stringify(dados)}::jsonb, atualizado_em = now()
+       where id = ${aberto.id}`);
+    return true;
+  }
+  return gravarAlerta(tx, {
+    tipo: ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR,
+    severidade: 'aviso',
+    titulo: cortar(
+      `Recebimento de crediário cancelado no caixa ${caixa}${r.pessoaNome ? ` de ${r.pessoaNome}` : ''}: confira`,
+      150,
+    ),
+    mensagem,
+    lojaId: r.lojaId,
+    entidade: 'recebimentos_crediario',
+    registroId: r.id,
+    dados,
+    chaveDeduplicacao: chave,
+  });
+}
+
+/** Fecha o a maior e o divergente do recebimento (o "Ciente" do escritório deixa de ter objeto). */
+async function fecharAlertasDoRecebimento(
+  tx: DbEmpresa,
+  recebimentoId: string,
+  resolucao: string,
+): Promise<void> {
+  await tx.execute(sql`
+    update alertas
+       set resolvido_em = now(), resolucao = ${resolucao}, atualizado_em = now()
+     where chave_deduplicacao in (${chaveRecebimentoAMaior(recebimentoId)}, ${chaveRecebimentoDivergente(recebimentoId)})
+       and resolvido_em is null and excluido_em is null`);
+}
+
+/** O cancelamento já desfeito no financeiro: o marcador do handler (`cancelar`) ou do retroativo (`editar`). */
+async function cancelamentoMarcado(tx: DbEmpresa, recebimentoId: string): Promise<boolean> {
+  const { rows } = await tx.execute<{ marcado: boolean }>(sql`
+    select exists (select 1 from auditoria a
+                    where a.entidade = 'recebimentos_crediario' and a.registro_id = ${recebimentoId}
+                      and a.acao in ('cancelar', 'editar')
+                      and jsonb_typeof(a.depois -> 'financeiro_cancelamento' -> 'baixas_estornadas') = 'array')
+           as marcado`);
+  return rows[0]?.marcado === true;
+}
+
+/** As baixas que a aplicação gravou (o marcador: as das parcelas e as do excedente), na ordem em que entraram. */
+async function baixasDoMarcador(tx: DbEmpresa, recebimentoId: string): Promise<string[]> {
+  const { rows } = await tx.execute<{ baixas: unknown; excedente: unknown }>(sql`
+    select a.depois -> 'financeiro' -> 'baixas' as baixas, a.depois -> 'financeiro' -> 'baixas_excedente' as excedente
+      from auditoria a
+     where a.entidade = 'recebimentos_crediario' and a.registro_id = ${recebimentoId}
+       and a.acao in ('criar', 'editar')
+       and jsonb_typeof(a.depois -> 'financeiro' -> 'baixas') = 'array'
+     order by a.ocorrido_em`);
+  const ids: string[] = [];
+  for (const l of rows)
+    for (const lista of [l.baixas, l.excedente])
+      if (Array.isArray(lista)) for (const id of lista) if (typeof id === 'string') ids.push(minusculo(id));
+  return [...new Set(ids)];
+}
+
+/** Das baixas dadas, as válidas (nem estornadas nem de estorno), na mesma ordem. */
+async function baixasValidas(tx: DbEmpresa, ids: readonly string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select id from baixas_financeiras
+     where id = any(${listaUuid(ids)}::uuid[]) and estorno_de_id is null and not estornada`);
+  const validas = new Set(rows.map((l) => minusculo(l.id)));
+  return ids.filter((id) => validas.has(id));
+}
+
+/**
+ * As contas do recebimento pela origem: a da adquirente (`recebimento_crediario`, o pagamento), a quitada do excedente
+ * (`<pagamento>:excedente`), a do portão do F4-B29 (`<baixa>:credito`) e o crédito do cliente (`credito_cliente`), com
+ * as parcelas e as baixas válidas de cada uma.
+ */
+async function lerContasDoRecebimento(
+  tx: DbEmpresa,
+  recebimentoId: string,
+): Promise<ContaGravadaDoRecebimento[]> {
+  const { rows } = await tx.execute<{
+    id: string;
+    codigo: number;
+    tipo: string;
+    origem: string;
+    origem_item: string;
+    parcela_id: string;
+    situacao: string;
+    baixas: string[] | null;
+  }>(sql`
+    select c.id, c.codigo, c.tipo, c.origem, c.origem_item, p.id as parcela_id, p.situacao,
+           array(select b.id::text from baixas_financeiras b
+                  where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada
+                  order by b.criado_em, b.id) as baixas
+      from contas_financeiras c join parcelas_financeiras p on p.conta_id = c.id and p.excluido_em is null
+     where c.origem in ('recebimento_crediario', 'credito_cliente') and c.origem_id = ${recebimentoId}
+       and c.excluido_em is null
+     order by c.codigo, p.numero`);
+  const porId = new Map<string, ContaGravadaDoRecebimento>();
+  for (const l of rows) {
+    let k = porId.get(l.id);
+    if (!k) {
+      k = {
+        id: l.id,
+        codigo: Number(l.codigo),
+        tipo: l.tipo,
+        origem: l.origem,
+        origemItem: l.origem_item,
+        parcelas: [],
+      };
+      porId.set(l.id, k);
+    }
+    k.parcelas.push({ id: l.parcela_id, situacao: l.situacao, baixas: (l.baixas ?? []).map(minusculo) });
+  }
+  return [...porId.values()];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // As leituras
 
 /** O recebimento, a sessão (o dia operacional e o caixa), a pessoa canônica e o marcador da aplicação. */
@@ -1003,8 +1420,8 @@ async function lerParcelasNaNuvem(tx: DbEmpresa, r: RecebimentoLido): Promise<Ma
   return nuvem;
 }
 
-/** O plano `creditos_clientes` (passivo); `null` = excluído. */
-async function lerPlanoCreditos(tx: DbEmpresa): Promise<PlanoDoFinanceiro | null> {
+/** O plano `creditos_clientes` (passivo); `null` = excluído. Também o do portão do F4-B29 no estorno da venda (D315). */
+export async function lerPlanoCreditos(tx: DbEmpresa): Promise<PlanoDoFinanceiro | null> {
   const { rows } = await tx.execute<{ id: string; ativo: boolean; natureza: string }>(sql`
     select id, ativo, natureza from planos_contas
      where chave_sistema = 'creditos_clientes' and excluido_em is null`);

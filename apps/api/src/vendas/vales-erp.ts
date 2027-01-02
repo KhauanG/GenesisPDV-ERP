@@ -16,6 +16,7 @@
 import {
   ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_LIMITE_CREDITO_EXCEDIDO,
+  ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR,
   ALERTAS_CIENTE_VENDAS,
   ALERTAS_RECEBIMENTO_CREDIARIO,
   ALERTAS_DA_VENDA,
@@ -355,8 +356,10 @@ const TIPOS_RECEBIMENTO: readonly string[] = ALERTAS_RECEBIMENTO_CREDIARIO;
 
 /**
  * A pessoa e o recebimento de crediário no caixa dos alertas dele (F4-B25: o a maior, o divergente e o
- * `FINANCEIRO_PENDENTE` do recebimento), dos `dados`, para os links da tela (a pessoa e a sessão de caixa). O alerta é da
- * loja da sessão: a restrição de loja é a de sempre (`lojaVisivel`). `null` = não é alerta de recebimento.
+ * `FINANCEIRO_PENDENTE` do recebimento; F4-B25b: o `_CANCELADO_CONFERIR`), dos `dados`, para os links da tela (a pessoa e
+ * a sessão de caixa: a do recebimento; no `_CANCELADO_CONFERIR`, a do cancelamento, de onde o dinheiro saiu e que o
+ * motivo `sessao_fechada` cita). O alerta é da loja da sessão: a restrição de loja é a de sempre (`lojaVisivel`). `null`
+ * = não é alerta de recebimento.
  */
 function ligacoesDoRecebimento(
   r: Record<string, unknown>,
@@ -364,6 +367,7 @@ function ligacoesDoRecebimento(
   const dados = (r.dados ?? {}) as {
     recebimento_id?: string;
     sessao_caixa_id?: string;
+    sessao_caixa_cancelamento_id?: string | null;
     pessoa_id?: string;
     pessoa_nome?: string | null;
     excedente?: string;
@@ -376,7 +380,12 @@ function ligacoesDoRecebimento(
     pessoa: dados.pessoa_id ? { id: dados.pessoa_id, nome: dados.pessoa_nome ?? null } : null,
     recebimento: {
       id: dados.recebimento_id,
-      sessaoCaixaId: dados.sessao_caixa_id ?? null,
+      sessaoCaixaId:
+        (r.tipo === ALERTA_RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR
+          ? dados.sessao_caixa_cancelamento_id
+          : null) ??
+        dados.sessao_caixa_id ??
+        null,
       excedente: dados.excedente ?? null,
     },
   };
@@ -431,7 +440,7 @@ export async function alertaLimiteCreditoAberto(
 
 /**
  * Os alertas abertos dos recebimentos de crediário no caixa da pessoa (F4-B25: o a maior, o divergente e o
- * `FINANCEIRO_PENDENTE` do recebimento), das `lojas` da sessão (`null` = todas), para o bloco Crédito do cadastro; os
+ * `FINANCEIRO_PENDENTE` do recebimento; F4-B25b: o `_CANCELADO_CONFERIR`), das `lojas` da sessão (`null` = todas), para o bloco Crédito do cadastro; os
  * mais graves primeiro.
  */
 export async function alertasRecebimentoAbertos(

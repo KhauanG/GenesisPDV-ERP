@@ -141,6 +141,8 @@ describe('os fechamentos e os totais', () => {
       diferencaAbsoluta: e.diferencaAbsoluta,
       diferencaFormas: e.diferencaFormas,
       saldo: e.saldo,
+      // F4-B25b: a massa não tem recebimento de crediário (o relatório com ele está em recebimento-crediario-cancelamento).
+      recebimentosCrediarioDinheiro: '0.00',
     });
     expect(b.total).toBe(3);
     expect(b.sessoesSemFechamento).toBe(e.sessoesSemFechamento);
@@ -246,6 +248,7 @@ describe('os fechamentos e os totais', () => {
       diferencaAbsoluta: '0.00',
       diferencaFormas: '0.00',
       saldo: '0.00',
+      recebimentosCrediarioDinheiro: '0.00',
     });
   });
 
@@ -393,12 +396,14 @@ describe('o fechamento cego e o acesso', () => {
       diferencaAbsoluta: null,
       diferencaFormas: null,
       saldo: null,
+      recebimentosCrediarioDinheiro: null,
     });
     expect(b.sessoesSemFechamento).toBe(1);
     for (const l of b.itens) {
       expect(l.valorCalculado).toBeNull();
       expect(l.diferenca).toBeNull();
       expect(l.diferencaFormas).toBeNull();
+      expect(l.recebimentosCrediarioDinheiro).toBeNull();
       expect(l.valorConferido).toBeNull();
     }
     expect(b.itens.map((l: { valorDigitado: string }) => l.valorDigitado)).toEqual([
@@ -459,6 +464,7 @@ describe('a exportação', () => {
       'Valor digitado',
       'Diferença (digitado − calculado)',
       'Diferença entre formas',
+      'Crediário recebido em dinheiro',
       'Conferência',
       'Valor conferido',
     ]);
@@ -468,6 +474,7 @@ describe('a exportação', () => {
     expect(linhas.map((l) => reaisCsv(l[col('Valor digitado')]))).toEqual([495, 302, 150]);
     expect(linhas.map((l) => reaisCsv(l[col('Diferença (digitado − calculado)')]))).toEqual([-5, 2, 0]);
     expect(linhas.map((l) => reaisCsv(l[col('Diferença entre formas')]))).toEqual([null, null, 10]);
+    expect(linhas.map((l) => reaisCsv(l[col('Crediário recebido em dinheiro')]))).toEqual([0, 0, 0]);
     expect(linhas.map((l) => l[col('Zera caixa')])).toEqual(['Sim', 'Não', 'Sim']);
     expect(linhas.map((l) => l[col('Conferência')])).toEqual(['Divergente', 'Conferida', 'Não conferida']);
     expect(linhas.map((l) => reaisCsv(l[col('Valor conferido')]))).toEqual([495, 300, null]);
@@ -484,6 +491,7 @@ describe('a exportação', () => {
       'Valor calculado',
       'Diferença (digitado − calculado)',
       'Diferença entre formas',
+      'Crediário recebido em dinheiro',
       'Valor conferido',
     ])
       expect(cabecalho).not.toContain(coluna);

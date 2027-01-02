@@ -48,8 +48,17 @@
  *   pagou por outro caminho, no ERP ou no caixa): pendente (`credito_recebido`), sem estornar o recebimento sozinho (o
  *   cancelamento não devolve esse dinheiro): quem confere estorna a baixa no financeiro, se o valor voltou ao cliente, e
  *   lança o estorno de novo (no ERP, o 422 pede isso antes de cancelar). A baixa do recebimento de crediário no caixa
- *   (`crediario_caixa`, F4-B25) o financeiro não estorna (`ORIGEM_AUTOMATICA`): a mensagem manda cancelar o recebimento
- *   no caixa (F4-B25b); com a sessão dele fechada, não há caminho ainda (o portão do F4-B29, no plano).
+ *   (`crediario_caixa`, F4-B25) o financeiro não estorna (`ORIGEM_AUTOMATICA`): com a sessão do recebimento ainda
+ *   aberta, a mensagem manda cancelar o recebimento no caixa (F4-B25b).
+ * - **O crédito pago no caixa com a sessão do recebimento fechada** (o portão do F4-B29; D315, padrão (A) até a
+ *   confirmação do dono; README da API › decisão 339): quando **todas** as baixas válidas das parcelas pagas do
+ *   pagamento são do recebimento de crediário no caixa e a sessão de cada recebimento já fechou (o caixa não cancela
+ *   mais o recebimento), o valor que o cliente já pagou **vira crédito do cliente**, em vez da pendência: cada baixa é
+ *   estornada (o núcleo tira o dinheiro da conta corrente da baixa), o dinheiro volta à mesma conta corrente numa conta a
+ *   receber já quitada no plano "Créditos de clientes" (`recebimento_crediario`, do recebimento, `<baixa>:credito`; o
+ *   cartão fica na conta da adquirente, sem ela) e a conta a pagar do crédito do cliente (`credito_cliente`, do
+ *   recebimento, `venda:<baixa>`, com a pessoa da conta) guarda o valor, que a compensação abate depois (F4-B8); as
+ *   contas do pagamento se cancelam como no desfeito. A baixa do escritório misturada mantém a pendência.
  * - **Baixa interna** (D236): a despesa tem a baixa (sem dinheiro) estornada e a parcela cancelada.
  */
 import { dec, decTexto, type Dec, type FormaDevolucaoCancelamento } from '@genesis/shared';
@@ -108,6 +117,21 @@ export interface ParcelaDoEstorno {
    * caixa as desfaz (F4-B25b). Ausente = nenhuma.
    */
   baixasDoCaixa?: readonly string[];
+  /**
+   * As baixas do caixa (um subconjunto de `baixasDoCaixa`) cujo recebimento está com a sessão **fechada** (o caixa não o
+   * cancela mais): o portão do F4-B29 (D315) as converte em crédito do cliente. Ausente = nenhuma.
+   */
+  baixasDoCaixaFechadas?: readonly BaixaDoCaixaFechada[];
+}
+
+/** Uma baixa do recebimento de crediário no caixa com a sessão do recebimento fechada (o portão do F4-B29, D315). */
+export interface BaixaDoCaixaFechada {
+  id: string;
+  recebimentoId: string;
+  valorPago: string;
+  /** A conta corrente em que o dinheiro entrou (a "Caixa – loja", a do PIX); `null` no cartão (a dívida foi à adquirente). */
+  contaCorrenteId: string | null;
+  formaPagamentoId: string | null;
 }
 
 /** Uma conta que a venda gerou (`origem` `venda` pelo pagamento, ou a `baixa_interna` da venda). */
@@ -122,6 +146,8 @@ export interface ContaDoEstorno {
   /** O pagamento desta venda que a conta cobra (pelas parcelas); `null` na baixa interna. */
   pagamentoVendaId: string | null;
   contaCorrentePrevistaId: string | null;
+  /** A pessoa canônica da conta (a do crédito a prazo; o crédito do cliente do portão do F4-B29 vai para ela). */
+  pessoaId?: string | null;
   parcelas: readonly ParcelaDoEstorno[];
 }
 
@@ -152,6 +178,8 @@ export interface ContextoEstornoVenda {
   /** O plano "Devoluções de vendas" (`devolucoes_vendas`, 1.01.004). */
   planoDevolucoes: PlanoDoFinanceiro | null;
   planoGorjetas: PlanoDoFinanceiro | null;
+  /** O plano "Créditos de clientes" (`creditos_clientes`): o portão do F4-B29 (D315). Ausente = não lido (nulo). */
+  planoCreditos?: PlanoDoFinanceiro | null;
   /** Os pagamentos desta venda que outra venda refez (os ids em minúsculas; `lerContexto` do `aplicar.ts`). */
   pagamentosTransferidos: ReadonlySet<string>;
   /**
@@ -181,7 +209,8 @@ export type TipoAnotacaoEstorno =
   | 'troco_fica'
   | 'sem_original'
   | 'renegociada'
-  | 'devolucao_em_vale';
+  | 'devolucao_em_vale'
+  | 'credito_do_cliente';
 
 export interface AnotacaoEstorno {
   tipo: TipoAnotacaoEstorno;
@@ -190,7 +219,11 @@ export interface AnotacaoEstorno {
 }
 
 export type MotivoPendenciaEstorno =
-  MotivoPendenciaVenda | 'plano_devolucoes_ausente' | 'credito_recebido' | 'original_pendente';
+  | MotivoPendenciaVenda
+  | 'plano_devolucoes_ausente'
+  | 'plano_creditos_ausente'
+  | 'credito_recebido'
+  | 'original_pendente';
 
 export interface PendenciaEstorno extends Omit<PendenciaVenda, 'motivo'> {
   motivo: MotivoPendenciaEstorno;
@@ -208,6 +241,12 @@ export const SUFIXO_ESTORNO_GORJETA = ':gorjeta';
  * o id da conta da venda que a adquirente pagou (`cancelamento:<conta da venda>`).
  */
 export const PREFIXO_DEVOLUCAO_CARTAO = 'cancelamento:';
+/**
+ * O portão do F4-B29 (D315): o sufixo do `origem_item` da conta a receber quitada do dinheiro que volta à conta corrente
+ * (`<baixa>:credito`) e o prefixo do da conta do crédito do cliente (`venda:<baixa>`), as duas do recebimento.
+ */
+export const SUFIXO_CREDITO_DA_VENDA = ':credito';
+export const PREFIXO_CREDITO_DA_VENDA = 'venda:';
 
 /** Os estornos do caixa que deixam o pagamento como estava (o dinheiro ou o documento ficou na gaveta). */
 const ESTORNOS_MANTIDOS: readonly string[] = ['dinheiro_nao_devolvido'];
@@ -296,7 +335,10 @@ class Coleta {
       planoAusente,
       planoAusente === 'plano_gorjeta_ausente'
         ? 'O plano "Gorjetas a repassar" não existe ou está inativo: a gorjeta devolvida não tem onde cair.'
-        : 'O plano "Devoluções de vendas" não existe, está inativo ou não é analítico: o estorno não tem onde cair.',
+        : planoAusente === 'plano_creditos_ausente'
+          ? 'O plano "Créditos de clientes" (creditos_clientes) não existe, está inativo ou não é analítico: o valor ' +
+            'já pago no caixa não tem onde virar crédito do cliente.'
+          : 'O plano "Devoluções de vendas" não existe, está inativo ou não é analítico: o estorno não tem onde cair.',
       pg,
     );
     return false;
@@ -409,19 +451,124 @@ function desfazerContas(c: Coleta, contas: readonly ContaDoEstorno[], pg: Pagame
  * O crédito (a prazo, crédito do funcionário, boleto) que o cliente já pagou em parte: as parcelas vivas com baixa
  * válida. O cancelamento não devolve esse dinheiro, então não se estorna sozinho (ver o cabeçalho).
  */
-function creditoRecebido(
-  contas: readonly ContaDoEstorno[],
-): { conta: number; valor: Dec; noCaixa: boolean } | null {
-  for (const k of contas) {
-    const pagas = k.parcelas.filter((p) => SITUACOES_VIVAS(p.situacao) && p.baixasValidas.length > 0);
-    if (pagas.length)
-      return {
-        conta: k.codigo,
-        valor: pagas.reduce((t, p) => t.plus(dec(p.valor)), dec(0)),
-        noCaixa: pagas.some((p) => (p.baixasDoCaixa?.length ?? 0) > 0),
-      };
+function creditoRecebido(contas: readonly ContaDoEstorno[]): {
+  conta: number;
+  valor: Dec;
+  noCaixa: boolean;
+  /** Todas as baixas válidas do pagamento são do caixa com a sessão do recebimento fechada: o portão (D315). */
+  paraCredito: { conta: ContaDoEstorno; baixa: BaixaDoCaixaFechada }[] | null;
+} | null {
+  const pagasDe = (k: ContaDoEstorno) =>
+    k.parcelas.filter((p) => SITUACOES_VIVAS(p.situacao) && p.baixasValidas.length > 0);
+  const primeira = contas.find((k) => pagasDe(k).length > 0);
+  if (!primeira) return null;
+  const pagas = pagasDe(primeira);
+  // O portão olha todas as contas do pagamento (a principal e a da gorjeta): uma baixa de fora dele mantém a pendência.
+  const paraCredito: { conta: ContaDoEstorno; baixa: BaixaDoCaixaFechada }[] = [];
+  let todasDoCaixaFechado = true;
+  for (const k of contas)
+    for (const p of pagasDe(k)) {
+      const fechadas = new Map((p.baixasDoCaixaFechadas ?? []).map((b) => [b.id, b]));
+      for (const id of p.baixasValidas) {
+        const b = fechadas.get(id);
+        if (b) paraCredito.push({ conta: k, baixa: b });
+        else todasDoCaixaFechado = false;
+      }
+    }
+  return {
+    conta: primeira.codigo,
+    valor: pagas.reduce((t, p) => t.plus(dec(p.valor)), dec(0)),
+    noCaixa: pagas.some((p) => (p.baixasDoCaixa?.length ?? 0) > (p.baixasDoCaixaFechadas?.length ?? 0)),
+    paraCredito: todasDoCaixaFechado && paraCredito.length ? paraCredito : null,
+  };
+}
+
+/**
+ * O portão do F4-B29 (D315): o valor que o cliente já pagou no caixa, com a sessão do recebimento fechada, vira crédito
+ * do cliente. Por baixa: a conta a receber quitada que devolve o dinheiro à conta corrente em que ele entrou (o estorno
+ * da baixa o tirou de lá; o cartão fica na conta da adquirente) e a conta a pagar do crédito do cliente, as duas do
+ * recebimento (o cancelamento dele, F4-B25b, as acha pela origem). As baixas e o cancelamento das contas vêm do
+ * `desfazerContas`.
+ */
+function creditoDoRecebido(
+  c: Coleta,
+  venda: VendaDoEstorno,
+  ctx: ContextoEstornoVenda,
+  plano: PlanoDoFinanceiro,
+  itens: readonly { conta: ContaDoEstorno; baixa: BaixaDoCaixaFechada }[],
+  pg: PagamentoDoEstorno,
+): void {
+  let total = dec(0);
+  for (const { conta, baixa } of itens) {
+    const valor = d2(dec(baixa.valorPago));
+    total = total.plus(dec(baixa.valorPago));
+    const recebimento = minusculo(baixa.recebimentoId);
+    if (baixa.contaCorrenteId)
+      c.contas.push({
+        tipo: 'conta',
+        conta: {
+          tipo: 'receber',
+          origem: 'recebimento_crediario',
+          origemId: recebimento,
+          origemItem: `${minusculo(baixa.id)}${SUFIXO_CREDITO_DA_VENDA}`,
+          pessoaId: null,
+          descricao: cortar(
+            `Crédito do cliente: recebimento de crediário da venda ${venda.numeroExibicao} cancelada`,
+            150,
+          ),
+          documento: cortar(venda.numeroExibicao, 40),
+          lojaId: minusculo(venda.lojaId),
+          planoContasId: minusculo(plano.id),
+          dataLancamento: ctx.dia,
+          competencia: competenciaDe(ctx.dia),
+          formaPagamentoId: baixa.formaPagamentoId ? minusculo(baixa.formaPagamentoId) : null,
+          parcelas: [
+            {
+              vencimento: ctx.dia,
+              valor,
+              ...(baixa.formaPagamentoId ? { formaPagamentoId: minusculo(baixa.formaPagamentoId) } : {}),
+            },
+          ],
+        },
+        baixa: {
+          dataPagamento: ctx.dia,
+          valorPago: valor,
+          juros: ZERO,
+          multa: ZERO,
+          desconto: ZERO,
+          contaCorrenteId: minusculo(baixa.contaCorrenteId),
+          formaPagamentoId: baixa.formaPagamentoId ? minusculo(baixa.formaPagamentoId) : null,
+          origem: 'crediario_caixa',
+        },
+      });
+    c.contas.push({
+      tipo: 'conta',
+      conta: {
+        tipo: 'pagar',
+        origem: 'credito_cliente',
+        origemId: recebimento,
+        origemItem: `${PREFIXO_CREDITO_DA_VENDA}${minusculo(baixa.id)}`,
+        pessoaId: conta.pessoaId ? minusculo(conta.pessoaId) : null,
+        descricao: cortar(
+          `Crédito do cliente: parcela paga no caixa da venda ${venda.numeroExibicao} cancelada`,
+          150,
+        ),
+        documento: cortar(venda.numeroExibicao, 40),
+        lojaId: minusculo(venda.lojaId),
+        planoContasId: minusculo(plano.id),
+        dataLancamento: ctx.dia,
+        competencia: competenciaDe(ctx.dia),
+        parcelas: [{ vencimento: ctx.dia, valor }],
+      },
+      baixa: null,
+    });
   }
-  return null;
+  c.anota(
+    'credito_do_cliente',
+    `O cliente já tinha pago ${d2(total)} da conta em ${pg.descricaoForma} no caixa, com a sessão do recebimento ` +
+      'fechada: o valor virou crédito do cliente (conta a pagar "Crédito do cliente"), para devolver ou compensar.',
+    pg,
+  );
 }
 
 /**
@@ -531,6 +678,13 @@ export function estornoDaVenda(
     if (efeito === 'desfaz') {
       if (ehFormaDeCredito(forma)) {
         const recebido = creditoRecebido(doPagamento);
+        if (recebido?.paraCredito) {
+          // O portão do F4-B29 (D315): o que foi pago no caixa, com a sessão do recebimento fechada, vira crédito.
+          if (!c.conferePlano(ctx.planoCreditos ?? null, pg, 'plano_creditos_ausente')) continue;
+          desfazerContas(c, doPagamento, pg);
+          creditoDoRecebido(c, venda, ctx, ctx.planoCreditos!, recebido.paraCredito, pg);
+          continue;
+        }
         if (recebido) {
           c.pendente(
             'credito_recebido',
@@ -539,9 +693,10 @@ export function estornoDaVenda(
               (recebido.noCaixa
                 ? 'Parte foi paga no recebimento de crediário do caixa, que o financeiro não estorna: cancele o ' +
                   'recebimento no próprio caixa, com a sessão dele aberta (o que foi pago no escritório se estorna no ' +
-                  'financeiro), e lance o estorno de novo. Com a sessão do recebimento já fechada, a venda não se ' +
-                  'cancela por aqui.'
-                : 'Estorne o recebimento no financeiro (se o valor voltou ao cliente) e lance o estorno de novo.'),
+                  'financeiro), e lance o estorno de novo. Com a sessão do recebimento já fechada, o que foi pago no ' +
+                  'caixa vira crédito do cliente.'
+                : 'Estorne o recebimento no financeiro (se o valor voltou ao cliente) e lance o estorno de novo. O ' +
+                  'que foi pago no caixa, com a sessão do recebimento já fechada, vira crédito do cliente.'),
             pg,
           );
           continue;

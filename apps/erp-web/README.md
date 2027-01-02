@@ -3243,6 +3243,22 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      caixa: Ver", sem o link da sessão), `Importacao.test.tsx` (o painel do Dashboard com o cliente, a sessão e o valor
      a mais; sem o campo, sem o painel) e `AbaFinanceiro.test.tsx` (a fase `recebimentos` na contagem do conferir).
 
+157. **O crediário recebido em dinheiro no fechamento e o cancelamento do recebimento** (Fase 4, F4-B25b; PDV 20.4;
+     SYNC 9.25; README da API › decisões 338 e 339).
+     - **A conferência da sessão** (`FechamentosCaixa.tsx`, ERP 14.9): o quadro do cálculo do dinheiro ganha a linha
+       **"Recebimentos de crediário em dinheiro"** (+, o `calculoDinheiro.recebimentosCrediarioDinheiro` da API): o
+       dinheiro dos recebimentos feitos na sessão menos o dos cancelados nela (negativa na sessão em que se cancelou o
+       recebimento de outra). Sem a linha, o esperado da nuvem via o recebimento como sobra.
+     - **O relatório "Fechamento de caixa"** (`relatorios/FechamentoCaixa.tsx`, ERP 16.7): a coluna **"Crediário em
+       dinheiro"** depois da "Diferença entre formas", entre as colunas do esperado (some no fechamento cego, sem
+       "Fechamentos de caixa: Ver"), com o total na linha de totais; a exportação leva "Crediário recebido em dinheiro".
+     - **O alerta novo** `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` ("Recebimento de crediário cancelado para
+       conferir": cancelado com a sessão já fechada, o crédito do cliente já usado ou o cartão que a adquirente já pagou)
+       entra pela lista do shared (`ALERTAS_RECEBIMENTO_CREDIARIO`, `NOMES_ALERTA_VENDAS`) no bloco Crédito do Resumo
+       financeiro da pessoa e no painel "Recebimentos de crediário com aviso" do Dashboard, com o "Ciente", sem tela nova.
+     Testes: `FechamentoCaixa.test.tsx` (a coluna, a célula, o total e o cego sem ela) e, com o campo novo nos dados,
+     `ConferenciaCaixa.test.tsx` e `Vendas.test.tsx`.
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

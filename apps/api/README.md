@@ -14130,6 +14130,95 @@ pela recomendação, aval do dono de 24/12/2026).
        confirmação), o `telas-venda-erp.test.ts` (o texto e o `credito` da prévia) e o
        `pessoas-resumo-financeiro.test.ts` (o `alertaLimite`).
 
+338. **O cancelamento do recebimento de crediário no caixa e o termo dele no calculado do fechamento** (Fase 4,
+     F4-B25b; SYNC 9.25; PDV 16.13 item 10 e 20.4; sem migração, sem mudança no PDV; o tipo segue fora do
+     `versoes_schema` até o anúncio no F4-B29).
+     - **O handler** `crediario.recebimento_cancelado` v1 (`anunciada: false`; `src/sync/handlers/crediario.ts`): o
+       payload marca o recebimento `cancelado` (quem, quando, o motivo, a `sessao_caixa_cancelamento_id`) e cada
+       pagamento `estornado` com o estorno dele. A nuvem confere o estorno pela forma do pagamento
+       (`ESTORNOS_RECEBIMENTO_CREDIARIO` do shared: o dinheiro só `dinheiro_devolvido`; o PIX os três da devolução; o
+       cartão o TEF ou a maquininha) e o estorno pelo TEF integrado só no pagamento que passou por ele (como o
+       `estornoCombina` da venda, SYNC 9.9); o pagamento que falta no payload, o estorno de outra forma ou o TEF sem a
+       transação: `PAYLOAD_INVALIDO`. O recebimento que a nuvem não tem: `TRANSICAO_INVALIDA`. O reenvio com o mesmo conteúdo devolve `ja_existia`; outro cancelamento do mesmo recebimento,
+       `AGREGADO_DIVERGENTE`. A auditoria `cancelar` do recebimento leva o estorno de cada pagamento e o marcador
+       `financeiro_cancelamento` (as baixas estornadas e as contas canceladas).
+     - **A sessão fechada**: a nuvem **aceita** o cancelamento mesmo com a sessão do cancelamento já fechada
+       (normalmente ou à força, na substituição do terminal), como o movimento de caixa tardio: o resultado leva
+       `sessao_fechada: true` e o alerta `RECEBIMENTO_CREDIARIO_CANCELADO_CONFERIR` (aviso, no bloco Crédito do Resumo
+       financeiro da pessoa) manda o escritório conferir a gaveta (a mensagem diz o dia da sessão e "fechada à força"
+       quando foi). O cancelamento feito offline antes de um fechamento à força não pode ficar em erro para sempre; a
+       recusa com a sessão fechada fica só no caixa, na hora da operação (PDV 16.13). O aviso é **um por recebimento**
+       (`recebimento_cancelado_conferir:<id>`) e **junta os itens**: quando o handler o abriu só com a sessão fechada (o
+       núcleo recusou, a integração desligada) e o retroativo acha depois o crédito usado ou o cartão repassado, o
+       `alertarCanceladoConferir` acrescenta o motivo ao aviso aberto (sem repetir o mesmo motivo da mesma conta) e
+       refaz a mensagem, em vez de o `insert ... on conflict do nothing` o descartar. O `dados` leva a sessão do
+       recebimento (`sessao_caixa_id`) e a do cancelamento (`sessao_caixa_cancelamento_id`); o link da tela
+       (`AlertaVendasErp.recebimento.sessaoCaixaId`, `ligacoesDoRecebimento`) leva à do cancelamento, a que ficou com
+       o termo negativo.
+     - **O financeiro** (`cancelarFinanceiroDoRecebimento`, `src/financeiro/integracao/recebimento-crediario.ts`, num
+       savepoint): desfaz o que a aplicação gravou. As baixas do marcador ainda válidas se estornam (o núcleo grava o
+       movimento inverso na conta corrente: o dinheiro sai da Caixa – Loja); a conta da adquirente cancela (a parcela
+       que ela já pagou fica, com o motivo `cartao_recebido`: ela desconta o estorno no repasse); a conta quitada do
+       excedente (D303) estorna e cancela; o crédito do cliente cancela se ninguém o usou, e o usado (compensado ou
+       devolvido) fica, com o motivo `credito_usado`. O crédito da pessoa se refaz e fecham o a maior e o divergente do
+       recebimento. O recebimento que nunca teve o financeiro (a integração desligada, a pendência) só fecha o
+       `FINANCEIRO_PENDENTE` dele. A recusa do núcleo (a parcela renegociada depois) desfaz o savepoint e abre o
+       `FINANCEIRO_PENDENTE` crítico (`dados.cancelamento`), que o retroativo fecha. Idempotente pelo marcador.
+     - **O retroativo** (fase `recebimentos`): o recebimento cancelado vai ao mesmo `cancelarFinanceiroDoRecebimento`
+       (o marcador `editar` com `retroativo`), e a segunda rodada não refaz nada.
+     - **O calculado da gaveta** (PDV 20.4; `src/vendas/sessoes-caixa-comum.ts`): o termo novo
+       `recebimentosCrediarioDinheiro(sessão)` soma o dinheiro dos recebimentos feitos na sessão (sem o troco: o
+       `valor` do pagamento) e tira o dos cancelados **na** sessão (pela `sessao_caixa_cancelamento_id`): o recebido e
+       cancelado na mesma sessão dá zero; cancelado na sessão seguinte, a primeira fica com o valor e a seguinte com ele
+       negativo. O SQL dos termos do dinheiro saiu do controller para `sqlTermosDinheiroSessao` e a conta para
+       `esperadoDinheiroSessao`; o detalhe da sessão (`calculoDinheiro.recebimentosCrediarioDinheiro`) e o aviso
+       `calculo_divergente` da conferência usam o esperado com o termo (a conferência segue com o calculado que o caixa
+       mandou, que já tem o recebimento). O cancelamento que chegou com a sessão já fechada (a auditoria `cancelar`
+       com `sessao_fechada`, `sqlCanceladosDepoisDoFechamento`) muda o texto do aviso: em vez de "ainda falta chegar
+       (ou está retido) algum evento", ele diz quantos recebimentos e quanto dinheiro foram cancelados depois do
+       fechamento e manda conferir pelo alerta do recebimento (e, se a diferença não for só essa, que ainda falta algum
+       evento). O relatório "Fechamento de caixa" ganha a coluna **"Crediário recebido em
+       dinheiro"** (`recebimentosCrediarioDinheiro` da linha e do resumo; do esperado, nula no fechamento cego sem
+       `fechamentos_caixa.ver`; também na exportação).
+     - **De fora**: o `dinheiro_nao_devolvido` e o `devolvido_em_dinheiro` (O22) no cancelamento do recebimento (o caixa
+       só devolve pela forma); o lado do PDV (o evento, a recusa com a sessão fechada na hora) é do F4-B26+/F4-B29;
+       na Fase 5, o DRE tem de tirar a origem `recebimento_crediario`.
+     - **Os testes**: `test/integracao/recebimento-crediario-cancelamento.test.ts` (o dinheiro na mesma sessão com a
+       baixa estornada, a parcela de volta, a Caixa – Loja e o calculado antes e depois; o reenvio e o divergente; as
+       recusas por forma, TEF sem transação, pagamento que falta ou a mais (`PAYLOAD_INVALIDO`), outro terminal
+       (`ESCOPO_INVALIDO`) e o recebimento desconhecido; o excedente não usado e o usado na compensação com o alerta; o
+       cartão, com o débito pelo TEF (`tef_cancelado`); o cartão em 2x com a 1ª parcela paga pela adquirente (a conta
+       viva, a 2ª cancelada, o `cartao_recebido`); o recebimento com o `FINANCEIRO_PENDENTE` aberto, cancelado (o
+       `pendente_fechado`); a recusa do núcleo com a sessão fechada (a parcela renegociada: o pendente crítico, o aviso
+       só com a sessão fechada) e o retroativo depois de desfeita a renegociação (o pendente fechado e o crédito usado
+       juntado ao mesmo aviso, sem repetir na segunda rodada); o cancelamento depois do fechamento normal, com o
+       relatório, o `calculo_divergente` ausente no fechamento que bate e com a causa depois do cancelamento tardio, e
+       na sessão seguinte; o recebido em S1 e cancelado em S2 fechada à força (o `dados` e o link com a S2); depois do
+       fechamento à força; o portão da decisão 339 pelo ERP e pelo caixa; o retroativo, que gera só o desligado e não
+       refaz o cancelado pelo caixa (`gerados` 1 e sem `editar`); o tipo fora do `versoes_schema`), o
+       `eventos.spec.ts` do shared (o `estorno` do cancelamento: a união da `ESTORNOS_RECEBIMENTO_CREDIARIO` aceita, os
+       da 9.9 de fora recusados), o `contratos-eventos.spec.ts` (o tipo aceito sem anúncio) e, ajustados à coluna e ao
+       termo, o `consultas-vendas-caixa.test.ts` e o `relatorio-fechamento-caixa.test.ts`.
+339. **D315: a venda a prazo com a parcela paga no caixa de sessão fechada, cancelada, vira crédito do cliente**
+     (Fase 4, F4-B25b, o portão do F4-B29; **padrão (A) até a confirmação do dono**; roadmap §16 e
+     `docs/planos/decisoes-do-dono.md`). A pergunta: cancelada a venda a prazo (pelo ERP ou pelo caixa) cuja parcela o
+     cliente já pagou num caixa cuja sessão fechou (o caixa não cancela mais o recebimento), o que acontece com o valor
+     pago? **★(A) recomendada, implementada**: vira crédito do cliente; (B) o ERP desfaz o recebimento pelo documento
+     de origem (o dinheiro sai da Caixa – Loja como devolvido). Com (A), o dinheiro fica na conta corrente e o cliente
+     o usa numa compra seguinte (a compensação, F4-B8) ou o recebe de volta pelo escritório; com (B), o escritório
+     teria de devolver o dinheiro na hora. **Sem chave** (é o caminho do estorno da venda; o plano não indicou uma).
+     Como ficou (`src/financeiro/integracao/estornos.ts`, `creditoDoRecebido`): quando **todas** as baixas válidas das
+     parcelas pagas do pagamento são `crediario_caixa` e a sessão de cada recebimento fechou, cada baixa se estorna (o
+     núcleo tira o dinheiro da conta corrente), o dinheiro volta à mesma conta corrente numa conta a receber já
+     quitada no plano "Créditos de clientes" (`recebimento_crediario`, do recebimento, `<baixa>:credito`; o cartão
+     fica na conta da adquirente) e a conta a pagar `credito_cliente` da pessoa (do recebimento, `venda:<baixa>`) guarda
+     o valor; as contas da venda cancelam. Sem o plano `creditos_clientes`: `plano_creditos_ausente` (a pendência). A
+     baixa do escritório misturada ou a sessão ainda aberta mantêm o `credito_recebido` (a mensagem manda cancelar o
+     recebimento no próprio caixa). O cancelamento do recebimento depois (decisão 338) acha as duas contas pela origem
+     e as cancela (o crédito não usado). Mudar para (B) é trocar o `creditoDoRecebido` por um estorno sem crédito.
+     Testes: `estornos.spec.ts` (as operações, sem o plano, a baixa misturada e a sessão aberta) e o
+     `recebimento-crediario-cancelamento.test.ts` (pelo ERP e pelo `venda.cancelada` do caixa, sem o pendente).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

@@ -11,7 +11,8 @@
  *   consolidar), as devoluções pelo ERP (o dinheiro devolvido e o a prazo abatido), as trocas em dinheiro no caixa, os
  *   resgates de vale em dinheiro e as conferências (a revisão atual da quebra/sobra). Os recebimentos de crediário no
  *   caixa (F4-B25) vêm logo depois das vendas, que geram as parcelas que eles baixam, pelo mesmo
- *   `aplicarFinanceiroDoRecebimento` do push, marcado na auditoria do recebimento (`editar`). As notas de entrada e os
+ *   `aplicarFinanceiroDoRecebimento` do push, marcado na auditoria do recebimento (`editar`); o cancelado (F4-B25b) pelo
+ *   `cancelarFinanceiroDoRecebimento`, que desfaz o que ele gerou antes (decisão 338). As notas de entrada e os
  *   recebimentos de mercadoria de antes **não** entram (F4-Q7).
  * - **Idempotente**: cada gerador reconhece o que já existe pela chave de origem do núcleo (a conta, o movimento, a
  *   baixa), lê o estado de agora e grava só o que falta: rodar duas vezes não grava nada na segunda. A exceção é o a
@@ -109,7 +110,11 @@ import {
   type MovimentoBruto,
 } from './comparacao.js';
 import { TIPOS_MOVIMENTO_CAIXA_FINANCEIRO } from './movimentos-caixa.js';
-import { aplicarFinanceiroDoRecebimento } from './recebimento-crediario.js';
+import {
+  aplicarFinanceiroDoRecebimento,
+  cancelarFinanceiroDoRecebimento,
+  type ResultadoCancelamentoRecebimento,
+} from './recebimento-crediario.js';
 import type { ContaCorrenteDoFinanceiro } from './venda.js';
 
 /** Documentos por lote (cada lote numa transação com a 7300001). */
@@ -173,10 +178,11 @@ export function consultaDaFase(
          where v.finalizada_em is not null and v.dia_operacional is not null and v.excluido_em is null
            and v.status in ('finalizada', 'cancelada') ${pagina(sql`v.id`)}`;
     case 'recebimentos':
-      // F4-B25: os recebimentos de crediário do caixa (o cancelado antes de o financeiro sair não tem o que gerar).
+      // F4-B25: os recebimentos de crediário do caixa; F4-B25b: também os cancelados, para desfazer o financeiro que
+      // saiu antes do cancelamento (ou fechar a pendência do que não chegou a gerar).
       return sql`
-        select r.id from recebimentos_crediario r
-         where not r.cancelado and r.excluido_em is null ${pagina(sql`r.id`)}`;
+        select r.id, r.cancelado from recebimentos_crediario r
+         where r.excluido_em is null ${pagina(sql`r.id`)}`;
     case 'sessoes':
       return sql`
         select s.id from sessoes_caixa s
@@ -273,6 +279,15 @@ function daSaida(r: ResultadoSaidaDeDevolucao): Aplicado {
   return { situacao: r.criado ? 'gerado' : 'em_dia', fechou: r.pendenteFechado };
 }
 
+/** O cancelamento do recebimento (F4-B25b): o desfeito agora conta como gerado; o já desfeito, em dia. */
+function doCancelamento(r: ResultadoCancelamentoRecebimento): Aplicado {
+  if (r.situacao === 'desligada') return { situacao: 'sem_financeiro', fechou: false };
+  if (r.situacao === 'nada') return { situacao: 'sem_financeiro', fechou: r.pendenteFechado };
+  if (r.situacao === 'em_dia') return { situacao: 'em_dia', fechou: false };
+  if (r.situacao === 'pendente') return { situacao: 'pendente', fechou: false };
+  return { situacao: 'gerado', fechou: r.pendenteFechado };
+}
+
 const PESO: Record<Situacao, number> = { sem_financeiro: 0, em_dia: 1, gerado: 2, pendente: 3 };
 
 /** Dois passos do mesmo documento (a venda e o estorno dela): o mais forte vale (a pendência, depois o gerado). */
@@ -313,12 +328,11 @@ async function aplicarDocumento(
       );
     }
     case 'recebimentos': {
-      const r = await aplicarFinanceiroDoRecebimento(tx, d.id, {
-        canal: 'retroativo',
-        origem,
-        alertar: true,
-        creditoAdiado,
-      });
+      const opcoes = { canal: 'retroativo' as const, origem, alertar: true, creditoAdiado };
+      // F4-B25b (decisão 338): o cancelado desfaz o que o recebimento gerou antes (as baixas estornadas, as contas
+      // canceladas; o que não dá fica no alerta para conferir); o que nunca gerou só fecha a pendência.
+      if (d.cancelado) return doCancelamento(await cancelarFinanceiroDoRecebimento(tx, d.id, opcoes));
+      const r = await aplicarFinanceiroDoRecebimento(tx, d.id, opcoes);
       if (r.situacao === 'desligada' || r.situacao === 'nada')
         return { situacao: 'sem_financeiro', fechou: false };
       if (r.situacao === 'em_dia') return { situacao: 'em_dia', fechou: false };
