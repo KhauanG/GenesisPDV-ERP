@@ -14018,6 +14018,104 @@ pela recomendação, aval do dono de 24/12/2026).
        o alerta é de outra loja. Não tem "Ciente": fecha sozinho pelo saldo.
      - **Nada muda no caixa instalado** (o push continua igual; a liberação `limite_credito` é a do F4-B21, que os caixas
        publicados não mandam, então o alerta deles é `aviso`); sem migração; nenhuma pergunta nova ao dono.
+336. **O handler do recebimento de crediário no caixa: as baixas do caixa, o excedente como crédito do cliente e os
+     alertas** (Fase 4, F4-B25; SYNC 9.25, 10.1; PDV 16.13; MD 3.12.5; F4-Q10 = D303, D314 (decisão 337); sem migração;
+     `sync/handlers/crediario.ts`, `sync/eventos.ts`, `financeiro/integracao/recebimento-crediario.ts` (+ `.spec.ts`),
+     `financeiro/integracao/retroativo.ts`, `financeiro/baixas.ts`, `vendas/vales-erp.ts`, `pessoas/resumo-financeiro.ts`,
+     `dashboard/dashboard.controller.ts` e, no shared, `vales-erp.ts`, `dashboard.ts`, `pessoas.ts`, `auditoria.ts`,
+     `financeiro/retroativo.ts` e `sync/eventos.ts`; README do ERP › decisão 156).
+     - **O handler** (`crediario.recebido` v1, **`anunciada: false`**: fora do `versoes_schema` até o F4-B29, como o
+       plano pede; o PDV instalado não o grava, e o reprocessamento e o e2e o aplicam normalmente). O `preparar` confere
+       o escopo da linha (loja, caixa e terminal do token), a sessão do documento (`conferirSessaoDoDocumento`) e resolve
+       os aliases da pessoa (a criada no caixa segue a dependência da SYNC 8.5, declarada em `dependencias` junto com a
+       sessão). O `aplicar` grava o recebimento (o `terminal_id` do token, a pessoa canônica, as parcelas em minúsculas
+       e o `saldo_local_antes` da raiz do payload) e os pagamentos, e chama o financeiro **por último**, com o savepoint
+       dele (SYNC 10.1): a recusa do financeiro desfaz só ele e o recebimento fica gravado com o `FINANCEIRO_PENDENTE`.
+       A auditoria `criar` ("PDV › Recebimento de crediário") leva a pessoa, o total, as parcelas, os pagamentos, o
+       `saldo_local_antes` e o resumo do financeiro (`financeiro.baixas` é o marcador de aplicado, abaixo). O resultado
+       do push: `recebimento_crediario_id`, `baixas` (o número de baixas das parcelas), `excedente`,
+       `financeiro_pendente` e `alertas` (os novos). **Idempotência** (camada 2, SYNC 8.4): o mesmo `id` com o mesmo
+       conteúdo volta `ja_existia` sem efeito; a comparação ignora o que a nuvem grava depois (o `excedente`, o
+       cancelamento do F4-B25b, o `status` e a `conta_financeira_id` do pagamento); um pagamento a menos ou a mais, ou
+       outro valor, é `AGREGADO_DIVERGENTE`. A parcela desconhecida **não** recusa (nem vira `REFERENCIA_INEXISTENTE`:
+       `parcelas` é jsonb, sem FK): vai inteira ao excedente.
+     - **O plano das baixas** (`planejarRecebimento`, puro, com unitários): item a item na ordem do caixa, o desconto
+       do recebimento repartido nos itens até os juros e a multa de cada um, e cada item pago pelos pagamentos na ordem
+       da `sequencia` (um item pode ter duas baixas, uma por pagamento): primeiro os juros, depois a multa, depois o
+       principal **até o saldo da nuvem na hora**; o que passa vai ao excedente daquele pagamento. A parcela que não
+       existe, de outra pessoa (canônica), cancelada ou renegociada (`parcela_nao_baixavel`) ou já quitada vai inteira
+       ao excedente, com o motivo; o dinheiro acima da soma dos itens (o caixa nunca manda, mas as somas não recusam,
+       P6) também. As parcelas do cliente são travadas em ordem de id (`travarParcelasEmOrdem`, a 7300001 já presa) e as
+       baixas gravadas pelo `baixarParcela` com a origem `crediario_caixa`, a data do dia operacional da sessão e os
+       juros e a multa **do caixa** (D314, decisão 337), limitados só pelo valor pago.
+     - **Onde o dinheiro entra**: o dinheiro na "Caixa – loja" da loja (F4-Q3), o PIX na conta corrente da forma e o
+       **cartão** sem conta corrente na baixa da parcela do cliente: a dívida passa para a adquirente, numa conta a
+       receber por pagamento (`origem = 'recebimento_crediario'`, `origem_item` = o id do pagamento, sem pessoa, no
+       plano de contas da forma, com as parcelas e a taxa como na venda, `taxaAdquirente`/`dividirEmParcelas`), gravada
+       antes das baixas e apontada em `pagamentos_recebimento_crediario.conta_financeira_id`. Para isso o `baixarParcela`
+       aceita sem conta corrente a origem `crediario_caixa` só pelo gerador da integração
+       (`ORIGENS_BAIXA_INTEGRACAO_SEM_CONTA`), como a despesa da baixa interna (decisão 323); pela rota continua
+       exigindo. O plano dizia "a baixa é feita por ela" (a adquirente); gravar a baixa do cliente sem conta corrente
+       e o dinheiro só na conta da adquirente evita contar o mesmo valor duas vezes na conta corrente.
+     - **O excedente (F4-Q10 = D303)**: a conta a pagar **"Crédito do cliente"** (`origem = 'credito_cliente'`,
+       `origem_item = ''`, a pessoa, o plano `creditos_clientes`), que o escritório quita na devolução do dinheiro ou
+       abate na compensação (decisão 315); e, para o excedente em dinheiro ou PIX, uma conta a receber já quitada
+       (`origem_item = '<pagamento>:excedente'`, no mesmo plano, baixa `crediario_caixa` na conta corrente do
+       pagamento), para o dinheiro que entrou a mais aparecer na conta corrente sem virar receita (o excedente do
+       cartão já está na conta da adquirente). O `excedente` vai para a linha do recebimento, e o alerta
+       **`RECEBIMENTO_CREDIARIO_A_MAIOR`** (`aviso`, `entidade = 'recebimentos_crediario'`, chave
+       `recebimento_a_maior:<id>`) leva o excedente, a conta do crédito, a sessão, o caixa e as parcelas com o motivo.
+       Tem **"Ciente"** (`vendas.cancelar`, a mesma rota dos alertas de vendas): o escritório decide devolver ou
+       compensar e marca.
+     - **O divergente** (`RECEBIMENTO_CREDIARIO_DIVERGENTE`, `info`, chave `recebimento_divergente:<id>`, com "Ciente"):
+       só no push, comparando **antes** das baixas os juros e a multa de cada item com o `sugestaoBaixa` da nuvem no
+       dia do recebimento e o `saldo_local_antes` com o `saldo_aberto` da projeção. A sugestão é **limitada ao
+       dinheiro do item** na ordem do `alocarRecebimento` do caixa (`encargosDivergem`: os juros até o total do item, a
+       multa até o que sobra): o cliente que paga só parte dos encargos de uma parcela atrasada (D309) manda os juros
+       ou a multa cortados pelo valor, e isso não é divergência. Não muda nada (as baixas seguem o caixa). No
+       retroativo não sai: as baixas de depois do recebimento já mudaram a sugestão, e o alerta mentiria.
+     - **O pendente**: o cadastro incompleto (a "Caixa – loja" ausente ou inativa, a forma sem plano de contas ou sem
+       conta corrente, a forma ausente, as parcelas do cartão inválidas ou a taxa maior que a parcela, o plano
+       `creditos_clientes` ausente com excedente) devolve a pendência sem gravar nada do financeiro, com o
+       `FINANCEIRO_PENDENTE` `critico` (chave `financeiro_pendente_recebimento:<id>`, `dados` com o recebimento, a
+       sessão, a pessoa e os motivos; no painel de críticos leva à conferência da sessão). O retroativo fecha o pendente
+       quando gera.
+     - **O marcador de aplicado e o retroativo** (F4-B19): o financeiro conta como gerado quando há uma auditoria do
+       recebimento (`criar` ou `editar`) com `depois.financeiro.baixas` em lista; o recebimento de quando a integração
+       estava desligada, ou pendente, ganha o financeiro na fase nova **`recebimentos`**, depois das `vendas` (as
+       parcelas do cliente nascem da venda a prazo), com o marcador `editar` (`retroativo: true`), o crédito das
+       pessoas recalculado uma vez no fim do lote e o cancelado fora. O **conferir** (F4-B19b) não replaneja os
+       recebimentos (o excedente depende do saldo da parcela na hora em que o evento chegou, que o recálculo não
+       reproduz): as contas `recebimento_crediario` e `credito_cliente` e as baixas `crediario_caixa` ficam fora da
+       comparação dos documentos.
+     - **Onde os alertas aparecem**: no bloco Crédito do Resumo financeiro da pessoa (`credito.alertasRecebimento`, os
+       abertos da pessoa nas lojas da sessão, o mais grave primeiro, até 20: o a maior, o divergente e o pendente do
+       recebimento), com o recebimento (`AlertaVendasErp.recebimento`: o id, a sessão e o excedente); e no painel novo
+       **"Recebimentos de crediário com aviso"** do Dashboard (`recebimentosCrediario`, com `contas_receber.ver`; o
+       `aviso` primeiro; a sessão só com `fechamentos_caixa.ver`; segue o filtro de loja). A "tela de Alertas" do
+       plano é da Fase 5, como na decisão 335. O `sessaoDoAlerta` do painel de críticos leva o `FINANCEIRO_PENDENTE` do
+       recebimento à sessão dele.
+     - **A venda a prazo com parcela paga no caixa**: a baixa `crediario_caixa` é da integração, e o ERP não a estorna
+       (422 `ORIGEM_AUTOMATICA`, agora com a mensagem de que é o cancelamento do recebimento no próprio caixa que a
+       desfaz). O cancelamento da venda com essa baixa continua pendente (`credito_recebido`), mas a mensagem deixa de
+       mandar "estornar no financeiro" (o caminho que recebe o 422) e manda cancelar o recebimento no caixa, com a
+       sessão aberta (o gerador do estorno lê as baixas `crediario_caixa` da parcela, `baixasDoCaixa`). Com a sessão do
+       recebimento já fechada, a venda não se cancela pelo ERP: o caminho é um portão do F4-B25b/F4-B29 no plano.
+     - **Fica de fora (F4-B25b e depois)**: o `crediario.recebimento_cancelado` (estorno das baixas, da conta do cartão
+       e do crédito do excedente) continua sem handler; o termo `recebimento_crediario_dinheiro` no calculado do
+       fechamento na nuvem também é do F4-B25b, então até lá a conferência da sessão vê o dinheiro do recebimento como
+       sobra; o DRE da Fase 5 tem de tirar a origem `recebimento_crediario` (não é receita); não há tela de detalhe do
+       recebimento no ERP (o link vai à sessão de caixa). Nada muda no caixa instalado (ele não manda o tipo).
+337. **D314: os juros e a multa do recebimento do caixa valem, sem recalcular** (Fase 4, F4-B25, a pendência do F4-B2;
+     SYNC 9.25; PDV 16.13; **padrão até a confirmação do dono: (A)**; roadmap §16 e `docs/planos/decisoes-do-dono.md`).
+     A pergunta: quando o caixa (o espelho de antes, offline) cobrou juros ou multa diferentes dos que a nuvem calcula,
+     a baixa fica com os do caixa ou com os da nuvem? **★(A) recomendada, implementada**: com os do caixa (os que ele
+     imprimiu no recibo que o cliente levou), com o `RECEBIMENTO_CREDIARIO_DIVERGENTE` informativo para o escritório
+     conferir; (B) a nuvem limita os juros e a multa aos dela e manda a diferença ao principal (ou ao crédito do
+     cliente, se passar do saldo). Com (A), o que o cliente pagou e o que está no recibo batem com o financeiro; com
+     (B), o financeiro fica com a conta da nuvem e o recibo do cliente diz outra coisa. **Sem chave** (é o protocolo do
+     recebimento, SYNC 9.25: "as baixas na ordem do evento, sem recalcular"; o plano não indicou uma). Mudar para (B)
+     é só o `planejarRecebimento` (limitar os juros e a multa ao `sugestaoBaixa` antes de pagar o principal).
      - **Os testes**: `limite-credito.test.ts` (o push offline acima do limite, `aviso`; com a liberação, `info`; dentro
        do limite, nada; a segunda venda no mesmo alerta virando `aviso`; a reserva consumida com `com_reserva`; o
        fechamento pelo recálculo e pelo `PUT /pessoas`, e o alerta novo depois do fechado; o detalhe da venda e o resumo

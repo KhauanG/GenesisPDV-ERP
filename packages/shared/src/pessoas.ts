@@ -404,6 +404,14 @@ export interface CreditoPessoa {
    * saldo volta para dentro do limite. Nulo sem alerta aberto.
    */
   alertaLimite: AlertaVendasErp | null;
+  /**
+   * Os alertas abertos dos recebimentos de crediário da pessoa no caixa (F4-B25), das lojas da sessão, do mais grave
+   * ao mais leve: o `FINANCEIRO_PENDENTE` do recebimento (crítico: as baixas não saíram pelo cadastro incompleto; sem
+   * "Ciente", fecha sozinho quando o reprocessamento lança o financeiro), o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o excedente
+   * que virou crédito do cliente) e o `RECEBIMENTO_CREDIARIO_DIVERGENTE`, esses dois com o "Ciente". Opcional: a API
+   * anterior ao F4-B25 não o manda.
+   */
+  alertasRecebimento?: AlertaVendasErp[];
 }
 
 /** Uma parcela em aberto da pessoa (o link leva à conta, ERP 14.2). */

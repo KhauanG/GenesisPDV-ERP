@@ -14,8 +14,10 @@
  * Nenhuma consulta daqui lê o `conferencia_hash` além do `is not null` (D214).
  */
 import {
+  ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_LIMITE_CREDITO_EXCEDIDO,
   ALERTAS_CIENTE_VENDAS,
+  ALERTAS_RECEBIMENTO_CREDIARIO,
   ALERTAS_DA_VENDA,
   chaveLimiteCreditoExcedido,
   ALERTAS_TROCA,
@@ -330,7 +332,9 @@ const JUNCOES_ALERTA = sql`left join lojas la on la.id = a.loja_id left join usu
 function ligacoesDoAlerta(
   r: Record<string, unknown>,
   lojas: readonly string[] | null,
-): Pick<AlertaVendasErp, 'pessoa' | 'vendas'> {
+): Pick<AlertaVendasErp, 'pessoa' | 'vendas' | 'recebimento'> {
+  const recebimento = ligacoesDoRecebimento(r);
+  if (recebimento) return recebimento;
   if (r.tipo !== ALERTA_LIMITE_CREDITO_EXCEDIDO) return {};
   const dados = (r.dados ?? {}) as {
     pessoa_id?: string;
@@ -344,6 +348,37 @@ function ligacoesDoAlerta(
         ? [{ id: v.venda_id, numeroExibicao: v.numero_exibicao ?? null }]
         : [],
     ),
+  };
+}
+
+const TIPOS_RECEBIMENTO: readonly string[] = ALERTAS_RECEBIMENTO_CREDIARIO;
+
+/**
+ * A pessoa e o recebimento de crediário no caixa dos alertas dele (F4-B25: o a maior, o divergente e o
+ * `FINANCEIRO_PENDENTE` do recebimento), dos `dados`, para os links da tela (a pessoa e a sessão de caixa). O alerta é da
+ * loja da sessão: a restrição de loja é a de sempre (`lojaVisivel`). `null` = não é alerta de recebimento.
+ */
+function ligacoesDoRecebimento(
+  r: Record<string, unknown>,
+): Pick<AlertaVendasErp, 'pessoa' | 'recebimento'> | null {
+  const dados = (r.dados ?? {}) as {
+    recebimento_id?: string;
+    sessao_caixa_id?: string;
+    pessoa_id?: string;
+    pessoa_nome?: string | null;
+    excedente?: string;
+  };
+  const doRecebimento =
+    TIPOS_RECEBIMENTO.includes(r.tipo as string) ||
+    (r.tipo === ALERTA_FINANCEIRO_PENDENTE && typeof dados.recebimento_id === 'string');
+  if (!doRecebimento || !dados.recebimento_id) return null;
+  return {
+    pessoa: dados.pessoa_id ? { id: dados.pessoa_id, nome: dados.pessoa_nome ?? null } : null,
+    recebimento: {
+      id: dados.recebimento_id,
+      sessaoCaixaId: dados.sessao_caixa_id ?? null,
+      excedente: dados.excedente ?? null,
+    },
   };
 }
 
@@ -392,6 +427,27 @@ export async function alertaLimiteCreditoAberto(
      where a.chave_deduplicacao = ${chaveLimiteCreditoExcedido(pessoaId)}
        and a.resolvido_em is null and a.excluido_em is null`);
   return rows[0] ? alertaDaLinhaNasLojas(lojas)(rows[0]) : null;
+}
+
+/**
+ * Os alertas abertos dos recebimentos de crediário no caixa da pessoa (F4-B25: o a maior, o divergente e o
+ * `FINANCEIRO_PENDENTE` do recebimento), das `lojas` da sessão (`null` = todas), para o bloco Crédito do cadastro; os
+ * mais graves primeiro.
+ */
+export async function alertasRecebimentoAbertos(
+  db: DbEmpresa,
+  pessoaId: string,
+  lojas: readonly string[] | null,
+): Promise<AlertaVendasErp[]> {
+  const { rows } = await db.execute<Record<string, unknown>>(sql`
+    select ${COLUNAS_ALERTA} from alertas a ${JUNCOES_ALERTA}
+     where a.entidade = 'recebimentos_crediario' and a.dados ->> 'pessoa_id' = ${pessoaId.toLowerCase()}
+       and (${tiposAlertaSql(ALERTAS_RECEBIMENTO_CREDIARIO)} or a.tipo = ${ALERTA_FINANCEIRO_PENDENTE})
+       and a.resolvido_em is null and a.excluido_em is null
+       ${lojas === null ? sql`` : sql`and a.loja_id = any(${`{${lojas.join(',')}}`}::uuid[])`}
+     order by case a.severidade when 'critico' then 0 when 'aviso' then 1 else 2 end, a.criado_em desc
+     limit 20`);
+  return rows.map(alertaDaLinhaNasLojas(lojas));
 }
 
 /** Os alertas de Vendas com a condição dada: os abertos primeiro, depois os 20 últimos fechados. */

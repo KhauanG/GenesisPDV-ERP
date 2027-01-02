@@ -15,6 +15,7 @@ import { apiErp } from '../../api/clientes';
 import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
 import { formatarDataHora } from '../../util/formato';
+import { reais } from './comum';
 
 /**
  * Os alertas de vale e de troca no ERP (F3-B50; D231; README do ERP › decisão 121): a lista com o "Ciente" (de quem
@@ -23,7 +24,8 @@ import { formatarDataHora } from '../../util/formato';
  * fechou, quando e o que escreveu. O `FINANCEIRO_PENDENTE` (F4-B15b) não tem "Ciente": fecha sozinho quando o financeiro
  * da venda é gerado (o reprocessamento depois de corrigido o cadastro), e o fechado mostra "Resolvido". O
  * `LIMITE_CREDITO_EXCEDIDO` (F4-B24) também não: fecha quando o saldo do cliente volta para dentro do limite; mostra o
- * link para o cliente e para as vendas que passaram do limite (a de agora fica sem link).
+ * link para o cliente e para as vendas que passaram do limite (a de agora fica sem link). Os do recebimento de
+ * crediário no caixa (F4-B25: o a maior e o divergente) têm "Ciente"; o a maior mostra o crédito do cliente gerado.
  */
 export function ListaAlertasVendas({
   alertas,
@@ -117,7 +119,10 @@ export function ListaAlertasVendas({
   );
 }
 
-/** Os links do alerta (F4-B24): o cliente e as vendas citadas nele, menos a da tela em que a lista aparece. */
+/**
+ * Os links do alerta (F4-B24): o cliente e as vendas citadas nele, menos a da tela em que a lista aparece; no do
+ * recebimento de crediário no caixa (F4-B25), o crédito do cliente que o excedente gerou e a sessão de caixa.
+ */
 function LigacoesDoAlerta({
   alerta,
   vendaAtualId,
@@ -127,14 +132,31 @@ function LigacoesDoAlerta({
   vendaAtualId?: string;
   pessoaAtualId?: string;
 }) {
+  const pode = usePode();
   const pessoa = alerta.pessoa && alerta.pessoa.id !== pessoaAtualId ? alerta.pessoa : null;
   const vendas = (alerta.vendas ?? []).filter((v) => v.id !== vendaAtualId);
-  if (!pessoa && vendas.length === 0) return null;
+  // F4-B25: o recebimento de crediário no caixa leva à sessão em que foi feito (a rota pede `fechamentos_caixa.ver`).
+  const recebimento = alerta.recebimento ?? null;
+  const sessao =
+    recebimento?.sessaoCaixaId && pode('fechamentos_caixa.ver') ? recebimento.sessaoCaixaId : null;
+  const excedente =
+    recebimento?.excedente && Number(recebimento.excedente) > 0 ? recebimento.excedente : null;
+  if (!pessoa && vendas.length === 0 && !sessao && !excedente) return null;
   return (
     <Group gap="xs" data-testid="ligacoes-alerta">
       {pessoa && (
         <Anchor component={Link} to={`/pessoas/${segmento(pessoa.id)}`} size="sm">
           Cliente {pessoa.nome ?? ''}
+        </Anchor>
+      )}
+      {excedente && (
+        <Text size="sm" c="dimmed">
+          Crédito do cliente: {reais(excedente)}
+        </Text>
+      )}
+      {sessao && (
+        <Anchor component={Link} to={`/financeiro/fechamentos-caixa/${segmento(sessao)}`} size="sm">
+          Sessão de caixa
         </Anchor>
       )}
       {vendas.length > 0 && (

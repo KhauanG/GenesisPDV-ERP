@@ -40,6 +40,7 @@ import {
   versoesAnunciadas,
   type CatalogoHandlers,
 } from './handlers/comum.js';
+import { HANDLERS_CREDIARIO } from './handlers/crediario.js';
 import { HANDLERS_ORCAMENTO } from './handlers/orcamentos.js';
 import { HANDLERS_PESSOA } from './handlers/pessoas.js';
 import { HANDLERS_TROCA } from './handlers/trocas.js';
@@ -265,6 +266,8 @@ export const HANDLERS: CatalogoHandlers = {
   ...HANDLERS_VALE,
   ...HANDLERS_TROCA,
   ...HANDLERS_ORCAMENTO,
+  // F4-B25: fora do `versoes_schema` até o F4-B29 (`anunciada: false`).
+  ...HANDLERS_CREDIARIO,
 };
 
 /**

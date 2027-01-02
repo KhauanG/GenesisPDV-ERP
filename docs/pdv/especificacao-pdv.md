@@ -2796,12 +2796,15 @@ Junto com o crediário (16.8): o cliente paga parcelas no balcão, sem ir ao esc
    aparece no fechamento por forma (21.2) e no resumo diário.
 9. **Offline**: aceito. O PDV baixa localmente a estimativa (modelo 4.5: `credito_em_aberto` − recebimentos não
    refletidos) e a nuvem reconcilia: parcela já paga por outro canal ou valor a maior → crédito do cliente e alerta
-   "Recebimento de crediário a maior" no ERP; nada é recusado.
+   "Recebimento de crediário a maior" no ERP; nada é recusado. Na nuvem (F4-B25; README da API › decisões 336 e 337),
+   as baixas seguem as parcelas, os juros e a multa que o caixa calculou e imprimiu (sem recalcular, D314); os juros
+   ou o saldo diferentes dos da nuvem só avisam ("Juros ou saldo do recebimento diferentes").
 10. **Cancelamento**: só na sessão aberta, com `pdv.caixa.cancelar_movimento` e motivo; sobe
     `crediario.recebimento_cancelado` e a nuvem estorna as baixas.
 
 Critérios de aceite:
-- [ ] Receber R$ 150,00 de um cliente com 3 parcelas de R$ 100,00 baixa a 1ª inteira e R$ 50,00 da 2ª.
+- [ ] Receber R$ 150,00 de um cliente com 3 parcelas de R$ 100,00 baixa a 1ª inteira e R$ 50,00 da 2ª (o lado da nuvem
+  desde o F4-B25, `recebimento-crediario-eventos.test.ts`; o do caixa no F4-B27/B28).
 - [ ] O dinheiro recebido aparece no calculado do fechamento e no dinheiro da gaveta.
 - [ ] Recebimento offline sobe ao reconectar e o ERP mostra as baixas nas contas a receber.
 

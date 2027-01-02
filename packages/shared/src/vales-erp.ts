@@ -209,6 +209,13 @@ export interface AlertaVendasErp {
   pessoa?: { id: string; nome: string | null } | null;
   /** As vendas citadas no alerta (`dados.vendas`), para o link a cada uma: hoje, o `LIMITE_CREDITO_EXCEDIDO`. */
   vendas?: { id: string; numeroExibicao: string | null }[];
+  /**
+   * O recebimento de crediário do alerta (F4-B25: o `RECEBIMENTO_CREDIARIO_A_MAIOR`, o `_DIVERGENTE` e o
+   * `FINANCEIRO_PENDENTE` do recebimento, pelo `dados.recebimento_id`), com a sessão de caixa em que ele aconteceu (o
+   * link à conferência dela) e o excedente que virou crédito do cliente (nulo no pendente e no divergente). Ausente nos
+   * outros.
+   */
+  recebimento?: { id: string; sessaoCaixaId: string | null; excedente: string | null } | null;
 }
 
 export interface ValeDetalhe extends ValeResumo {
@@ -341,6 +348,40 @@ export const chaveLimiteCreditoExcedido = (pessoaId: string) =>
   `limite_credito_excedido:${pessoaId.toLowerCase()}`;
 
 /**
+ * Aviso (F4-B25; SYNC 9.25; F4-Q10 = D303): o recebimento de crediário do caixa pagou **mais** do que as parcelas ainda
+ * deviam na nuvem (dois caixas offline receberam a mesma parcela; a parcela foi quitada no escritório antes de o evento
+ * chegar; a parcela é desconhecida, cancelada, renegociada ou de outra pessoa). A nuvem **nunca recusa** (P6): baixa até
+ * o saldo de cada parcela e o que passa dele (`recebimentos_crediario.excedente`) vira o crédito do cliente (a conta a
+ * pagar `credito_cliente`, que a compensação abate depois). Um por recebimento (`recebimento_a_maior:<recebimento>`,
+ * `entidade = 'recebimentos_crediario'`), com a pessoa, o excedente e as parcelas em `dados`; fecha pelo "Ciente".
+ */
+export const ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR = 'RECEBIMENTO_CREDIARIO_A_MAIOR';
+
+/**
+ * Informação (F4-B25; SYNC 9.25; D314): os juros ou a multa que o caixa cobrou num recebimento de crediário diferem dos
+ * que a nuvem sugeriria no mesmo dia (o `jurosMulta` com as baixas de agora), ou o saldo em aberto que o caixa via
+ * (`saldo_local_antes`) difere do da nuvem (o espelho do crédito velho no caixa offline). **Não muda nada**: as baixas
+ * seguem o que o caixa calculou e imprimiu no recibo (padrão até a confirmação do dono, D314). Um por recebimento
+ * (`recebimento_divergente:<recebimento>`, `entidade = 'recebimentos_crediario'`), com as diferenças em `dados`; fecha
+ * pelo "Ciente".
+ */
+export const ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE = 'RECEBIMENTO_CREDIARIO_DIVERGENTE';
+
+/** Os alertas do recebimento de crediário no caixa (F4-B25), avisos da pessoa e do Dashboard, fora do painel de críticos. */
+export const ALERTAS_RECEBIMENTO_CREDIARIO = [
+  ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR,
+  ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE,
+] as const;
+
+/** A chave de deduplicação do `RECEBIMENTO_CREDIARIO_A_MAIOR` (um por recebimento). */
+export const chaveRecebimentoAMaior = (recebimentoId: string) =>
+  `recebimento_a_maior:${recebimentoId.toLowerCase()}`;
+
+/** A chave de deduplicação do `RECEBIMENTO_CREDIARIO_DIVERGENTE` (um por recebimento). */
+export const chaveRecebimentoDivergente = (recebimentoId: string) =>
+  `recebimento_divergente:${recebimentoId.toLowerCase()}`;
+
+/**
  * Os críticos de Vendas no painel do Dashboard (D231): para quem tem `vendas.ver`, com o link ao vale ou à venda. Os
  * dos terminais continuam com `terminais.ver`. Desde o F3-B51 (D233), também a baixa interna misturada; desde o F3-B60,
  * o orçamento convertido duas vezes (o link à segunda venda); desde o F4-B15b, o financeiro pendente da venda.
@@ -356,7 +397,8 @@ export const ALERTAS_PAINEL_VENDAS = [
 
 /**
  * Os alertas que o "Ciente" de Vendas fecha (`vendas.cancelar`): os de vale, os de troca, o da venda trocada cancelada,
- * o da baixa interna misturada (F3-B51) e os de orçamento da venda (F3-B60).
+ * o da baixa interna misturada (F3-B51), os de orçamento da venda (F3-B60) e os do recebimento de crediário no caixa
+ * (F4-B25: o escritório conferiu o crédito do cliente ou a diferença dos juros).
  */
 export const ALERTAS_CIENTE_VENDAS: readonly string[] = [
   ...ALERTAS_VALE,
@@ -364,6 +406,7 @@ export const ALERTAS_CIENTE_VENDAS: readonly string[] = [
   ALERTA_CANCELAMENTO_DE_VENDA_COM_TROCA,
   ALERTA_BAIXA_INTERNA_MISTURADA,
   ...ALERTAS_ORCAMENTO_VENDA,
+  ...ALERTAS_RECEBIMENTO_CREDIARIO,
 ];
 
 /**
@@ -387,8 +430,10 @@ export const NOMES_ALERTA_VENDAS: Record<string, string> = {
   [ALERTA_ORCAMENTO_CONVERTIDO_DUAS_VEZES]: 'Orçamento convertido em duas vendas',
   [ALERTA_ORCAMENTO_CANCELADO_CONVERTIDO]: 'Orçamento cancelado ou excluído convertido no caixa',
   [ALERTA_ORCAMENTO_DESCONHECIDO]: 'Venda com orçamento desconhecido',
-  [ALERTA_FINANCEIRO_PENDENTE]: 'Financeiro pendente (venda ou caixa)',
+  [ALERTA_FINANCEIRO_PENDENTE]: 'Financeiro pendente (venda, caixa ou recebimento)',
   [ALERTA_LIMITE_CREDITO_EXCEDIDO]: 'Cliente acima do limite de crédito',
+  [ALERTA_RECEBIMENTO_CREDIARIO_A_MAIOR]: 'Recebimento de crediário a maior',
+  [ALERTA_RECEBIMENTO_CREDIARIO_DIVERGENTE]: 'Juros ou saldo do recebimento diferentes',
 };
 
 // ---------------------------------------------------------------------------------------------------------------

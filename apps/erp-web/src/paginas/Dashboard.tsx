@@ -125,6 +125,8 @@ export function Dashboard() {
   const abaixoDeRecurso = d?.caixasAbaixoDeRecurso?.total ? d.caixasAbaixoDeRecurso : null;
   // F4-B24: opcional (a API anterior não o manda); só aparece com cliente acima do limite.
   const acimaDoLimite = d?.clientesAcimaDoLimite?.total ? d.clientesAcimaDoLimite : null;
+  // F4-B25: opcional (a API anterior não o manda); só aparece com recebimento de crediário com aviso.
+  const recebimentos = d?.recebimentosCrediario?.total ? d.recebimentosCrediario : null;
 
   return (
     <Stack gap="lg">
@@ -346,17 +348,21 @@ export function Dashboard() {
           )}
 
           {/* Só aparecem com algo a resolver: sem alerta e sem caixa esquecido, o Dashboard fica como era. */}
-          {(alertas || sessoes || abaixoDeRecurso || acimaDoLimite) && (
+          {(alertas || sessoes || abaixoDeRecurso || acimaDoLimite || recebimentos) && (
             <SimpleGrid
               cols={{
                 base: 1,
-                md: [alertas, sessoes, abaixoDeRecurso, acimaDoLimite].filter(Boolean).length > 1 ? 2 : 1,
+                md:
+                  [alertas, sessoes, abaixoDeRecurso, acimaDoLimite, recebimentos].filter(Boolean).length > 1
+                    ? 2
+                    : 1,
               }}
             >
               {alertas && <PainelAlertas alertas={alertas} />}
               {sessoes && <PainelSessoes sessoes={sessoes} />}
               {abaixoDeRecurso && <PainelCaixasAbaixoDeRecurso caixas={abaixoDeRecurso} />}
               {acimaDoLimite && <PainelClientesAcimaDoLimite clientes={acimaDoLimite} />}
+              {recebimentos && <PainelRecebimentosCrediario recebimentos={recebimentos} />}
             </SimpleGrid>
           )}
 
@@ -436,7 +442,7 @@ const NOMES_ALERTA: Record<string, string> = {
 
 /**
  * Onde o alerta se decide: o vale ou a venda (os críticos de Vendas, F3-B50, com o "Ciente" lá), a conferência da
- * sessão de caixa (o financeiro pendente do caixa, F4-B16), o terminal, ou a listagem dos terminais (o de força bruta na
+ * sessão de caixa (o financeiro pendente do caixa, F4-B16, e o do recebimento de crediário nela, F4-B25), o terminal, ou a listagem dos terminais (o de força bruta na
  * ativação, sem terminal: o "Liberar ativações" fica lá).
  */
 export function destinoAlertaCritico(a: {
@@ -667,6 +673,77 @@ function PainelClientesAcimaDoLimite({
                   {c.saldoAberto !== null && c.limite !== null
                     ? `em aberto ${reais(c.saldoAberto)} · limite ${reais(c.limite)}`
                     : formatarDataHora(c.atualizadoEm)}
+                </Text>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Paper>
+  );
+}
+
+/**
+ * Recebimentos de crediário no caixa com aviso (F4-B25; SYNC 9.25): o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o caixa recebeu
+ * acima do que as parcelas ainda deviam na nuvem; o excedente virou crédito do cliente) e o
+ * `RECEBIMENTO_CREDIARIO_DIVERGENTE` (os juros ou o saldo que o caixa via diferentes dos da nuvem; as baixas seguiram o
+ * caixa, D314), com `contas_receber.ver`. Cada linha leva ao cadastro do cliente (o "Ciente" fica no bloco Crédito) e,
+ * com `fechamentos_caixa.ver`, à sessão de caixa.
+ */
+function PainelRecebimentosCrediario({
+  recebimentos,
+}: {
+  recebimentos: NonNullable<DadosDashboard['recebimentosCrediario']>;
+}) {
+  const algumAviso = recebimentos.recentes.some((r) => r.severidade === 'aviso');
+  return (
+    <Paper p="md" data-testid="painel-recebimentos-crediario">
+      <Group gap="sm" mb="xs">
+        <ThemeIcon variant="light" color={algumAviso ? 'yellow' : 'blue'}>
+          <IconCreditCard size={18} />
+        </ThemeIcon>
+        <Text fw={600}>Recebimentos de crediário com aviso ({formatarInteiro(recebimentos.total)})</Text>
+      </Group>
+      <Text size="xs" c="dimmed" mb="xs">
+        O caixa recebeu as parcelas e imprimiu o recibo, e as baixas seguiram o caixa. No a maior, o valor
+        acima da dívida virou crédito do cliente: devolva ou compense numa próxima parcela. Marque Ciente no
+        cadastro do cliente.
+      </Text>
+      <Table aria-label="Recebimentos de crediário com aviso">
+        <Table.Tbody>
+          {recebimentos.recentes.map((r) => (
+            <Table.Tr key={r.alertaId}>
+              <Table.Td>
+                {r.pessoaId ? (
+                  <Anchor component={Link} to={`/pessoas/${r.pessoaId}`} size="sm" fw={500}>
+                    {r.pessoaNome ?? 'Cliente'}
+                  </Anchor>
+                ) : (
+                  <Text size="sm">{r.pessoaNome ?? 'Cliente'}</Text>
+                )}
+                <Badge size="xs" variant="light" color={r.severidade === 'aviso' ? 'yellow' : 'blue'} ml="xs">
+                  {NOMES_ALERTA_VENDAS[r.tipo] ?? r.tipo}
+                </Badge>
+              </Table.Td>
+              <Table.Td ta="right">
+                <Text size="sm" c={r.severidade === 'aviso' ? 'orange' : undefined}>
+                  {r.excedente !== null && Number(r.excedente) > 0 ? `${reais(r.excedente)} a mais` : '—'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {formatarDataHora(r.criadoEm)}
+                  {r.lojaNome ? ` · ${r.lojaNome}` : ''}
+                  {r.sessaoCaixaId && (
+                    <>
+                      {' · '}
+                      <Anchor
+                        component={Link}
+                        to={`/financeiro/fechamentos-caixa/${r.sessaoCaixaId}`}
+                        size="xs"
+                      >
+                        sessão
+                      </Anchor>
+                    </>
+                  )}
                 </Text>
               </Table.Td>
             </Table.Tr>

@@ -78,6 +78,25 @@ export interface ClienteAcimaDoLimiteDashboard {
 }
 
 /**
+ * Um recebimento de crediário do caixa a conferir (F4-B25; SYNC 9.25): o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o excedente
+ * virou crédito do cliente) ou o `RECEBIMENTO_CREDIARIO_DIVERGENTE` (os juros, a multa ou o saldo que o caixa via
+ * diferentes dos da nuvem) aberto, com o link ao cadastro do cliente e à sessão de caixa.
+ */
+export interface RecebimentoCrediarioDashboard {
+  alertaId: string;
+  tipo: string;
+  /** `aviso`: o a maior; `info`: o divergente. */
+  severidade: 'info' | 'aviso';
+  pessoaId: string | null;
+  pessoaNome: string | null;
+  sessaoCaixaId: string | null;
+  lojaNome: string | null;
+  /** O que virou crédito do cliente (só no a maior). */
+  excedente: string | null;
+  criadoEm: string;
+}
+
+/**
  * Caixa ativo abaixo da versão de um recurso com trava já ligado na loja dele (F3-B52c; D239): as promoções ou o
  * comodato ligados, ou a forma de baixa interna oferecida no PDV. Ele cobra diferente dos caixas atualizados.
  */
@@ -183,6 +202,12 @@ export interface Dashboard {
    * cadastro). Opcional: a API anterior ao F4-B24 não o manda.
    */
   clientesAcimaDoLimite?: { total: number; recentes: ClienteAcimaDoLimiteDashboard[] } | null;
+  /**
+   * Os recebimentos de crediário do caixa a conferir (F4-B25): os `RECEBIMENTO_CREDIARIO_A_MAIOR` (`aviso`) e
+   * `RECEBIMENTO_CREDIARIO_DIVERGENTE` (`info`) abertos das lojas filtradas, o `aviso` primeiro e o mais novo antes: o
+   * total e os 10 primeiros. `null` sem `contas_receber.ver`. Opcional: a API anterior ao F4-B25 não o manda.
+   */
+  recebimentosCrediario?: { total: number; recentes: RecebimentoCrediarioDashboard[] } | null;
   /**
    * Sessões de caixa ainda abertas há mais de `pdv.horas_alerta_sessao` (loja ?? empresa ?? 24 h) nas lojas filtradas,
    * da mais antiga para a mais nova: `null` sem `fechamentos_caixa.ver`.

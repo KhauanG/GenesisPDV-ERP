@@ -1787,6 +1787,36 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   (F4-B21/B22/B26); com o espelho velho (offline) a diferença fica gravada e só avisa. Se o dono preferir, o handler limita os
   juros e a multa do caixa aos da nuvem e manda a diferença ao principal ou ao crédito do cliente: decidir aqui, com a pergunta.
 - **Depende de:** F4-B8, F4-B21, F4-B22.
+- **Feito (02/01/2027, PR-36; README da API › decisões 336 e 337, do ERP › decisão 156; sem migração, sem mudança no PDV).**
+  A pendência do F4-B2 virou a **D314**, no padrão (A) até a confirmação do dono (os juros e a multa do caixa valem, com o
+  `RECEBIMENTO_CREDIARIO_DIVERGENTE` só avisando; sem chave, é o protocolo do recebimento; roadmap §16). Desvios e
+  acréscimos: os alertas ficaram em `packages/shared/src/vales-erp.ts`, onde já estão o `LIMITE_CREDITO_EXCEDIDO` e os
+  outros alertas de vendas (o `vendas.ts` citado acima não os tem), com **"Ciente"** na rota dos alertas de vendas; o
+  pagamento em cartão grava a baixa da parcela do cliente **sem conta corrente** (a origem `crediario_caixa` só pelo
+  gerador, `ORIGENS_BAIXA_INTEGRACAO_SEM_CONTA`) e o dinheiro fica só na conta a receber da adquirente, para não entrar
+  duas vezes na conta corrente; o excedente em dinheiro ou PIX ganha, além da conta a pagar "Crédito do cliente", uma
+  conta a receber já quitada no plano `creditos_clientes` (o dinheiro aparece na conta corrente sem virar receita); a
+  parcela de outra pessoa, cancelada, renegociada ou já quitada vai inteira ao excedente com o motivo; o
+  `RECEBIMENTO_CREDIARIO_DIVERGENTE` só sai no push (no retroativo a sugestão já mudou); o cadastro incompleto deixa o
+  recebimento gravado com o `FINANCEIRO_PENDENTE` (como a venda), que o retroativo fecha na fase nova `recebimentos`
+  (depois das `vendas`); o conferir (F4-B19b) não replaneja os recebimentos. Não há tela geral de Alertas no ERP (como
+  no F4-B24): os alertas aparecem no bloco Crédito do Resumo financeiro da pessoa (com o crédito gerado, o link da
+  sessão de caixa e o "Ciente") e no painel novo **"Recebimentos de crediário com aviso"** do Dashboard; não há tela de
+  detalhe do recebimento (o link é o da sessão). Testes: `recebimento-crediario.spec.ts` (o plano puro) e
+  `test/integracao/recebimento-crediario-eventos.test.ts` (o critério da PDV 16.13 com juros e multa, o reenvio e o
+  `AGREGADO_DIVERGENTE`, os dois caixas offline, a parcela quitada no escritório e a desconhecida, dinheiro, PIX e
+  cartão, os juros do caixa mantidos com o divergente, o pagamento menor que os encargos sem o divergente, o desconto
+  de juros, o excedente no cartão só na conta da adquirente, a venda a prazo com parcela paga no caixa no cancelamento
+  pelo ERP, o pendente no Dashboard e no resumo da pessoa, o retroativo com o próprio pendente e o tipo fora do
+  `versoes_schema`), além do `estornos.spec.ts` (a mensagem do `credito_recebido` com a baixa do caixa).
+  O divergente compara os juros e a multa do item com a sugestão da nuvem **limitada ao dinheiro do item** (a ordem do
+  `alocarRecebimento`: o pagamento menor que os encargos da parcela atrasada, D309, não diverge). A baixa
+  `crediario_caixa` não se estorna pelo ERP (`ORIGEM_AUTOMATICA`, com a mensagem de cancelar o recebimento no caixa), e
+  o cancelamento da venda a prazo com parcela paga no caixa fica `credito_recebido` com a mensagem certa (cancelar o
+  recebimento no caixa, não estornar no financeiro); o caminho com a sessão do recebimento fechada é o portão abaixo.
+  **Fica para o F4-B25b**: o cancelamento do recebimento e o termo `recebimento_crediario_dinheiro` no calculado do
+  fechamento (até lá a conferência da sessão vê o dinheiro do recebimento como sobra). **Fica para a Fase 5**: o DRE
+  tem de tirar a origem `recebimento_crediario`. O anúncio do tipo continua no F4-B29 (a R7).
 
 #### F4-B25b – Cancelamento do recebimento e o calculado do fechamento
 - **Tamanho:** M · **Rigor:** completo (sincronização, dinheiro, estorno)
@@ -1804,6 +1834,15 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
 - **Migrações:** nenhuma.
 - **Testes:** integração: o cancelamento com e sem o crédito usado; o cancelamento chegando depois do fechamento normal e do forçado
   (aceito, com o alerta); o reenvio idempotente; o calculado do fechamento com o recebimento em dinheiro e sem o cancelado; o relatório.
+- **Portão do F4-B29 (achado da revisão do F4-B25):** a venda a prazo com uma parcela paga no caixa não se cancela no
+  ERP depois de fechada a sessão do recebimento: a baixa `crediario_caixa` só se desfaz pelo cancelamento do
+  recebimento no caixa (com a sessão aberta), o ERP a recusa (`ORIGEM_AUTOMATICA`) e o estorno da venda fica
+  `credito_recebido`; o `venda.cancelada` do caixa fica com o `FINANCEIRO_PENDENTE` que o retroativo não fecha. Antes
+  do anúncio (F4-B29), este bloco define o caminho (recomendação: no cancelamento da venda, o valor já recebido no
+  caixa segue como crédito do cliente, a conta `credito_cliente` da pessoa, em vez de pendente; ou o ERP desfaz o
+  recebimento pelo documento de origem) e o cobre com um teste de integração (venda a prazo, recebimento no caixa,
+  sessão fechada, cancelamento pelo ERP e pelo caixa). Hoje a mensagem do `credito_recebido` já manda ao caixa
+  (`recebimento-crediario-eventos.test.ts`).
 - **Pronto:** a nuvem cancela recebimentos de crediário de um caixa de teste e o fechamento confere com eles.
 - **Depende de:** F4-B25.
 
@@ -1985,6 +2024,8 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 - **Testes:** os acima; a verificação local completa com o job `pdv-instalador` (Wine) e a matriz; o `dotnet test` no Windows do dono antes
   do merge (D70).
 - **Pronto:** a segunda metade do critério dos dois caixas da Definição de pronto demonstrada com dois PDVs reais; o merge publica a 0.18.0.
+- **Portão:** o caminho de cancelamento da venda a prazo com parcela paga no caixa (o portão do F4-B25b) resolvido antes
+  do anúncio dos handlers.
 - **Depende de:** F4-B27b, F4-B28b.
 
 ### PR-38 – Fechamento da Fase 4

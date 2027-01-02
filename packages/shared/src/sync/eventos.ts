@@ -1684,7 +1684,8 @@ const pagamentoRecebimentoCrediario = pagamentoVenda.omit({ venda_id: true }).ex
  * parcela paga por outro canal, dois caixas offline) vira crédito do cliente com o alerta `RECEBIMENTO_CREDIARIO_A_MAIOR`
  * (F4-Q10 = D303, no handler do F4-B25), e o "Valor acima do saldo devedor" é recusa do caixa (`alocarRecebimento`).
  * Recusa só o que o caixa nunca gera: a parcela repetida (seria baixada duas vezes), o pagamento de outro recebimento, a
- * sequência ou o id repetido e o troco fora do dinheiro. Contrato sem handler até o F4-B25 (nada anunciado).
+ * sequência ou o id repetido e o troco fora do dinheiro. Handler desde o F4-B25 (`sync/handlers/crediario.ts` da API),
+ * fora do `versoes_schema` até o F4-B29.
  */
 export const payloadCrediarioRecebidoSchema = z
   .object({
@@ -1728,7 +1729,7 @@ export type PayloadCrediarioRecebido = z.infer<typeof payloadCrediarioRecebidoSc
  * `crediario.recebimento_cancelado` v1 (SYNC 9.25; PDV 16.13 item 10): só na sessão aberta, com
  * `pdv.caixa.cancelar_movimento` e o motivo. O recebimento só com as colunas de cancelamento, a sessão em que ele
  * aconteceu (`sessao_caixa_cancelamento_id`, gravada na linha) e cada pagamento estornado com o `estorno` (a lista da
- * 9.9, só payload, como no `venda.cancelada` forma A); a nuvem estorna as baixas (F4-B25).
+ * 9.9, só payload, como no `venda.cancelada` forma A); a nuvem estorna as baixas (handler no F4-B25b).
  */
 export const payloadCrediarioRecebimentoCanceladoSchema = z
   .object({
@@ -1778,7 +1779,7 @@ export interface ContratoEvento {
  * Contrato aqui não é handler: a nuvem só anuncia o tipo em `versoes_schema` (`/sync/estado`) quando o handler existe
  * (`HANDLERS` da API) e não está marcado `anunciada: false` (o `pessoa.criada_no_caixa`, os `vale.*` e o
  * `troca.registrada` entraram no F3-B53, a R4; os `orcamento.*`, no F3-B65, a R5; os `crediario.*` ganham handler no
- * F4-B25, ainda sem anúncio, e o anúncio é do F4-B30, a R7), e o PDV só grava o tipo anunciado (T13).
+ * F4-B25 e no F4-B25b, ainda sem anúncio, e o anúncio é do F4-B29, a R7), e o PDV só grava o tipo anunciado (T13).
  */
 export const CONTRATOS_EVENTOS = {
   'caixa.aberto': {
@@ -1950,7 +1951,7 @@ export const COLUNAS_FORA_DO_PAYLOAD = {
     erp: ['respondido', 'respondido_em', 'resposta_observacao'],
   },
   itens_orcamento: { nuvem: [], erp: [] },
-  // O crediário no caixa (F4-B21; SYNC 9.25; migração 0038): contrato do `crediario.*`, sem handler até o F4-B25.
+  // O crediário no caixa (F4-B21; SYNC 9.25; migração 0038): contrato do `crediario.*` (o handler do recebido no F4-B25).
   recebimentos_crediario: {
     /**
      * `saldo_local_antes` vai na raiz do payload (só payload na SYNC 9.25) e a nuvem o grava na linha; a sessão do

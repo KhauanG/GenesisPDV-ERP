@@ -3223,6 +3223,25 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
      da venda, sem "Ciente" e sem o link da própria pessoa), `Vendas.test.tsx` (no detalhe da venda, o link do cliente e
      só o das outras vendas, o `vendaAtualId`, sem "Ciente") e `Importacao.test.tsx` (o painel do Dashboard com os
      clientes, a marca e os links; sem o campo, sem o painel).
+156. **O recebimento de crediário no caixa com aviso** (Fase 4, F4-B25; SYNC 9.25; PDV 16.13; F4-Q10 = D303, D314;
+     README da API › decisões 336 e 337).
+     - **Os alertas** (`AlertasVendas.tsx`): o `RECEBIMENTO_CREDIARIO_A_MAIOR` (o caixa recebeu acima do que as
+       parcelas deviam na nuvem; o valor a mais virou crédito do cliente) e o `RECEBIMENTO_CREDIARIO_DIVERGENTE` (os
+       juros ou o saldo que o caixa via diferentes dos da nuvem; as baixas seguiram o caixa) têm **"Ciente"** (com
+       "Vendas: Cancelar", a rota dos alertas de vendas). Os links do alerta (`ligacoes-alerta`) mostram, além do
+       cliente, o **crédito do cliente** que o excedente gerou ("Crédito do cliente: R$ X") e o link **"Sessão de caixa"**
+       para a conferência da sessão em que o recebimento foi feito, só com "Fechamentos de caixa: Ver" (a rota pede).
+       Não há tela de detalhe do recebimento no ERP: a sessão é o destino.
+     - **Onde aparecem**: no bloco Crédito do Resumo financeiro da pessoa, numa lista própria "Recebimentos de
+       crediário no caixa" (`credito.alertasRecebimento`; com ela o `FINANCEIRO_PENDENTE` do recebimento, sem
+       "Ciente": fecha quando o financeiro é gerado), e no painel novo **"Recebimentos de crediário com aviso"** do
+       Dashboard (`painel-recebimentos-crediario`, com "Contas a receber: Ver"): o a maior (`aviso`) primeiro, o valor a
+       mais, a data, a loja, o link ao cadastro do cliente (onde fica o "Ciente") e o link à sessão (a API só a manda
+       com "Fechamentos de caixa: Ver"). Segue o filtro de loja; a API anterior, sem o campo, só não mostra o painel. O
+       `FINANCEIRO_PENDENTE` do recebimento vai ao painel de alertas críticos, que já leva à sessão (`sessaoId`).
+     Testes: `ResumoFinanceiroPessoa.test.tsx` (o a maior com o crédito, a sessão e o "Ciente"; sem "Fechamentos de
+     caixa: Ver", sem o link da sessão), `Importacao.test.tsx` (o painel do Dashboard com o cliente, a sessão e o valor
+     a mais; sem o campo, sem o painel) e `AbaFinanceiro.test.tsx` (a fase `recebimentos` na contagem do conferir).
 
 ## O que ainda não foi feito (Fase 0)
 

@@ -368,12 +368,17 @@ export async function planejarEstornoDaVenda(
     valor: string;
     pagamento_venda_id: string | null;
     baixas: string[] | null;
+    baixas_caixa: string[] | null;
   }>(sql`
     select c.id, c.codigo, c.origem, c.origem_item, c.tipo, c.conta_corrente_prevista_id,
            p.id as parcela_id, p.situacao, p.valor::text as valor, p.pagamento_venda_id,
            array(select b.id::text from baixas_financeiras b
                   where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada
-                  order by b.id) as baixas
+                  order by b.id) as baixas,
+           array(select b.id::text from baixas_financeiras b
+                  where b.parcela_id = p.id and b.estorno_de_id is null and not b.estornada
+                    and b.origem = 'crediario_caixa'
+                  order by b.id) as baixas_caixa
       from contas_financeiras c join parcelas_financeiras p on p.conta_id = c.id and p.excluido_em is null
      where c.excluido_em is null
        and ((c.origem = 'baixa_interna' and c.origem_id = ${id})
@@ -404,6 +409,7 @@ export async function planejarEstornoDaVenda(
       situacao: r.situacao,
       valor: r.valor,
       baixasValidas: r.baixas ?? [],
+      baixasDoCaixa: r.baixas_caixa ?? [],
     });
   }
 

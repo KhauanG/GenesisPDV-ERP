@@ -51,7 +51,7 @@ import {
 } from '../relatorios/comum-vendas.js';
 import type { DbEmpresa } from '../tenancy/tenancy.js';
 import { lojaVisivel } from '../vendas/consultas.js';
-import { alertaLimiteCreditoAberto } from '../vendas/vales-erp.js';
+import { alertaLimiteCreditoAberto, alertasRecebimentoAbertos } from '../vendas/vales-erp.js';
 
 /** A loja de treino (alias `l`): `excluir` (o padrão) tira, `somente` deixa só ela, `incluir` não filtra. */
 function condicaoTreino(treino: FiltroTreino): SQL {
@@ -103,7 +103,10 @@ async function creditoDaPessoa(
   pessoaId: string,
   pessoa: { limite_compras: string | null; bloqueada_credito: boolean },
   treino: FiltroTreino,
-  /** As lojas da sessão (`null` = todas): o alerta do limite leva só as vendas delas (F4-B24). */
+  /**
+   * As lojas da sessão (`null` = todas): o alerta do limite leva só as vendas delas (F4-B24), e os do recebimento no
+   * caixa são só os delas (F4-B25).
+   */
   lojasSessao: readonly string[] | null,
 ): Promise<CreditoPessoa> {
   const { rows } = await db.execute<{ aberto: string; atrasado: string; maior_atraso: number }>(sql`
@@ -123,6 +126,8 @@ async function creditoDaPessoa(
     limite: decTexto(limite, 2),
     limiteProprio: pessoa.limite_compras !== null,
     alertaLimite: await alertaLimiteCreditoAberto(db, pessoaId, lojasSessao),
+    // F4-B25: o recebimento no caixa a maior (o excedente no crédito do cliente), o divergente e o pendente.
+    alertasRecebimento: await alertasRecebimentoAbertos(db, pessoaId, lojasSessao),
     emAberto: decTexto(r.aberto, 2),
     disponivel: decTexto(limite.minus(dec(r.aberto)), 2),
     atrasado: decTexto(r.atrasado, 2),

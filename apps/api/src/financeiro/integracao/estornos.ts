@@ -47,7 +47,9 @@
  * - **O crédito já recebido** (a parcela a prazo, do crédito do funcionário ou do boleto com baixa válida: o cliente
  *   pagou por outro caminho, no ERP ou no caixa): pendente (`credito_recebido`), sem estornar o recebimento sozinho (o
  *   cancelamento não devolve esse dinheiro): quem confere estorna a baixa no financeiro, se o valor voltou ao cliente, e
- *   lança o estorno de novo (no ERP, o 422 pede isso antes de cancelar).
+ *   lança o estorno de novo (no ERP, o 422 pede isso antes de cancelar). A baixa do recebimento de crediário no caixa
+ *   (`crediario_caixa`, F4-B25) o financeiro não estorna (`ORIGEM_AUTOMATICA`): a mensagem manda cancelar o recebimento
+ *   no caixa (F4-B25b); com a sessão dele fechada, não há caminho ainda (o portão do F4-B29, no plano).
  * - **Baixa interna** (D236): a despesa tem a baixa (sem dinheiro) estornada e a parcela cancelada.
  */
 import { dec, decTexto, type Dec, type FormaDevolucaoCancelamento } from '@genesis/shared';
@@ -100,6 +102,12 @@ export interface ParcelaDoEstorno {
   situacao: string;
   valor: string;
   baixasValidas: readonly string[];
+  /**
+   * As baixas válidas gravadas pelo recebimento de crediário no caixa (origem `crediario_caixa`, F4-B25), um
+   * subconjunto de `baixasValidas`: o ERP não as estorna (`ORIGEM_AUTOMATICA`); só o cancelamento do recebimento no
+   * caixa as desfaz (F4-B25b). Ausente = nenhuma.
+   */
+  baixasDoCaixa?: readonly string[];
 }
 
 /** Uma conta que a venda gerou (`origem` `venda` pelo pagamento, ou a `baixa_interna` da venda). */
@@ -401,10 +409,17 @@ function desfazerContas(c: Coleta, contas: readonly ContaDoEstorno[], pg: Pagame
  * O crédito (a prazo, crédito do funcionário, boleto) que o cliente já pagou em parte: as parcelas vivas com baixa
  * válida. O cancelamento não devolve esse dinheiro, então não se estorna sozinho (ver o cabeçalho).
  */
-function creditoRecebido(contas: readonly ContaDoEstorno[]): { conta: number; valor: Dec } | null {
+function creditoRecebido(
+  contas: readonly ContaDoEstorno[],
+): { conta: number; valor: Dec; noCaixa: boolean } | null {
   for (const k of contas) {
     const pagas = k.parcelas.filter((p) => SITUACOES_VIVAS(p.situacao) && p.baixasValidas.length > 0);
-    if (pagas.length) return { conta: k.codigo, valor: pagas.reduce((t, p) => t.plus(dec(p.valor)), dec(0)) };
+    if (pagas.length)
+      return {
+        conta: k.codigo,
+        valor: pagas.reduce((t, p) => t.plus(dec(p.valor)), dec(0)),
+        noCaixa: pagas.some((p) => (p.baixasDoCaixa?.length ?? 0) > 0),
+      };
   }
   return null;
 }
@@ -520,8 +535,13 @@ export function estornoDaVenda(
           c.pendente(
             'credito_recebido',
             `A conta ${recebido.conta} (${pg.descricaoForma}) já recebeu ${d2(recebido.valor)} do cliente em parcelas ` +
-              'pagas: o cancelamento não devolve esse valor. Estorne o recebimento no financeiro (se o valor voltou ' +
-              'ao cliente) e lance o estorno de novo.',
+              'pagas: o cancelamento não devolve esse valor. ' +
+              (recebido.noCaixa
+                ? 'Parte foi paga no recebimento de crediário do caixa, que o financeiro não estorna: cancele o ' +
+                  'recebimento no próprio caixa, com a sessão dele aberta (o que foi pago no escritório se estorna no ' +
+                  'financeiro), e lance o estorno de novo. Com a sessão do recebimento já fechada, a venda não se ' +
+                  'cancela por aqui.'
+                : 'Estorne o recebimento no financeiro (se o valor voltou ao cliente) e lance o estorno de novo.'),
             pg,
           );
           continue;

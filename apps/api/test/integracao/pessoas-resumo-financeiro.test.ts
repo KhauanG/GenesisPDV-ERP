@@ -378,6 +378,8 @@ describe('Pessoas › Vendas e Financeiro (GET /pessoas/:id/resumo-financeiro)',
       diasBloqueioAtraso: 30,
       // F4-B24: o `LIMITE_CREDITO_EXCEDIDO` aberto da pessoa (nenhum: o saldo cabe no limite).
       alertaLimite: null,
+      // F4-B25: os alertas abertos dos recebimentos de crediário no caixa (nenhum).
+      alertasRecebimento: [],
     });
     expect(r.contasReceber).toMatchObject({ quantidade: 2, saldo: '150.00', atrasado: '100.00' });
     expect(

@@ -319,6 +319,7 @@ export const ROTULOS_ENTIDADE_AUDITORIA: Readonly<Record<string, string>> = {
   produtos_codigos_barras: 'Códigos de barras',
   promocoes: 'Promoções',
   recebimentos: 'Recebimentos',
+  recebimentos_crediario: 'Recebimentos de crediário (caixa)',
   restricoes_horario_venda: 'Restrições de horário',
   saldos_estoque: 'Saldos de estoque',
   sessoes_admin: 'Sessões do suporte',

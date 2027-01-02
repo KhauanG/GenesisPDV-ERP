@@ -4124,7 +4124,8 @@ Recebimento de parcelas de crediário/caderneta no caixa (PDV 16.13), aceito off
   Imutável exceto as colunas de cancelamento e o `excedente` (1.6); nasce sem cancelamento
   (`tg_recebimentos_crediario_nasce_aberto`), e o cancelamento é de mão única e só numa sessão do mesmo terminal
   (`tg_recebimentos_crediario_cancelamento`); sem exclusão física. Versão local (`fn_versao_local`): não desce.
-  Criada na 0038 (F4-B21; README da API › decisão 331); o handler vem no F4-B25.
+  Criada na 0038 (F4-B21; README da API › decisão 331); o handler do `crediario.recebido` desde o F4-B25 (README da API ›
+  decisão 336: grava o `excedente` e, no cartão, a `conta_financeira_id` do pagamento; o cancelamento no F4-B25b).
 
 `pagamentos_recebimento_crediario`: mesmas colunas de `pagamentos_venda` (3.11.4) com `recebimento_crediario_id uuid
 not null → recebimentos_crediario` no lugar de `venda_id`; formas permitidas: dinheiro, PIX, cartão (sem crediário nem

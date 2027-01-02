@@ -348,10 +348,16 @@ describe('contrato dos payloads × tabelas da nuvem', () => {
 });
 
 /**
- * Tipos com contrato e sem handler (nada anunciado): os `crediario.*` do F4-B21, com handler no F4-B25 e anúncio no
- * F4-B30 (a R7). O tipo sai daqui quando o handler entra.
+ * Tipos com contrato e sem handler (nada anunciado): o `crediario.recebimento_cancelado` do F4-B21, com handler no
+ * F4-B25b e anúncio no F4-B29 (a R7). O tipo sai daqui quando o handler entra (o `crediario.recebido` saiu no F4-B25).
  */
-const CONTRATOS_SEM_HANDLER = ['crediario.recebido', 'crediario.recebimento_cancelado'];
+const CONTRATOS_SEM_HANDLER = ['crediario.recebimento_cancelado'];
+
+/**
+ * A onda do crediário no caixa (Fase 4, a R7): o handler já aceita, fora do `versoes_schema` (`anunciada: false`) até o
+ * F4-B29, que anuncia os dois juntos com o caixa que os grava.
+ */
+const ACEITOS_SEM_ANUNCIO: readonly (readonly [string, number])[] = [['crediario.recebido', 1]];
 
 describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
   it('os contratos sem handler estão no catálogo do contrato, sem handler e sem anúncio', async () => {
@@ -445,13 +451,16 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
       expect(anunciadas[tipo]).toEqual([1]);
     }
     // Nenhuma versão aceita fica de fora do anúncio no fim da onda (a próxima onda volta a usar o `anunciada: false`
-    // enquanto o caixa dela não sai).
+    // enquanto o caixa dela não sai): só a do crediário no caixa, no meio da onda dela (F4-B25 até o F4-B29).
     const aceitas = Object.entries(HANDLERS).flatMap(([tipo, porVersao]) =>
       Object.entries(porVersao).flatMap(([n, h]) => [
         [tipo, Number(n), h.anunciada],
         ...Object.entries(h.versoes ?? {}).map(([m, v]) => [tipo, Number(m), v.anunciada]),
       ]),
     );
-    expect(aceitas.filter(([, , anunciada]) => anunciada === false)).toEqual([]);
+    expect(aceitas.filter(([, , anunciada]) => anunciada === false).map(([t, n]) => [t, n])).toEqual(
+      ACEITOS_SEM_ANUNCIO,
+    );
+    for (const [tipo] of ACEITOS_SEM_ANUNCIO) expect({ tipo, anunciada: anunciadas[tipo] }).toEqual({ tipo });
   });
 });

@@ -743,6 +743,66 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
     expect(linhas[1]).not.toHaveTextContent('sem liberação');
   });
 
+  it('F4-B25: os recebimentos de crediário com aviso, o a maior primeiro, com o cliente e a sessão', async () => {
+    simularApi(
+      ...rotasSessao({
+        permissoes: ['dashboard.ver', 'contas_receber.ver', 'pessoas.ver', 'fechamentos_caixa.ver'],
+        lojas: LOJAS,
+      }),
+      ({ url }) =>
+        url.pathname === '/api/dashboard'
+          ? {
+              corpo: {
+                ...DASHBOARD,
+                recebimentosCrediario: {
+                  total: 2,
+                  recentes: [
+                    {
+                      alertaId: 'ar1',
+                      tipo: 'RECEBIMENTO_CREDIARIO_A_MAIOR',
+                      severidade: 'aviso',
+                      pessoaId: 'pe1',
+                      pessoaNome: 'JOÃO DA SILVA',
+                      sessaoCaixaId: 'ss1',
+                      lojaNome: 'Loja 1 - Centro',
+                      excedente: '80.00',
+                      criadoEm: '2026-12-20T14:00:00.000Z',
+                    },
+                    {
+                      alertaId: 'ar2',
+                      tipo: 'RECEBIMENTO_CREDIARIO_DIVERGENTE',
+                      severidade: 'info',
+                      pessoaId: 'pe2',
+                      pessoaNome: 'MARIA SOUZA',
+                      sessaoCaixaId: null,
+                      lojaNome: null,
+                      excedente: null,
+                      criadoEm: '2026-12-20T13:00:00.000Z',
+                    },
+                  ],
+                },
+              } satisfies DadosDashboard,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<Dashboard />, '/');
+    const tabela = await screen.findByRole('table', { name: 'Recebimentos de crediário com aviso' });
+    expect(screen.getByText('Recebimentos de crediário com aviso (2)')).toBeInTheDocument();
+    expect(within(tabela).getByRole('link', { name: 'JOÃO DA SILVA' })).toHaveAttribute(
+      'href',
+      '/pessoas/pe1',
+    );
+    expect(within(tabela).getByRole('link', { name: 'sessão' })).toHaveAttribute(
+      'href',
+      '/financeiro/fechamentos-caixa/ss1',
+    );
+    const linhas = within(tabela).getAllByRole('row');
+    expect(linhas[0]).toHaveTextContent('R$ 80,00 a mais');
+    expect(linhas[0]).toHaveTextContent('Loja 1 - Centro');
+    expect(linhas[1]).toHaveTextContent('—');
+    expect(within(linhas[1]!).queryByRole('link', { name: 'sessão' })).not.toBeInTheDocument();
+  });
+
   it('F4-B24: sem cliente acima do limite (ou a API anterior, sem o campo), o painel não aparece', async () => {
     simularApi(...rotasSessao({ permissoes: ['dashboard.ver'], lojas: LOJAS }), ({ url }) =>
       url.pathname === '/api/dashboard' ? { corpo: DASHBOARD } : undefined,
@@ -750,6 +810,7 @@ describe('Dashboard: alertas críticos e caixas esquecidos abertos (Fase 1C, C14
     renderizarComSessao(<Dashboard />, '/');
     await screen.findByTestId('cards-dashboard');
     expect(screen.queryByTestId('painel-acima-do-limite')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('painel-recebimentos-crediario')).not.toBeInTheDocument();
   });
 });
 

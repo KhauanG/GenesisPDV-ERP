@@ -127,6 +127,10 @@ const pendencias = (r: EstornoDaVenda) => {
   if (r.situacao !== 'pendente') throw new Error(`gerado: ${JSON.stringify(r.operacoes)}`);
   return r.pendencias.map((p) => p.motivo);
 };
+const mensagem = (r: EstornoDaVenda) => {
+  if (r.situacao !== 'pendente') throw new Error(`gerado: ${JSON.stringify(r.operacoes)}`);
+  return r.pendencias.map((p) => p.mensagem).join(' ');
+};
 /** O contexto do cancelamento pelo ERP com a forma de devolução dada (`null` = sem valor a devolver). */
 const doErp = (devolucao: ContextoEstornoVenda['devolucao'], extra: Partial<ContextoEstornoVenda> = {}) =>
   ctx({ erp: true, devolucao, ...extra });
@@ -242,6 +246,23 @@ describe('estornoDaVenda (F4-B17)', () => {
     const k = contaDe(cad, ['10.00', '10.00', '10.00'], 1);
     expect(pendencias(estornoDaVenda(VENDA, [cad], [k], TODAS, ctx()))).toEqual(['credito_recebido']);
     expect(pendencias(estornoDaVenda(VENDA, [cad], [k], TODAS, doErp(null)))).toEqual(['credito_recebido']);
+    expect(mensagem(estornoDaVenda(VENDA, [cad], [k], TODAS, ctx()))).toContain(
+      'Estorne o recebimento no financeiro',
+    );
+  });
+
+  it('a parcela paga no recebimento de crediário do caixa: a pendência manda cancelar o recebimento no caixa', () => {
+    // O financeiro não estorna a baixa `crediario_caixa` (ORIGEM_AUTOMATICA): a mensagem não pode pedir isso.
+    const cad = pagamento(FORMAS.caderneta, 'a_prazo', '30.00', { estorno: 'credito_cancelado' });
+    const k = contaDe(cad, ['10.00', '10.00', '10.00'], 1);
+    const doCaixa: ContaDoEstorno = {
+      ...k,
+      parcelas: [{ ...k.parcelas[0]!, baixasDoCaixa: k.parcelas[0]!.baixasValidas }, ...k.parcelas.slice(1)],
+    };
+    const r = estornoDaVenda(VENDA, [cad], [doCaixa], TODAS, doErp(null));
+    expect(pendencias(r)).toEqual(['credito_recebido']);
+    expect(mensagem(r)).toContain('cancele o recebimento no próprio caixa');
+    expect(mensagem(r)).not.toContain('Estorne o recebimento no financeiro');
   });
 
   it('por sessão: sem o plano Gorjetas a repassar, a gorjeta devolvida fica pendente', () => {

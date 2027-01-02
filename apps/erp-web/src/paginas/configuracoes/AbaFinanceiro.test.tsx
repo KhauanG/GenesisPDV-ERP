@@ -187,6 +187,7 @@ describe('integração automática do financeiro (F4-B19)', () => {
 describe('o conferir (F4-B19b)', () => {
   const contagem = () => ({
     vendas: 3,
+    recebimentos: 0,
     sessoes: 1,
     movimentos: 2,
     cancelamentos: 0,

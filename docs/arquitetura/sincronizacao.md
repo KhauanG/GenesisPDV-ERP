@@ -3534,7 +3534,8 @@ parcelas de crediário/caderneta no caixa, **aceito offline**. Depende da sessã
 com `status = "estornado"` e `estorno` (mesma lista de 9.9).
 
 Esquema e contratos desde o F4-B21 (migração `0038_credito_caixa`, MD 3.12.5; README da API › decisão 331), no catálogo
-**sem handler e sem anúncio** (o handler é do F4-B25, o anúncio da R7): o exemplo acima é aceito como está
+**sem anúncio** (o anúncio é da R7, F4-B29); o `crediario.recebido` tem handler desde o F4-B25 (`anunciada: false`, README
+da API › decisões 336 e 337; o `crediario.recebimento_cancelado` no F4-B25b): o exemplo acima é aceito como está
 (`eventos.spec.ts`), e a fixture `packages/shared/testes/sync/crediario.recebido.payload.json`, que é a referência (o
 `payload_sha256` e a paridade com o PDV), é o mesmo recebimento com todas as colunas do pagamento (as de
 `pagamentos_venda`, inclusive `data_pagamento`, `indicador_pagamento` e `valor_taxa_servico`, que o exemplo omite); a
@@ -3545,6 +3546,16 @@ recebimento), junto com o `excedente` que o handler calcula; as três ficam fora
 (`COLUNAS_FORA_DO_PAYLOAD`), como a `conta_financeira_id` do pagamento. O zod recusa a parcela repetida, o pagamento de
 outro recebimento, a sequência ou o id repetidos, o troco fora do dinheiro e as formas fora de dinheiro, PIX e cartão;
 não confere somas (o valor acima das parcelas não rejeita, P6).
+
+O handler (F4-B25): cada item de `parcelas`, na ordem do evento, pago pelos pagamentos na ordem da `sequencia`, juros e
+multa primeiro (os do caixa, **sem recalcular**: D314, padrão até a confirmação do dono), depois o principal até o saldo
+da parcela na nuvem; o que passa (a parcela paga no escritório ou por outro caixa, a desconhecida, a de outra pessoa, a
+cancelada ou renegociada) vai ao **excedente**, que vira a conta a pagar "Crédito do cliente" (`credito_cliente`, plano
+`creditos_clientes`; F4-Q10 = D303) com o `RECEBIMENTO_CREDIARIO_A_MAIOR` (`aviso`). Os juros ou a multa diferentes dos que
+a nuvem sugeriria no dia, ou o `saldo_local_antes` diferente do `saldo_aberto`, abrem o `RECEBIMENTO_CREDIARIO_DIVERGENTE`
+(`info`, não muda nada). O reenvio com o mesmo conteúdo volta `ja_existia`; outro conteúdo no mesmo `id`,
+`AGREGADO_DIVERGENTE`. O cadastro incompleto deixa o recebimento gravado com o `FINANCEIRO_PENDENTE` (10.1), que o
+retroativo (fase `recebimentos`) fecha.
 
 ### 9.26 `vasilhame.movimentado` (novo)
 
@@ -3608,7 +3619,7 @@ Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução *
 | `auditoria.registros` | `auditoria`, `historico_logins` | — | — | — |
 | `terminal.configuracao_alterada` | `terminais`, `auditoria` | — | — | — |
 | `alerta.cadastro` | `alertas` (`CADASTRO_PRODUTO`, T25) | — | — | — |
-| `crediario.recebido` | `recebimentos_crediario` + pagamentos (9.25) | — | `baixas_financeiras` nas parcelas, na ordem FIFO do evento (principal, juros, multa, desconto); formas não-dinheiro lançadas conforme as flags da forma (10.2); `saldos_credito_pessoas` | Dinheiro entra no calculado do fechamento da sessão (`recebimento_crediario_dinheiro`, PDV 20.4); excedente → crédito do cliente + `RECEBIMENTO_CREDIARIO_A_MAIOR`; `parcelas_credito_pessoas` desce atualizada |
+| `crediario.recebido` | `recebimentos_crediario` + pagamentos (9.25) | — | `baixas_financeiras` (origem `crediario_caixa`) nas parcelas, na ordem FIFO do evento (juros, multa, principal, desconto; os do caixa, sem recalcular); o dinheiro na "Caixa – loja", o PIX na conta corrente da forma; o cartão numa conta a receber da adquirente por pagamento (origem `recebimento_crediario`, sem pessoa, com a taxa como na venda) e a baixa da parcela sem conta corrente; `saldos_credito_pessoas` (F4-B25) | Dinheiro entra no calculado do fechamento da sessão (`recebimento_crediario_dinheiro`, PDV 20.4; F4-B25b); excedente → crédito do cliente (`credito_cliente`) + `RECEBIMENTO_CREDIARIO_A_MAIOR`, e o excedente em dinheiro ou PIX numa conta a receber já quitada no plano `creditos_clientes`; juros ou saldo diferentes → `RECEBIMENTO_CREDIARIO_DIVERGENTE`; `parcelas_credito_pessoas` desce atualizada |
 | `crediario.recebimento_cancelado` | Colunas de cancelamento de `recebimentos_crediario`; status dos pagamentos | — | Baixas de estorno (`estorno_de_id`) das baixas do recebimento; `saldos_credito_pessoas` recalculado | — |
 | `vasilhame.movimentado` | `movimentos_vasilhame`, `vales`/`movimentos_vale` (destino `vale`) | `VASILHAME_DEVOLVIDO` (+ vazios no tipo `vasilhame_vazio`) | — | `movimentos_comodato` e `saldos_vasilhame_pessoas` (destino `baixa_comodato`); saldo abaixo de 0 → `VASILHAME_COMODATO_NEGATIVO` |
 

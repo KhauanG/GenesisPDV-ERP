@@ -9,8 +9,10 @@
  *   original e, logo depois, na mesma transação, o estorno), a consolidação das sessões fechadas, as aberturas, os
  *   reforços e as sangrias, os cancelamentos de novo (o da venda quitada **por sessão** só estorna depois de a sessão
  *   consolidar), as devoluções pelo ERP (o dinheiro devolvido e o a prazo abatido), as trocas em dinheiro no caixa, os
- *   resgates de vale em dinheiro e as conferências (a revisão atual da quebra/sobra). As notas de entrada e os
- *   recebimentos de antes **não** entram (F4-Q7).
+ *   resgates de vale em dinheiro e as conferências (a revisão atual da quebra/sobra). Os recebimentos de crediário no
+ *   caixa (F4-B25) vêm logo depois das vendas, que geram as parcelas que eles baixam, pelo mesmo
+ *   `aplicarFinanceiroDoRecebimento` do push, marcado na auditoria do recebimento (`editar`). As notas de entrada e os
+ *   recebimentos de mercadoria de antes **não** entram (F4-Q7).
  * - **Idempotente**: cada gerador reconhece o que já existe pela chave de origem do núcleo (a conta, o movimento, a
  *   baixa), lê o estado de agora e grava só o que falta: rodar duas vezes não grava nada na segunda. A exceção é o a
  *   prazo abatido pela devolução do ERP (o abatimento não tem chave de origem): o retroativo abate só o que falta (o
@@ -107,6 +109,7 @@ import {
   type MovimentoBruto,
 } from './comparacao.js';
 import { TIPOS_MOVIMENTO_CAIXA_FINANCEIRO } from './movimentos-caixa.js';
+import { aplicarFinanceiroDoRecebimento } from './recebimento-crediario.js';
 import type { ContaCorrenteDoFinanceiro } from './venda.js';
 
 /** Documentos por lote (cada lote numa transação com a 7300001). */
@@ -169,6 +172,11 @@ export function consultaDaFase(
         select v.id, v.status from vendas v
          where v.finalizada_em is not null and v.dia_operacional is not null and v.excluido_em is null
            and v.status in ('finalizada', 'cancelada') ${pagina(sql`v.id`)}`;
+    case 'recebimentos':
+      // F4-B25: os recebimentos de crediário do caixa (o cancelado antes de o financeiro sair não tem o que gerar).
+      return sql`
+        select r.id from recebimentos_crediario r
+         where not r.cancelado and r.excluido_em is null ${pagina(sql`r.id`)}`;
     case 'sessoes':
       return sql`
         select s.id from sessoes_caixa s
@@ -303,6 +311,19 @@ async function aplicarDocumento(
         venda,
         doEstorno(await aplicarEstornoDaVenda(tx, d.id, { canal: 'retroativo', origem, creditoAdiado })),
       );
+    }
+    case 'recebimentos': {
+      const r = await aplicarFinanceiroDoRecebimento(tx, d.id, {
+        canal: 'retroativo',
+        origem,
+        alertar: true,
+        creditoAdiado,
+      });
+      if (r.situacao === 'desligada' || r.situacao === 'nada')
+        return { situacao: 'sem_financeiro', fechou: false };
+      if (r.situacao === 'em_dia') return { situacao: 'em_dia', fechou: false };
+      if (r.situacao === 'pendente') return { situacao: 'pendente', fechou: false };
+      return { situacao: 'gerado', fechou: r.pendenteFechado };
     }
     case 'sessoes': {
       const r = await aplicarFinanceiroDaSessao(tx, d.id, { origem });
@@ -777,6 +798,11 @@ export async function conferirFinanceiro(opcoes: OpcoesConferir): Promise<Result
 
     const planejar = async (fase: FaseRetroativoFinanceiro, d: Linha): Promise<void> => {
       switch (fase) {
+        // F4-B25: as baixas do recebimento dependem do saldo da parcela na hora em que chegou (o excedente), que o
+        // conferir não refaz; e a comparação (`comparacao.ts`) já ignora as contas `recebimento_crediario` e
+        // `credito_cliente` e as baixas `crediario_caixa` (fora das origens dos documentos).
+        case 'recebimentos':
+          return;
         case 'vendas': {
           const { lido, resultado } = await planejarFinanceiroDaVenda(db, d.id, {
             canal: 'retroativo',

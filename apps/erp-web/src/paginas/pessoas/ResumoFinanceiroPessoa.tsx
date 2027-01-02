@@ -242,6 +242,16 @@ export function ResumoFinanceiroDaPessoa({ pessoaId }: { pessoaId: string }) {
               pessoaAtualId={pessoaId}
             />
           )}
+          {/* F4-B25: o recebimento de crediário no caixa a maior (o crédito do cliente), o divergente e o pendente. */}
+          {c.alertasRecebimento && c.alertasRecebimento.length > 0 && (
+            <ListaAlertasVendas
+              alertas={c.alertasRecebimento}
+              titulo="Recebimentos de crediário no caixa"
+              base="/vendas"
+              invalidar={[['pessoa-resumo-financeiro', pessoaId]]}
+              pessoaAtualId={pessoaId}
+            />
+          )}
           <Text size="xs" c="dimmed">
             O fiado, o crédito de funcionário e o boleto, em todas as lojas; o atraso conta pelo dia de hoje
             na loja de cada conta.

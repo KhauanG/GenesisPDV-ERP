@@ -4,6 +4,7 @@ import {
   ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_LIMITE_CREDITO_EXCEDIDO,
   ALERTAS_PAINEL_VENDAS,
+  ALERTAS_RECEBIMENTO_CREDIARIO,
   ALERTA_EVENTO_DESCARTADO,
   ALERTA_EVENTO_DIVERGENTE,
   ALERTA_LACUNA_DECLARADA,
@@ -172,6 +173,11 @@ const diasNoMes = (mes: string) => {
  * `contas_receber.ver`): os `LIMITE_CREDITO_EXCEDIDO` abertos (o `aviso` e o `info`, que o painel de críticos não
  * mostra), o `aviso` primeiro, com o link ao cadastro da pessoa, onde se decide. É o ponto de descoberta do alerta da
  * corrida dos caixas offline (D9): sem ele, só quem abrisse a venda ou o cadastro certo o veria.
+ *
+ * Desde o F4-B25 (SYNC 9.25; README da API › decisão 336), o painel **"Recebimentos de crediário com aviso"** (com
+ * `contas_receber.ver`): os `RECEBIMENTO_CREDIARIO_A_MAIOR` (o excedente que virou crédito do cliente) e os
+ * `RECEBIMENTO_CREDIARIO_DIVERGENTE` abertos das lojas filtradas, com o link à pessoa e à sessão de caixa; e o
+ * `FINANCEIRO_PENDENTE` do recebimento, no painel de críticos, leva à sessão do recebimento.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -250,9 +256,23 @@ export class DashboardController {
     const verAlertas = tiposPainel.length > 0;
     // O link à conferência da sessão (o financeiro pendente do caixa, F4-B16) só para quem a abre: a rota pede
     // `fechamentos_caixa.ver`; sem ela, o alerta aparece sem o link.
+    // F4-B25: o do recebimento de crediário no caixa leva à sessão em que ele foi feito (`dados.sessao_caixa_id`).
     const sessaoDoAlerta = verSessoes
-      ? sql`case when a.entidade = 'sessoes_caixa' and a.tipo = ${ALERTA_FINANCEIRO_PENDENTE} then a.registro_id end`
+      ? sql`case when a.entidade = 'sessoes_caixa' and a.tipo = ${ALERTA_FINANCEIRO_PENDENTE} then a.registro_id
+                 when a.entidade = 'recebimentos_crediario' and a.tipo = ${ALERTA_FINANCEIRO_PENDENTE}
+                   then (a.dados ->> 'sessao_caixa_id')::uuid end`
       : sql`null`;
+    // Os recebimentos de crediário no caixa com aviso (F4-B25): as lojas dos alertas, sem a severidade do painel.
+    const ondeRecebimentos = sql.join(
+      [
+        sql`a.entidade = 'recebimentos_crediario'`,
+        sql`a.tipo = any(${`{${ALERTAS_RECEBIMENTO_CREDIARIO.join(',')}}`}::text[])`,
+        sql`a.resolvido_em is null`,
+        sql`a.excluido_em is null`,
+        ...alertasFiltro,
+      ],
+      sql` and `,
+    );
     const ondeAlertas = sql.join(
       [
         sql`a.severidade = 'critico'`,
@@ -290,6 +310,7 @@ export class DashboardController {
         contasMes,
         vencendoHoje,
         acimaDoLimite,
+        recebimentosCrediario,
       ] = await Promise.all([
         db.execute<{ ativas: number; novas: number }>(sql`
           select count(*) filter (where ativa)::int as ativas,
@@ -522,6 +543,34 @@ export class DashboardController {
                         a.atualizado_em desc, a.id
                limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
           : null,
+        // F4-B25 (SYNC 9.25; D303, D314): os recebimentos de crediário no caixa com o `RECEBIMENTO_CREDIARIO_A_MAIOR`
+        // (o excedente virou crédito do cliente) ou o `RECEBIMENTO_CREDIARIO_DIVERGENTE` abertos, com
+        // `contas_receber.ver`, das lojas do filtro. O `aviso` (o a maior) primeiro, depois o mais novo.
+        verReceber
+          ? db.execute<{
+              id: string;
+              tipo: string;
+              severidade: string;
+              pessoa_id: string | null;
+              pessoa_nome: string | null;
+              sessao_caixa_id: string | null;
+              loja_nome: string | null;
+              excedente: string | null;
+              criado_em: Date | string;
+              total: number;
+            }>(sql`
+              select a.id, a.tipo, a.severidade, a.dados ->> 'pessoa_id' as pessoa_id,
+                     coalesce(pe.nome, a.dados ->> 'pessoa_nome') as pessoa_nome,
+                     ${verSessoes ? sql`a.dados ->> 'sessao_caixa_id'` : sql`null`} as sessao_caixa_id,
+                     la.nome as loja_nome, a.dados ->> 'excedente' as excedente, a.criado_em,
+                     count(*) over ()::int as total
+                from alertas a
+                left join lojas la on la.id = a.loja_id
+                left join pessoas pe on pe.id::text = a.dados ->> 'pessoa_id'
+               where ${ondeRecebimentos}
+               order by (a.severidade = 'aviso') desc, a.criado_em desc, a.id
+               limit ${MAXIMO_ITENS_PAINEL_DASHBOARD}`)
+          : null,
       ]);
       // F3-B52c (D239): os caixas ativos abaixo da versão de um recurso com trava já ligado, das lojas do filtro (ou das
       // permitidas), com a de treino junto como os PDVs. Calculado na hora: some quando o caixa atualiza.
@@ -629,6 +678,22 @@ export class DashboardController {
                 saldoAberto: r.saldo_aberto,
                 excedido: r.excedido,
                 atualizadoEm: new Date(r.atualizado_em).toISOString(),
+              })),
+            }
+          : null,
+        recebimentosCrediario: recebimentosCrediario
+          ? {
+              total: recebimentosCrediario.rows[0]?.total ?? 0,
+              recentes: recebimentosCrediario.rows.map((r) => ({
+                alertaId: r.id,
+                tipo: r.tipo,
+                severidade: r.severidade === 'aviso' ? 'aviso' : 'info',
+                pessoaId: r.pessoa_id,
+                pessoaNome: r.pessoa_nome,
+                sessaoCaixaId: r.sessao_caixa_id,
+                lojaNome: r.loja_nome,
+                excedente: r.excedente,
+                criadoEm: new Date(r.criado_em).toISOString(),
               })),
             }
           : null,
