@@ -3530,6 +3530,19 @@ parcelas de crediário/caderneta no caixa, **aceito offline**. Depende da sessã
 `cancelado_por_id`, `motivo_cancelamento`) + `sessao_caixa_cancelamento_id` (só payload) + `pagamentos_recebimento_crediario`
 com `status = "estornado"` e `estorno` (mesma lista de 9.9).
 
+Esquema e contratos desde o F4-B21 (migração `0038_credito_caixa`, MD 3.12.5; README da API › decisão 331), no catálogo
+**sem handler e sem anúncio** (o handler é do F4-B25, o anúncio da R7): o exemplo acima é aceito como está
+(`eventos.spec.ts`), e a fixture `packages/shared/testes/sync/crediario.recebido.payload.json`, que é a referência (o
+`payload_sha256` e a paridade com o PDV), é o mesmo recebimento com todas as colunas do pagamento (as de
+`pagamentos_venda`, inclusive `data_pagamento`, `indicador_pagamento` e `valor_taxa_servico`, que o exemplo omite); a
+fábrica do evento no PDV (F4-B28) se monta pela fixture, não pelo exemplo. O `saldo_local_antes` e o
+`sessao_caixa_cancelamento_id` são "só payload" para o caixa, mas a nuvem os **grava** em `recebimentos_crediario` (a
+auditoria do recebimento offline e a sessão do cancelamento, que é do mesmo terminal e pode ser outra que a do
+recebimento), junto com o `excedente` que o handler calcula; as três ficam fora das colunas do payload
+(`COLUNAS_FORA_DO_PAYLOAD`), como a `conta_financeira_id` do pagamento. O zod recusa a parcela repetida, o pagamento de
+outro recebimento, a sequência ou o id repetidos, o troco fora do dinheiro e as formas fora de dinheiro, PIX e cartão;
+não confere somas (o valor acima das parcelas não rejeita, P6).
+
 ### 9.26 `vasilhame.movimentado` (novo)
 
 Agregado `movimento_vasilhame`; `agregado_id` = `id` do movimento. Devolução **avulsa** de cascos vazios sem compra

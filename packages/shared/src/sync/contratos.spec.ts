@@ -8,6 +8,7 @@ import {
   ACAO_AUDITORIA_ORIGINAL_MAX,
   ACOES_AUDITORIA,
   ACOES_AUDITORIA_FASE3,
+  ACOES_AUDITORIA_FASE4,
   ACOES_AUDITORIA_SO_SERVIDOR,
   ehAcaoAuditoria,
   ehAcaoAuditoriaSoServidor,
@@ -303,9 +304,14 @@ describe('fixtures do protocolo de sincronização', () => {
     expect(
       ehAcaoAuditoria(payloadAuditoriaRegistrosSchema.parse(comAcaoForaDoCatalogo).registros[0]!.acao),
     ).toBe(false);
-    // Fase 3 (F3-B3): as ações novas do caixa já são aceitas pela nuvem, antes de qualquer PDV que as grave, e nenhuma
-    // é reservada ao servidor (o push recusaria o lote do caixa que a trouxesse).
-    for (const a of ACOES_AUDITORIA_FASE3) {
+    // Fase 3 (F3-B3) e Fase 4 (F4-B21): as ações novas do caixa já são aceitas pela nuvem, antes de qualquer PDV que as
+    // grave, e nenhuma é reservada ao servidor (o push recusaria o lote do caixa que a trouxesse).
+    expect(ACOES_AUDITORIA_FASE4).toEqual([
+      'limite_credito_liberado',
+      'senha_cliente_bloqueada',
+      'recebimento_crediario_cancelado',
+    ]);
+    for (const a of [...ACOES_AUDITORIA_FASE3, ...ACOES_AUDITORIA_FASE4]) {
       expect(ehAcaoAuditoria(a), a).toBe(true);
       expect(ehAcaoAuditoriaSoServidor(a), a).toBe(false);
       expect(a.length, a).toBeLessThanOrEqual(40);

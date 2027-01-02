@@ -1,0 +1,74 @@
+{
+  "recebimentos_crediario": {
+    "id": "01a187a0-1c2e-7d31-9a40-6b2f0c1d8e01",
+    "sessao_caixa_id": "01a18755-98a1-7472-96da-1dac72ff5d2a",
+    "loja_id": "01a18752-3782-7bda-ad3c-2d6d1a3d1fa7",
+    "caixa_id": "01a18752-c8a9-7970-9641-9f828b9d2434",
+    "terminal_id": "01a18751-a521-7238-b924-56de3eb13b90",
+    "operador_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+    "pessoa_id": "01a18764-d9bf-7e06-9132-b63ef16287e4",
+    "valor_total": "152.40",
+    "valor_juros": "2.40",
+    "valor_multa": "0.00",
+    "valor_desconto": "0.00",
+    "parcelas": [
+      {
+        "parcela_financeira_id": "01a1879a-0b11-72c4-8f3e-1a2b3c4d5e61",
+        "valor_principal": "100.00",
+        "juros": "2.40",
+        "multa": "0.00"
+      },
+      {
+        "parcela_financeira_id": "01a1879a-0b11-72c4-8f3e-1a2b3c4d5e62",
+        "valor_principal": "50.00",
+        "juros": "0.00",
+        "multa": "0.00"
+      }
+    ],
+    "ocorrido_em": "2026-10-29T16:05:12.400Z",
+    "cancelado": false,
+    "cancelado_em": null,
+    "cancelado_por_id": null,
+    "motivo_cancelamento": null
+  },
+  "pagamentos_recebimento_crediario": [
+    {
+      "id": "01a187a0-6f3a-7b52-8c11-0d9e8f7a6b02",
+      "recebimento_crediario_id": "01a187a0-1c2e-7d31-9a40-6b2f0c1d8e01",
+      "sequencia": 1,
+      "forma_pagamento_id": "01a1875e-a2ca-7299-9d65-a441d58842de",
+      "descricao_forma": "Dinheiro",
+      "meio_pagamento_fiscal": "01",
+      "tipo_forma": "dinheiro",
+      "valor": "152.40",
+      "valor_recebido": "160.00",
+      "troco": "7.60",
+      "valor_taxa_servico": "0.00",
+      "parcelas": 1,
+      "status": "aprovado",
+      "lanca_quitada": true,
+      "taxa_pct": "0.0000",
+      "pessoa_id": null,
+      "indicador_pagamento": 0,
+      "data_pagamento": "2026-10-29",
+      "cnpj_pagamento": null,
+      "uf_pagamento": null,
+      "tipo_integracao": null,
+      "bandeira": null,
+      "bandeira_nome": null,
+      "adquirente": null,
+      "cnpj_credenciadora": null,
+      "nsu": null,
+      "autorizacao": null,
+      "cartao_mascarado": null,
+      "cnpj_beneficiario": null,
+      "id_terminal_pagamento": null,
+      "tef_transacao_id": null,
+      "pix_cobranca_id": null,
+      "vale_id": null,
+      "transferido_de_id": null,
+      "autorizado_por_id": null
+    }
+  ],
+  "saldo_local_antes": "300.00"
+}

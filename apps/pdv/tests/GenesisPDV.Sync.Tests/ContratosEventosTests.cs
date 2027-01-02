@@ -26,6 +26,7 @@ public class ContratosEventosTests
     /// As do <c>troca.registrada</c> (F3-B43) saem da <see cref="FabricaEventosTroca"/> desde o F3-B47
     /// (<see cref="ContratoTrocaTests"/>). O <c>orcamento.criado_no_caixa</c> (F3-B60) sai da
     /// <see cref="FabricaEventos.OrcamentoCriadoNoCaixa"/> desde o F3-B73; o <c>orcamento.convertido</c> só tem o hash aqui.
+    /// As do <c>crediario.*</c> (F4-B21, SYNC 9.25) também só têm o hash até o recebimento no caixa (F4-B28).
     /// </summary>
     public static readonly string[] Payloads =
     [
@@ -37,6 +38,8 @@ public class ContratosEventosTests
         "caixa.movimento_cancelado.payload.json",
         "caixa.reforco.payload.json",
         "caixa.sangria.payload.json",
+        "crediario.recebido.payload.json",
+        "crediario.recebimento_cancelado.payload.json",
         "orcamento.convertido.payload.json",
         "orcamento.criado_no_caixa.payload.json",
         "pessoa.criada_no_caixa.payload.json",

@@ -1,0 +1,17 @@
+{
+  "recebimentos_crediario": {
+    "id": "01a187a0-1c2e-7d31-9a40-6b2f0c1d8e01",
+    "cancelado": true,
+    "cancelado_em": "2026-10-29T16:20:41.115Z",
+    "cancelado_por_id": "01a18754-76cb-7b74-b2e7-06298fadc1a6",
+    "motivo_cancelamento": "Recebimento lancado no cliente errado"
+  },
+  "sessao_caixa_cancelamento_id": "01a18755-98a1-7472-96da-1dac72ff5d2a",
+  "pagamentos_recebimento_crediario": [
+    {
+      "id": "01a187a0-6f3a-7b52-8c11-0d9e8f7a6b02",
+      "status": "estornado",
+      "estorno": "dinheiro_devolvido"
+    }
+  ]
+}

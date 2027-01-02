@@ -13670,6 +13670,64 @@ pela recomendação, aval do dono de 24/12/2026).
        (sem gancho, o mesmo objeto; com gancho, moldado; o nulo não passa pelo gancho). Cada teste novo falha sem a
        correção.
 
+331. **O esquema e os contratos do crédito no caixa** (Fase 4, F4-B21; MD 3.5.5, 3.9.9, 3.12.4 e 3.12.5; SYNC 9.25 e
+     14.1; PDV 16.13; migração `0038_credito_caixa`; `src/database/empresa/schema/credito-caixa.ts`):
+     - **As tabelas** (só o esquema: os handlers e as rotas vêm no F4-B23 a F4-B25, e nada é anunciado):
+       `reservas_credito` (a reserva de limite do caixa online, SYNC 14.1; só da nuvem, não desce nem sobe: o
+       `venda_id` e o `pagamento_venda_id` do PDV **sem FK**, porque a reserva nasce antes da venda chegar; uma reserva
+       por pagamento, `uq_reservas_credito_pagamento`; o `loja_id`, o `em_uso_desde` e o `requisicao_id` do
+       `X-Requisicao-Id` para a reserva idempotente; o estado `ativa`, `consumida`, `liberada` ou `expirada`),
+       `recebimentos_crediario` e `pagamentos_recebimento_crediario` (o `crediario.recebido`, as mesmas colunas da MD
+       3.12.5 e, no pagamento, as de `pagamentos_venda` com o `recebimento_crediario_id`). As duas do recebimento são
+       **movimento** no `Esquema.g.cs` (`TABELAS_MOVIMENTO_PDV`; o PDV as mapeia no F4-B28) e as três têm a versão
+       local (`fn_versao_local`). Imutáveis fora do que muda depois (`fn_protege_imutavel`): no recebimento, o
+       cancelamento e o `excedente`; no pagamento, o `status` (o estorno) e a `conta_financeira_id` (o gancho do
+       financeiro, F4-B25). Sem exclusão física (`sem_delete`, `sem_truncate`).
+     - **As colunas da nuvem** (fora do payload, `COLUNAS_FORA_DO_PAYLOAD`): `saldo_local_antes` (o saldo que o caixa
+       viu, no payload do evento e gravado para a auditoria do recebimento offline), `excedente` (o que sobrou acima das
+       parcelas abertas, calculado pelo handler, nunca negativo) e `sessao_caixa_cancelamento_id` (a sessão em que o
+       cancelamento aconteceu, que pode ser outra que a do recebimento: o cancelamento no turno seguinte). O recebimento
+       **nasce sem cancelamento** (`fn_recebimentos_crediario_nasce_aberto`; a data, o autor e o motivo do
+       cancelamento no aberto, o CHECK `ck_recebimentos_crediario_aberto`, também no update antes dele) e o
+       cancelamento é de mão única (`fn_recebimentos_crediario_cancelamento`): exige a sessão do cancelamento, do **mesmo terminal** do recebimento,
+       e depois de gravado nada dele muda (a reaplicação igual do reenvio passa). O `tipo_forma` do pagamento fica em
+       `dinheiro`, `pix`, `cartao_credito` ou `cartao_debito` (`TIPOS_FORMA_RECEBIMENTO_CREDIARIO`: não se recebe
+       crediário com crediário, vale, boleto nem baixa interna), o troco só no dinheiro e o `parcelas` do recebimento é
+       um array jsonb. TEF, PIX e vale ficam **sem FK** (ids do PDV, como em `pagamentos_venda`).
+     - **O espelho `parcelas_credito_pessoas`** ganha `inicio_juros` (date, nulo), `juros_pagos_periodo` e `multa_paga`
+       (numeric(15,2), padrão 0): a pendência do F4-B2 (decisão 308; D309) para o caixa alocar o recebimento sem cobrar
+       de novo os juros e a multa da parcela que já teve baixa parcial. **Padrão até a confirmação do dono** (o plano
+       pedia registrar como pergunta se o desenho fosse outro; é o da recomendação, sem chave: é o protocolo do espelho).
+       A nuvem as calcula com o `resumoBaixas` no F4-B22; até lá descem nulo e zeros. O `inicio_juros` é a data da
+       última baixa válida que abateu principal, e o nulo é um valor definitivo (sem nenhuma: os juros correm do
+       vencimento; a coluna nunca guarda o vencimento); o `juros_pagos_periodo`, os juros das baixas sem principal
+       depois dela (todas, com ela nula); a `multa_paga`, a soma das multas válidas. O `add column` com padrão é só de
+       catálogo (as linhas não ganham versão nova); o PDV instalado descarta a coluna desconhecida (SYNC 17.4.2), e o
+       PDV novo volta o cursor do `pessoas` e a versão local das parcelas na migração EF `CreditoParcelas` (README do
+       PDV), o caso (c) do `RESSINCRONIZAR_POR_MIGRACAO` (nada a marcar aqui).
+     - **Os contratos** (`packages/shared/src/sync/eventos.ts`): `crediario.recebido` v1 (o recebimento com as
+       parcelas, cada uma com principal, juros e multa, a soma > 0, sem parcela repetida; os pagamentos do recebimento,
+       sem sequência nem id repetidos, do mesmo recebimento e sem troco fora do dinheiro; o `saldo_local_antes`
+       obrigatório) e `crediario.recebimento_cancelado` v1 (o cancelamento com a sessão e o estorno de cada pagamento),
+       no catálogo **sem handler e sem anúncio** (`contratos-eventos.spec.ts`: `CONTRATOS_SEM_HANDLER`); as fixtures
+       `crediario.*.payload.json` com o `payload_sha256` conferido pelos dois lados. O zod não confere somas (o valor
+       acima das parcelas vira excedente na nuvem; o saldo negativo passa, é do caixa offline). A liberação
+       `limite_credito` entra em `ACOES_LIBERACAO_VENDA` (texto livre, nunca recusa a venda) e as ações de auditoria
+       `limite_credito_liberado`, `senha_cliente_bloqueada` e `recebimento_crediario_cancelado` em
+       `ACOES_AUDITORIA_FASE4` (espalhadas no `ACOES_AUDITORIA`: no catálogo da nuvem antes de qualquer caixa que as
+       grave, como as da Fase 3).
+     - **A preparação da 0038** faz o `validate constraint` das seis FKs `not valid` da 0036
+       (`validarFksGanchosFinanceiro`, decisão 305), fora da transação da migração, idempotente (de novo não tem o que
+       validar); a linha órfã vira aviso no relato, sem derrubar a migração. Na empresa nova (as tabelas vazias) valida
+       do mesmo jeito e não relata, como o diagnóstico da 0036 sem loja: o `migracao_preparada` da auditoria da
+       plataforma fica para a empresa com dados.
+     - **Os testes**: `migracao-credito-caixa.test.ts` (empresa nova e existente com a mesma estrutura, nenhum dado nem
+       versão mudando, a trava de ordenação primeiro, a preparação, um caso inválido por CHECK, os únicos, as FKs e as
+       referências sem FK, a imutabilidade, o cancelamento e a exclusão proibida), `migracao-financeiro.test.ts` (a
+       existente para na 0037 para ver as FKs como a 0036 as deixa), `eventos.spec.ts` (o exemplo da SYNC 9.25 aceito
+       como está e os casos da PDV 16.13) e, no PDV, `ContratosEventosTests` (os hashes) e `CicloOnlineTests` (as ações
+       da Fase 4 fora do catálogo do caixa publicado).
+
 ## O que ainda não foi feito (Fase 0)
 
 Acesso como suporte; aba Acessos do usuário (sessões ativas, últimos logins); anexos de loja/marca/categoria (envio

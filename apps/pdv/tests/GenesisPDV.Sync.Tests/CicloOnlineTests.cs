@@ -127,6 +127,12 @@ public sealed partial class CicloOnlineTests
         Assert.Contains("venda_suspensa", fase3);
         Assert.Equal(fase3.Order(StringComparer.Ordinal), CatalogosNuvem.AcoesAuditoriaFase3.Keys.Order(StringComparer.Ordinal));
         Assert.Empty(fase3.Intersect(CatalogosNuvem.AcoesAuditoria, StringComparer.Ordinal));
+        // As da Fase 4 (F4-B21) também entram espalhadas; o caixa só as grava com o recurso da R7 (F4-B26 a F4-B29).
+        Assert.Contains("...ACOES_AUDITORIA_FASE4,", Declaracao(enums, "ACOES_AUDITORIA"), StringComparison.Ordinal);
+        var fase4 = ListaTs(enums, "ACOES_AUDITORIA_FASE4");
+        Assert.Equal(["limite_credito_liberado", "senha_cliente_bloqueada", "recebimento_crediario_cancelado"], fase4);
+        Assert.Empty(fase4.Intersect(CatalogosNuvem.AcoesAuditoria, StringComparer.Ordinal));
+        Assert.Empty(fase4.Intersect(fase3, StringComparer.Ordinal));
         // A `acao_desconhecida` (F3-B4) é do catálogo e só o servidor a grava.
         Assert.Contains("acao_desconhecida", ListaTs(enums, "ACOES_AUDITORIA_SO_SERVIDOR"));
         Assert.Equal(ListaTs(enums, "MOTIVOS_FALHA_LOGIN"), CatalogosNuvem.MotivosFalhaLogin);

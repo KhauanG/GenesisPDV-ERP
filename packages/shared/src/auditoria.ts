@@ -252,6 +252,9 @@ export const ROTULOS_ACAO_AUDITORIA: Record<AcaoAuditoria, string> = {
   limite_valor_liberado: 'Limite de valor liberado',
   comodato_emprestado: 'Comodato emprestado',
   vale_conferencia_bloqueada: 'Vale bloqueado por erros na conferência',
+  limite_credito_liberado: 'Limite de crédito liberado',
+  senha_cliente_bloqueada: 'Senha do cliente bloqueada',
+  recebimento_crediario_cancelado: 'Recebimento de crediário cancelado',
 };
 
 export const ROTULOS_ORIGEM_AUDITORIA: Record<OrigemAuditoria, string> = {

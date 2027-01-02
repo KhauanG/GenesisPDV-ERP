@@ -83,6 +83,14 @@ public static class AcaoLiberacao
     /// <see cref="FormaPagamento"/>, como no pagamento comum.
     /// </summary>
     public const string ConsumoInterno = "consumo_interno";
+
+    /// <summary>
+    /// Venda a prazo liberada pelo PIN de quem tem <c>pdv.supervisor</c> e <c>pdv.pagamento.exceder_limite_credito</c>
+    /// (PDV 16.8 a 16.10; Fase 4, F4-B21; README da API › decisão 331): o cliente acima do limite, em atraso ou com a
+    /// senha exigida e o hash ainda não descido. Da venda toda (item e % nulos). O contrato nasce aqui; o caixa só a
+    /// grava com o pagamento a prazo (F4-B27).
+    /// </summary>
+    public const string LimiteCredito = "limite_credito";
 }
 
 /// <summary>Valores de <c>itens_venda.origem_entrada</c> (modelo 3.11.3, <c>ck_itens_venda_origem_entrada</c>; PDV 6.4, 10.7).</summary>

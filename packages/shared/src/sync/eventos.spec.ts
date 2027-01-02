@@ -19,6 +19,8 @@ import {
   payloadCaixaMovimentoCanceladoSchema,
   payloadCaixaReforcoSchema,
   payloadCaixaSangriaSchema,
+  payloadCrediarioRecebidoSchema,
+  payloadCrediarioRecebimentoCanceladoSchema,
   payloadOrcamentoConvertidoSchema,
   payloadOrcamentoCriadoNoCaixaSchema,
   payloadPessoaCriadaNoCaixaSchema,
@@ -136,6 +138,15 @@ const FIXTURES: Record<string, { tipo: TipoEventoContratado; schema: z.ZodType; 
   'orcamento.convertido.payload.json': {
     tipo: 'orcamento.convertido',
     schema: payloadOrcamentoConvertidoSchema,
+  },
+  // F4-B21: o recebimento de crediário no caixa e o cancelamento (SYNC 9.25); a fábrica do PDV chega no F4-B28.
+  'crediario.recebido.payload.json': {
+    tipo: 'crediario.recebido',
+    schema: payloadCrediarioRecebidoSchema,
+  },
+  'crediario.recebimento_cancelado.payload.json': {
+    tipo: 'crediario.recebimento_cancelado',
+    schema: payloadCrediarioRecebimentoCanceladoSchema,
   },
 };
 const DE_EVENTO = Object.entries(FIXTURES);
@@ -945,5 +956,151 @@ describe('orcamento.* v1 (F3-B60; SYNC 9.19)', () => {
     expect(payloadOrcamentoConvertidoSchema.safeParse({ ...p, convertido_em: '2026-11-01' }).success).toBe(
       false,
     );
+  });
+});
+
+describe('crediario.* v1 (F4-B21; SYNC 9.25; PDV 16.13)', () => {
+  const nome = 'crediario.recebido.payload.json';
+  const OUTRO = '01a187b0-4a1b-7c2d-8e3f-4a5b6c7d8e09';
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lerLinhas = (n: string) => lerFixtureSync<Record<string, any>>(n);
+  const aceito = (p: unknown) => expect(problemas(payloadCrediarioRecebidoSchema, p)).toEqual([]);
+  const recusado = (p: unknown) => expect(payloadCrediarioRecebidoSchema.safeParse(p).success).toBe(false);
+
+  it('o exemplo da SYNC 9.25 passa como está (o pagamento com só as chaves do exemplo)', () => {
+    const p = lerLinhas(nome);
+    const exemplo = structuredClone(p);
+    const pg = exemplo.pagamentos_recebimento_crediario[0];
+    for (const chave of Object.keys(pg)) {
+      if (
+        ![
+          'id',
+          'recebimento_crediario_id',
+          'sequencia',
+          'forma_pagamento_id',
+          'descricao_forma',
+          'meio_pagamento_fiscal',
+          'tipo_forma',
+          'valor',
+          'valor_recebido',
+          'troco',
+          'parcelas',
+          'status',
+          'lanca_quitada',
+          'taxa_pct',
+          'tef_transacao_id',
+          'pix_cobranca_id',
+        ].includes(chave)
+      )
+        delete pg[chave];
+    }
+    aceito(exemplo);
+    const lido = payloadCrediarioRecebidoSchema.parse(exemplo);
+    expect(CONTRATOS_EVENTOS['crediario.recebido'].agregadoId(lido)).toBe(p.recebimentos_crediario.id);
+    expect(CONTRATOS_EVENTOS['crediario.recebido'].agregadoTipo).toBe('recebimento_crediario');
+    expect(lido.saldo_local_antes).toBe('300.00');
+  });
+
+  it('PDV 16.13: as somas não recusam (valor acima e o troco do dinheiro passam; o excedente é da nuvem)', () => {
+    // Valor acima do que as parcelas somam: o caixa recusa ("Valor acima do saldo devedor"), a nuvem não (P6).
+    aceito(com(nome, (p) => (p.recebimentos_crediario.valor_total = '999.99')));
+    // Dinheiro com troco: aceito.
+    aceito(com(nome, (p) => (p.pagamentos_recebimento_crediario[0].troco = '50.00')));
+    // O saldo que o caixa via pode ser negativo (crédito do cliente) e é obrigatório.
+    aceito(com(nome, (p) => (p.saldo_local_antes = '-10.00')));
+    recusado(com(nome, (p) => delete p.saldo_local_antes));
+  });
+
+  it('recusa o que o caixa nunca gera', () => {
+    // Parcela repetida (seria baixada duas vezes), inclusive só pela caixa das letras.
+    recusado(
+      com(
+        nome,
+        (p) =>
+          (p.recebimentos_crediario.parcelas[1].parcela_financeira_id =
+            p.recebimentos_crediario.parcelas[0].parcela_financeira_id),
+      ),
+    );
+    recusado(
+      com(nome, (p) => {
+        const l = p.recebimentos_crediario.parcelas;
+        l[1].parcela_financeira_id = String(l[0].parcela_financeira_id).toUpperCase();
+      }),
+    );
+    // Troco fora do dinheiro.
+    recusado(
+      com(nome, (p) => {
+        const pg = p.pagamentos_recebimento_crediario[0];
+        pg.tipo_forma = 'pix';
+        pg.troco = '1.00';
+      }),
+    );
+    // Formas fora do recebimento (o crediário não paga crediário; o vale não entra).
+    for (const forma of ['crediario', 'vale', 'boleto', 'consumo_interno']) {
+      recusado(com(nome, (p) => (p.pagamentos_recebimento_crediario[0].tipo_forma = forma)));
+    }
+    recusado(com(nome, (p) => (p.pagamentos_recebimento_crediario[0].recebimento_crediario_id = OUTRO)));
+    recusado(
+      com(nome, (p) =>
+        p.pagamentos_recebimento_crediario.push({ ...p.pagamentos_recebimento_crediario[0], id: OUTRO }),
+      ),
+    );
+    recusado(
+      com(nome, (p) =>
+        p.pagamentos_recebimento_crediario.push({ ...p.pagamentos_recebimento_crediario[0], sequencia: 2 }),
+      ),
+    );
+    recusado(com(nome, (p) => (p.pagamentos_recebimento_crediario = [])));
+    recusado(com(nome, (p) => (p.recebimentos_crediario.parcelas = [])));
+    recusado(com(nome, (p) => (p.recebimentos_crediario.valor_total = '0.00')));
+    recusado(com(nome, (p) => (p.recebimentos_crediario.valor_juros = '-1.00')));
+    recusado(
+      com(nome, (p) => {
+        const l = p.recebimentos_crediario.parcelas[1];
+        l.valor_principal = '0.00';
+        l.juros = '0.00';
+        l.multa = '0.00';
+      }),
+    );
+    // Nasce sem cancelamento e sem estorno (o cancelamento é o outro evento).
+    recusado(com(nome, (p) => (p.recebimentos_crediario.cancelado = true)));
+    recusado(com(nome, (p) => (p.recebimentos_crediario.motivo_cancelamento = 'x')));
+    recusado(com(nome, (p) => (p.pagamentos_recebimento_crediario[0].status = 'estornado')));
+    // Duas formas na ordem do caixa: aceitas.
+    aceito(
+      com(nome, (p) => {
+        const pg = p.pagamentos_recebimento_crediario[0];
+        pg.valor = '100.00';
+        pg.valor_recebido = '100.00';
+        pg.troco = '0.00';
+        p.pagamentos_recebimento_crediario.push({
+          ...pg,
+          id: OUTRO,
+          sequencia: 2,
+          tipo_forma: 'pix',
+          valor: '52.40',
+          valor_recebido: null,
+        });
+      }),
+    );
+  });
+
+  it('o cancelamento leva as colunas do cancelamento, a sessão e cada pagamento estornado', () => {
+    const c = 'crediario.recebimento_cancelado.payload.json';
+    const s = payloadCrediarioRecebimentoCanceladoSchema;
+    const p = lerLinhas(c);
+    expect(CONTRATOS_EVENTOS['crediario.recebimento_cancelado'].agregadoId(s.parse(p))).toBe(
+      p.recebimentos_crediario.id,
+    );
+    const recusa = (mudar: Parameters<typeof com>[1]) =>
+      expect(s.safeParse(com(c, mudar)).success).toBe(false);
+    recusa((x) => delete x.sessao_caixa_cancelamento_id);
+    recusa((x) => (x.recebimentos_crediario.motivo_cancelamento = '   '));
+    recusa((x) => (x.recebimentos_crediario.cancelado = false));
+    recusa((x) => (x.recebimentos_crediario.cancelado_por_id = null));
+    recusa((x) => (x.pagamentos_recebimento_crediario[0].estorno = 'qualquer'));
+    recusa((x) => (x.pagamentos_recebimento_crediario[0].status = 'aprovado'));
+    recusa((x) => (x.pagamentos_recebimento_crediario = []));
+    recusa((x) => x.pagamentos_recebimento_crediario.push({ ...x.pagamentos_recebimento_crediario[0] }));
   });
 });

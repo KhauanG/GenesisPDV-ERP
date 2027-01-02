@@ -29,7 +29,8 @@
     "peso_manual",
     "limite_valor",
     "comodato",
-    "consumo_interno"
+    "consumo_interno",
+    "limite_credito"
   ],
   "movimentos_caixa_cancelaveis": ["reforco", "sangria"],
   "payload_sha256": {
@@ -41,6 +42,8 @@
     "caixa.movimento_cancelado.payload.json": "9c8c712587e5f7ece6654dae04e152b66cdc5efa530510c3acbedf3d16801e3c",
     "caixa.reforco.payload.json": "6b2b782f2d995409128aa5b5501b13a5fdf80051d4356c144597f5e466fa75a4",
     "caixa.sangria.payload.json": "c489e3fb667ccd23e95d7b6da08ca5fd30865690b1d65a2e8e02f7c850d9a8d0",
+    "crediario.recebido.payload.json": "36ed401edad68cec81204568175e08f94a2950a916f2ca2854a5473525c8dd7f",
+    "crediario.recebimento_cancelado.payload.json": "4c2cfbbdf9748ec5063f402dcc9dea1c999a656930de0122cefc87d1cde2b402",
     "orcamento.convertido.payload.json": "3e12b56cf959af44039531f691e9572a3765c41b15c611d06998b5348510c2e5",
     "orcamento.criado_no_caixa.payload.json": "41a4322544c985e4f169c1f08c643d5e413acb2ba8703f864b5ff1abe00c30c0",
     "pessoa.criada_no_caixa.payload.json": "8786e137e43a1697f26ebd304ea5846f8ab64e5d9dd13c51284923322dde8c2d",

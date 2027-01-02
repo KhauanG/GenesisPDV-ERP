@@ -43,9 +43,12 @@ public class MigracaoTrocasValesTests
 
         await banco.InicializarAsync();
 
-        // A migração do 0.13.0 passa pela FaseTres (que volta o `pessoas` e o `operacao`); a do 0.14.x não volta nada.
-        var cursorEsperado = migracaoInstalada == MigracaoPdv0141 ? 9600L : 0L;
-        Assert.Equal(cursorEsperado, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'pessoas'"));
+        // A migração do 0.13.0 passa pela FaseTres (que volta o `pessoas` e o `operacao`); a do 0.14.x não volta nada. A
+        // `CreditoParcelas` (F4-B21), que vem depois na mesma atualização, volta o `pessoas` dos dois: o `operacao` é o
+        // que mostra que a `TrocasVales` não volta cursor.
+        var cursorEsperado = migracaoInstalada == MigracaoPdv0141 ? 9700L : 0L;
+        Assert.Equal(cursorEsperado, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'operacao'"));
+        Assert.Equal(0L, banco.Escalar("select cursor from estado_sincronizacao where fluxo = 'pessoas'"));
         foreach (var tabela in new[] { "trocas", "itens_troca", "movimentos_vale", "alteracoes_adiadas", "vales_tentativas" })
         {
             Assert.Equal(0L, banco.Escalar($"select count(*) from {tabela}"));

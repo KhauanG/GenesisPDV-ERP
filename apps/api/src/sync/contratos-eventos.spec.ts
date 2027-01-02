@@ -3,6 +3,7 @@ import { getTableColumns, type Table } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import * as caixa from '../database/empresa/schema/caixa.js';
+import * as creditoCaixa from '../database/empresa/schema/credito-caixa.js';
 import * as financeiro from '../database/empresa/schema/financeiro.js';
 import * as orcamentos from '../database/empresa/schema/orcamentos.js';
 import * as trocasVales from '../database/empresa/schema/trocas-vales.js';
@@ -116,6 +117,19 @@ const TABELAS: Array<[keyof typeof contrato.COLUNAS_FORA_DO_PAYLOAD | string, Ta
       bloco(contrato.payloadOrcamentoCriadoNoCaixaSchema, 'itens_orcamento'),
       [],
     ],
+    // F4-B21: o recebimento de crediário no caixa e os pagamentos dele (`crediario.recebido`, SYNC 9.25).
+    [
+      'recebimentos_crediario',
+      creditoCaixa.recebimentosCrediario,
+      bloco(contrato.payloadCrediarioRecebidoSchema, 'recebimentos_crediario'),
+      [],
+    ],
+    [
+      'pagamentos_recebimento_crediario',
+      creditoCaixa.pagamentosRecebimentoCrediario,
+      bloco(contrato.payloadCrediarioRecebidoSchema, 'pagamentos_recebimento_crediario'),
+      [],
+    ],
   ];
 
 /**
@@ -156,6 +170,8 @@ const CHECKS: Record<string, readonly string[]> = {
   'orcamentos.status': orcamentos.STATUS_ORCAMENTO,
   'orcamentos.desconto_tipo': orcamentos.TIPOS_DESCONTO_ORCAMENTO,
   'orcamentos.origem': orcamentos.ORIGENS_ORCAMENTO,
+  'pagamentos_recebimento_crediario.status': vendas.STATUS_PAGAMENTO_VENDA,
+  'pagamentos_recebimento_crediario.tipo_forma': creditoCaixa.TIPOS_FORMA_RECEBIMENTO_CREDIARIO,
 };
 
 /**
@@ -182,10 +198,14 @@ const LINHAS_COM_ENUM: Array<[string, z.ZodObject]> = [
   ['vales', bloco(contrato.payloadTrocaRegistradaSchema, 'vales')],
   ['movimentos_vale', bloco(contrato.payloadTrocaRegistradaSchema, 'movimentos_vale')],
   ['movimentos_caixa', bloco(contrato.payloadTrocaRegistradaSchema, 'movimentos_caixa')],
+  [
+    'pagamentos_recebimento_crediario',
+    bloco(contrato.payloadCrediarioRecebimentoCanceladoSchema, 'pagamentos_recebimento_crediario'),
+  ],
 ];
 
 /** Enums só de payload (sem coluna, logo sem CHECK): ficam de fora da conferência. */
-const ENUMS_SO_PAYLOAD = ['pagamentos_venda.estorno'];
+const ENUMS_SO_PAYLOAD = ['pagamentos_venda.estorno', 'pagamentos_recebimento_crediario.estorno'];
 
 /** Valores de texto de um `z.enum` (todos) ou `z.literal` (subconjunto de propósito), sem `optional`/`nullable`. */
 function valoresEnum(s: z.ZodType): { valores: string[]; literal: boolean } | null {
@@ -273,6 +293,9 @@ describe('contrato dos payloads × tabelas da nuvem', () => {
     expect([...contrato.DESTINOS_ITEM_TROCA]).toEqual([...trocasVales.DESTINOS_ITEM_TROCA]);
     expect([...contrato.TIPOS_DESCONTO_ORCAMENTO]).toEqual([...orcamentos.TIPOS_DESCONTO_ORCAMENTO]);
     expect([...contrato.STATUS_ORCAMENTO]).toEqual([...orcamentos.STATUS_ORCAMENTO]);
+    expect([...contrato.TIPOS_FORMA_RECEBIMENTO_CREDIARIO]).toEqual([
+      ...creditoCaixa.TIPOS_FORMA_RECEBIMENTO_CREDIARIO,
+    ]);
   });
 
   it('COLUNAS_FORA_DO_PAYLOAD só cita colunas que existem', () => {
@@ -324,7 +347,23 @@ describe('contrato dos payloads × tabelas da nuvem', () => {
   });
 });
 
+/**
+ * Tipos com contrato e sem handler (nada anunciado): os `crediario.*` do F4-B21, com handler no F4-B25 e anúncio no
+ * F4-B30 (a R7). O tipo sai daqui quando o handler entra.
+ */
+const CONTRATOS_SEM_HANDLER = ['crediario.recebido', 'crediario.recebimento_cancelado'];
+
 describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
+  it('os contratos sem handler estão no catálogo do contrato, sem handler e sem anúncio', async () => {
+    const { HANDLERS, versoesSchemaAceitas } = await import('./eventos.js');
+    const anunciadas = versoesSchemaAceitas();
+    for (const tipo of CONTRATOS_SEM_HANDLER) {
+      expect({ tipo, contrato: tipo in contrato.CONTRATOS_EVENTOS }).toEqual({ tipo, contrato: true });
+      expect({ tipo, handler: HANDLERS[tipo] }).toEqual({ tipo, handler: undefined });
+      expect({ tipo, anunciada: anunciadas[tipo] }).toEqual({ tipo, anunciada: undefined });
+    }
+  });
+
   /**
    * Fixture `<tipo>[.vN][.variante].payload.json` → tipo e versão (sem `.vN`, a v1). O tipo é o maior prefixo que
    * está no catálogo de handlers (`venda.cancelada.finalizada` é o `venda.cancelada` na forma A).
@@ -348,6 +387,10 @@ describe('versões por tipo e upcasters (SYNC 17.5; F3-B4)', () => {
     expect(fixtures.length).toBeGreaterThan(0);
     const resultados = fixtures.map((f) => {
       const alvo = tipoDaFixture(f, Object.keys(HANDLERS));
+      // Contrato sem handler ainda (o `crediario.*` do F4-B21 ganha o handler no F4-B25): a fixture passa pelo schema
+      // do contrato no `eventos.spec.ts` do shared, e aqui só não pode ter handler pela metade.
+      const soContrato = tipoDaFixture(f, CONTRATOS_SEM_HANDLER);
+      if (!alvo && soContrato && !HANDLERS[soContrato.tipo]) return { fixture: f, ok: true };
       if (!alvo) return { fixture: f, ok: false, motivo: 'tipo fora do catálogo' };
       const r = resolverHandler(HANDLERS, alvo.tipo, alvo.versao);
       if (!r) return { fixture: f, ok: false, motivo: `v${alvo.versao} sem handler` };

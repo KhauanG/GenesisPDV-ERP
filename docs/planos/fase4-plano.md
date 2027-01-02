@@ -1573,6 +1573,19 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   instalado ignora as colunas que não conhece (conferir na matriz). Muda o protocolo do espelho: registrar como pergunta ao dono
   (ou padrão até a confirmação) se o desenho for outro.
 - **Depende de:** F4-B1b, F4-B2.
+- **Feito (02/01/2027, PR-36; README da API › decisão 331, do PDV › decisão 152; migração empresa `0038_credito_caixa`,
+  migração EF `CreditoParcelas`; D313 = a recomendação da pendência, padrão até a confirmação do dono).** As três tabelas
+  em `src/database/empresa/schema/credito-caixa.ts`, com a versão local, a imutabilidade (o recebimento livre só no
+  cancelamento e no `excedente`; o pagamento no `status` e na `conta_financeira_id`), a exclusão proibida e dois triggers
+  próprios: o recebimento **nasce sem cancelamento** e o cancelamento é de mão única, só com a sessão do cancelamento do
+  **mesmo terminal** (o turno seguinte pode cancelar). O `saldo_local_antes`, o `sessao_caixa_cancelamento_id` e o
+  `excedente` são colunas da nuvem fora do payload. A "auditoria" do molde é o catálogo: não há trigger de auditoria no
+  banco (a auditoria é da aplicação); as três ações novas ficam em `ACOES_AUDITORIA_FASE4`. O `tipo_forma` do pagamento
+  fica em dinheiro, PIX e cartão (`TIPOS_FORMA_RECEBIMENTO_CREDIARIO`), o troco só no dinheiro. A pendência do F4-B2
+  resolvida como recomendado: as três colunas no espelho, com nulo e zeros até o F4-B22, e o PDV com as colunas na
+  entidade e o cursor do `pessoas` de volta na migração EF (os testes de atualização das releases publicadas passam a
+  esperar a `CreditoParcelas`). Fora daqui: os handlers (F4-B25), as rotas de reserva (F4-B23), o cálculo das colunas
+  (F4-B22) e o fluxo no caixa (F4-B26 a F4-B28).
 
 #### F4-B22 – Projeção do crédito e tarefa diária de atraso (MD 3.5.3, 3.5.5; roadmap › API)
 - **Tamanho:** M · **Rigor:** completo (sincronização, tarefa agendada)

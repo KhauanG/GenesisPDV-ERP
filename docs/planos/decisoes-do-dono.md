@@ -1111,6 +1111,13 @@ com as respostas recomendadas."
   próprio "Troco em dinheiro", com migração. Nada muda no sistema: já funcionava pelo padrão (A) desde o F4-B16, e no
   estorno do cancelamento (F4-B17) o troco não volta, porque o cliente o levou. Registro: roadmap §16 (D312); README
   da API › decisão 324.
+- **Também de fora: a D313** (onde o caixa lê a base dos juros e da multa da parcela do crediário?). Nasceu no
+  F4-B21, da pendência da revisão do F4-B2: sem o início dos juros, os juros já pagos no período e a multa já paga, o
+  caixa cobraria de novo os juros desde o vencimento e a multa da parcela que já teve baixa parcial. ★(A) recomendada:
+  três colunas novas no espelho da caderneta que desce ao caixa, calculadas pela nuvem a cada baixa; (B) o caixa pede
+  a base à nuvem na hora do recebimento (só funcionaria com internet). **Padrão até a confirmação do dono: (A)**, pela
+  liberação de 31/12 ("Libero tudo que está pausado com as respostas recomendadas"); feito no F4-B21. Na loja hoje:
+  nada (o caixa só usa as colunas a partir do PDV 0.18.0). Registro: roadmap §16 (D313); README da API › decisão 331.
 - **D310 — Liberação dos merges das Fases 4 e 5.** Pela resposta acima ("A nas 15 e libero"), nas mesmas condições da
   Fase 3 (D280, D286): a sessão junta cada PR das Fases 4 e 5 sem perguntar de novo, só depois da verificação local
   completa verde (`scripts/verificar-local.sh`, com a tabela no corpo do PR) e da revisão de segurança do PR inteiro
