@@ -1104,6 +1104,13 @@ com as respostas recomendadas."
   Registro: roadmap §16 (D311); README da API › decisão 315.
 - **Resposta do dono às duas (31/12/2026, por outra sessão):** "A na D311 e na D309". Nada muda no sistema: as duas
   já funcionavam pelo padrão (A).
+- **Também de fora: a D312** (em que plano de contas sai da "Caixa – loja" o troco dado em dinheiro por outra
+  forma?). Nasceu no F4-B16, depois das 15 perguntas: foi **decidida pelo dono em 01/01/2027: (A)** ("A na D312", por
+  outra sessão): o troco sai como conta a pagar quitada na "Caixa – loja" no **plano da própria forma que deu o
+  troco** (o vale de papel ou o cheque), abatendo a receita dela pelo que voltou em dinheiro; (B) seria um plano
+  próprio "Troco em dinheiro", com migração. Nada muda no sistema: já funcionava pelo padrão (A) desde o F4-B16, e no
+  estorno do cancelamento (F4-B17) o troco não volta, porque o cliente o levou. Registro: roadmap §16 (D312); README
+  da API › decisão 324.
 - **D310 — Liberação dos merges das Fases 4 e 5.** Pela resposta acima ("A nas 15 e libero"), nas mesmas condições da
   Fase 3 (D280, D286): a sessão junta cada PR das Fases 4 e 5 sem perguntar de novo, só depois da verificação local
   completa verde (`scripts/verificar-local.sh`, com a tabela no corpo do PR) e da revisão de segurança do PR inteiro

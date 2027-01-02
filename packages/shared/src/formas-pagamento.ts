@@ -160,7 +160,48 @@ export function regrasFormaPagamento(v: CamposForma, ctx: z.RefinementCtx): void
     erro('senhaLiberacao', 'Informe a senha ou remova, não os dois');
 }
 
-export const criarFormaPagamentoSchema = camposForma.superRefine(regrasFormaPagamento);
+/**
+ * Os tipos em que a forma pode ser **a prazo** (F4-B15b; F4-Q5 = D298): o crediário (a caderneta), o crédito do
+ * funcionário e o boleto, que geram a conta a receber da pessoa. Nas outras (`outros` inclusive), a venda a prazo
+ * geraria a conta com a regra de outro tipo (o prazo, a taxa e o crédito do cliente).
+ */
+export const TIPOS_FORMA_A_PRAZO = ['crediario', 'credito_funcionario', 'boleto'] as const;
+
+/**
+ * As marcas do financeiro que não mudam depois que a forma foi usada em venda (F4-B15b; F4-Q5 = D298): o gerador do
+ * financeiro (F4-B15) lê o cadastro atual para decidir se a venda gera crédito do cliente, boleto ou conta quitada, e o
+ * retroativo (F4-B19) tem de dar o mesmo resultado que a integração online deu. O `lanca_quitada` é também o snapshot do
+ * pagamento (as vendas antigas seguem o dele), mas a troca no meio deixaria vendas do mesmo cadastro em regras opostas.
+ */
+export const MARCAS_FORMA_USADA = ['aPrazo', 'creditoFuncionario', 'eBoleto', 'lancaQuitada'] as const;
+export type MarcaFormaUsada = (typeof MARCAS_FORMA_USADA)[number];
+
+/** A mensagem das marcas travadas da forma já usada em venda (F4-B15b), na API e na tela. */
+export const MENSAGEM_MARCA_FORMA_USADA =
+  'A forma já foi usada em venda: esta marca não muda mais. Para outra regra, crie uma forma nova e inative esta.';
+
+/**
+ * As marcas incoerentes com o tipo (F4-B15b; F4-Q5 = D298), pelo campo: a prazo só nos `TIPOS_FORMA_A_PRAZO`; o
+ * crédito do funcionário só no tipo dele; o boleto só no boleto. Na criação, pelo zod; na alteração, a API confere só o
+ * que mudou (o tipo ou a marca), para a forma antiga incoerente e já usada (as duas travadas) continuar editável.
+ */
+export function incoerenciasMarcasForma(
+  v: Pick<CamposForma, 'tipoForma' | 'aPrazo' | 'creditoFuncionario' | 'eBoleto'>,
+): Partial<Record<'aPrazo' | 'creditoFuncionario' | 'eBoleto', string>> {
+  const r: Partial<Record<'aPrazo' | 'creditoFuncionario' | 'eBoleto', string>> = {};
+  if (v.aPrazo && !(TIPOS_FORMA_A_PRAZO as readonly string[]).includes(v.tipoForma))
+    r.aPrazo = 'A prazo só nos tipos crediário, crédito do funcionário e boleto';
+  if (v.creditoFuncionario && v.tipoForma !== 'credito_funcionario')
+    r.creditoFuncionario = 'Crédito funcionário só no tipo crédito do funcionário';
+  if (v.eBoleto && v.tipoForma !== 'boleto') r.eBoleto = 'Boleto só no tipo boleto';
+  return r;
+}
+
+export const criarFormaPagamentoSchema = camposForma.superRefine((v, ctx) => {
+  regrasFormaPagamento(v, ctx);
+  for (const [campo, message] of Object.entries(incoerenciasMarcasForma(v)))
+    ctx.addIssue({ code: 'custom', path: [campo], message });
+});
 export type CriarFormaPagamentoEntrada = z.input<typeof criarFormaPagamentoSchema>;
 export const alterarFormaPagamentoSchema = camposForma
   .extend({ versao: z.number().int() })
@@ -187,7 +228,8 @@ export interface FormaPagamentoDetalhe
   /**
    * A forma já foi usada em algum pagamento de venda (F3-B51; D238): o `tipo_forma` não muda mais (a comissão, o tipo
    * do movimento de estoque e os relatórios leem o tipo do cadastro, e o Reprocessar tem de dar o mesmo resultado). A
-   * tela desabilita o campo com a explicação; a API recusa com 422 no campo `tipoForma`.
+   * tela desabilita o campo com a explicação; a API recusa com 422 no campo `tipoForma`. Desde o F4-B15b, também as
+   * marcas do financeiro (`MARCAS_FORMA_USADA`).
    */
   usadaEmVenda: boolean;
 }

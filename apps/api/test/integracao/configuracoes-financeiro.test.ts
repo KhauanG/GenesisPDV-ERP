@@ -2,8 +2,8 @@
  * Configurações › Financeiro (Fase 4, F4-B6; ERP 9.7, 10.3.9; README da API › decisão 313): a conta de destino da
  * sangria (a da loja ou sem loja, viva e ativa, nunca a "Caixa – loja"; na empresa, só sem loja; a sem loja só para
  * quem vê todas as lojas), a multa até 2 %, as chaves congeladas depois de ligada a integração e a própria integração
- * fora da rota genérica, o seletor `GET /configuracoes/contas-correntes` e o recibo do seed atualizado só onde ninguém
- * o editou. Critério de pronto: juros de 2 % ao mês, multa de 2 % e o "Cofre – Loja 1" como destino da sangria.
+ * (liga com `contas_receber.criar`, não desliga; F4-B15b), o seletor `GET /configuracoes/contas-correntes` e o recibo
+ * do seed atualizado só onde ninguém o editou. Critério de pronto: juros de 2 % ao mês, multa de 2 % e o "Cofre – Loja 1" como destino da sangria.
  */
 import type { ContaCorrenteConfiguracao, ContaCorrenteDetalhe, ValorConfiguracao } from '@genesis/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -317,11 +317,40 @@ describe('multa até 2 % (Código de Defesa do Consumidor)', () => {
 describe('chaves congeladas depois de ligada a integração (Padrões do plano da Fase 4)', () => {
   const CONGELADAS = ['financeiro.consolidar_vendas_quitadas', 'financeiro.lanca_quebra_automatica'];
 
-  it('a integração não liga pela rota genérica', async () => {
-    const r = await gravar({ 'financeiro.integracao_ligada': true });
-    expect(r.status).toBe(422);
-    expect(r.body.campos).toHaveProperty('financeiro.integracao_ligada');
+  it('a integração liga com "Contas a receber: Criar", só na empresa, e não desliga (F4-B15b)', async () => {
+    // Quem edita as configurações sem criar contas a receber não liga (403), nem por loja (a chave é da empresa).
+    const [perfil] = await consultar<{ id: string }>(
+      emp.nomeBanco,
+      "insert into perfis (nome, descricao, chave_sistema) values ('Só configura', 'teste', 'teste_so_configura') returning id",
+    );
+    for (const p of ['configuracoes.ver', 'configuracoes.editar'])
+      await consultar(emp.nomeBanco, 'insert into perfis_permissoes (perfil_id, permissao) values ($1, $2)', [
+        perfil!.id,
+        p,
+      ]);
+    await criarUsuario(emp.nomeBanco, { login: 'configura1', perfil: 'teste_so_configura' });
+    const soConfigura = await amb.entrar(emp.codigo, 'configura1', SENHA_TESTE);
+    const semCriar = await gravar({ 'financeiro.integracao_ligada': true }, null, soConfigura);
+    expect(semCriar.status, JSON.stringify(semCriar.body)).toBe(403);
+    expect(semCriar.body.detalhes.permissoes).toEqual(['contas_receber.criar']);
+    const porLoja = await gravar({ 'financeiro.integracao_ligada': true }, loja1);
+    expect(porLoja.status).toBe(422);
+    expect(porLoja.body.campos).toHaveProperty('financeiro.integracao_ligada');
     expect(await gravado('financeiro.integracao_ligada')).toBeUndefined();
+    // Desligada, regravar o padrão não faz nada; ligar grava, e regravar `true` passa.
+    expect((await gravar({ 'financeiro.integracao_ligada': false })).status).toBe(200);
+    const liga = await gravar({ 'financeiro.integracao_ligada': true });
+    expect(liga.status, JSON.stringify(liga.body)).toBe(200);
+    expect(await gravado('financeiro.integracao_ligada')).toBe(true);
+    expect((await gravar({ 'financeiro.integracao_ligada': true })).status).toBe(200);
+    // Desligar (o `false` ou a volta ao padrão) é recusado, e nada muda.
+    for (const valor of [false, null]) {
+      const desliga = await gravar({ 'financeiro.integracao_ligada': valor });
+      expect(desliga.status, String(valor)).toBe(422);
+      expect(desliga.body.detalhes).toEqual({ codigo: 'INTEGRACAO_NAO_DESLIGA' });
+    }
+    expect(await gravado('financeiro.integracao_ligada')).toBe(true);
+    await consultar(emp.nomeBanco, "delete from configuracoes where chave = 'financeiro.integracao_ligada'");
   });
 
   it('antes de ligar, mudam; depois, a mudança é recusada (e regravar o mesmo valor passa)', async () => {
@@ -333,7 +362,7 @@ describe('chaves congeladas depois de ligada a integração (Padrões do plano d
         })
       ).status,
     ).toBe(200);
-    // A integração ligada direto no banco (o botão é do F4-B19).
+    // A integração ligada direto no banco (a rota é testada acima).
     await consultar(
       emp.nomeBanco,
       "insert into configuracoes (escopo, loja_id, chave, valor) values ('empresa', null, 'financeiro.integracao_ligada', 'true'::jsonb)",
@@ -362,7 +391,7 @@ describe('chaves congeladas depois de ligada a integração (Padrões do plano d
       ).status,
     ).toBe(200);
     expect(await gravado('financeiro.juros_mes_pct')).toBe('1');
-    // A integração continua fora da rota genérica (nem desligar).
+    // A integração ligada não desliga.
     expect((await gravar({ 'financeiro.integracao_ligada': false })).status).toBe(422);
     await consultar(emp.nomeBanco, "delete from configuracoes where chave = 'financeiro.integracao_ligada'");
   });

@@ -7,6 +7,7 @@ import type {
   SessaoCaixaDetalhe,
   VendaDetalhe,
 } from '@genesis/shared';
+import { ALERTA_FINANCEIRO_PENDENTE } from '@genesis/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -405,6 +406,7 @@ const DETALHE: VendaDetalhe = {
   trocas: [],
   orcamento: null,
   alertas: [],
+  contas: [],
 };
 
 describe('<DetalheVenda> (ERP 15.4.2, C12)', () => {
@@ -490,6 +492,8 @@ const PREVIA: PreviaCancelamentoVenda = {
   valorValeCancelado: '0.00',
   avisos: [],
   vale: null,
+  contasDevolucao: [],
+  contaDevolucaoPadraoId: null,
 };
 
 /** A API do detalhe com a prévia e o cancelamento; `previa` troca a prévia e o POST devolve a venda cancelada. */
@@ -564,12 +568,44 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: 'estorno_cartao',
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
     expect(await screen.findByTestId('forma-devolucao')).toHaveTextContent(
       'Devolução ao cliente: Estorno no cartão',
     );
     expect(screen.getByText(/no ERP por MARIA SILVA/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cancelar venda' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('dinheiro do cofre com o financeiro integrado (F4-B17): a conta padrão marcada e a escolhida vai no pedido', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDoCancelamento(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA,
+      contasDevolucao: [
+        { id: 'cc-cofre', descricao: 'Cofre – loja 1' },
+        { id: 'cc-banco', descricao: 'Banco da empresa' },
+      ],
+      contaDevolucaoPadraoId: 'cc-cofre',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Cancelar venda' }));
+    const modal = await screen.findByRole('dialog', { name: 'Cancelar a venda L01-C01-000002' });
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo do cancelamento/ }),
+      'cliente desistiu da compra toda',
+    );
+    expect(within(modal).queryByRole('combobox', { name: /Conta de onde sai o dinheiro/ })).toBeNull();
+    await u.click(within(modal).getByRole('radio', { name: 'Dinheiro do cofre' }));
+    const conta = within(modal).getByRole('combobox', { name: /Conta de onde sai o dinheiro/ });
+    expect(conta).toHaveValue('Cofre – loja 1');
+    await u.click(conta);
+    await u.click(await screen.findByRole('option', { name: 'Banco da empresa', hidden: true }));
+    await u.click(within(modal).getByRole('button', { name: 'Cancelar venda' }));
+    await waitFor(() => expect(chamadas.some((c) => c.url.pathname.endsWith('/cancelar'))).toBe(true));
+    expect(chamadas.find((c) => c.url.pathname.endsWith('/cancelar'))!.corpo).toMatchObject({
+      formaDevolucao: 'dinheiro_cofre',
+      contaCorrenteDevolucaoId: 'cc-banco',
+    });
   }, 30_000);
 
   it('venda com cascos emprestados (comodato, F3-B39): o modal pede para recolher os cascos do cliente', async () => {
@@ -644,6 +680,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: null,
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
   }, 30_000);
 
@@ -746,6 +783,7 @@ describe('Cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: null,
       confirmarAvisos: true,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
   }, 30_000);
 
@@ -970,6 +1008,7 @@ describe('Cancelar venda com vale e as trocas da venda (F3-B50; D230, D231)', ()
       formaDevolucao: 'vale',
       confirmarAvisos: false,
       clienteValeId: 'cli1',
+      contaCorrenteDevolucaoId: null,
     });
     expect(within(modal).getByRole('button', { name: 'Imprimir vale' })).toBeInTheDocument();
     await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
@@ -1109,6 +1148,105 @@ describe('Cancelar venda com vale e as trocas da venda (F3-B50; D230, D231)', ()
   }, 30_000);
 });
 
+describe('<DetalheVenda> com o financeiro da venda (F4-B15b; ERP 14.10)', () => {
+  it('o FINANCEIRO_PENDENTE aparece sem o "Ciente" (fecha sozinho), e a aba Financeiro lista as contas com o link', async () => {
+    const u = userEvent.setup();
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.cancelar'], lojas: LOJAS, todasLojas: true }),
+      ({ url }) =>
+        url.pathname === `/api/vendas/${VENDA}`
+          ? {
+              corpo: {
+                ...DETALHE,
+                alertas: [
+                  {
+                    id: 'al2',
+                    tipo: ALERTA_FINANCEIRO_PENDENTE,
+                    severidade: 'critico',
+                    titulo: 'Financeiro da venda L01-C01-000002 pendente',
+                    mensagem: 'A forma "Cartão de Débito" não tem conta corrente.',
+                    lojaNome: null,
+                    criadoEm: '2026-12-20T14:00:00.000Z',
+                    resolvidoEm: null,
+                    resolvidoPorNome: null,
+                    resolucao: null,
+                  },
+                ],
+                contas: [
+                  {
+                    id: 'c0000000-0000-7000-8000-000000000001',
+                    codigo: 42,
+                    tipo: 'receber',
+                    descricao: 'Venda L01-C01-000002 · Cartão de Crédito',
+                    valorTotal: '90.00',
+                    pagamentoVendaId: null,
+                  },
+                ],
+              } satisfies VendaDetalhe,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const alertas = await screen.findByTestId('alertas-vendas');
+    expect(within(alertas).getByText(/Financeiro da venda L01-C01-000002 pendente/)).toBeInTheDocument();
+    expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+    await u.click(screen.getByRole('tab', { name: 'Financeiro' }));
+    const contas = await screen.findByTestId('contas-da-venda');
+    expect(within(contas).getByRole('link', { name: 'A receber nº 42' })).toHaveAttribute(
+      'href',
+      '/financeiro/contas-receber/c0000000-0000-7000-8000-000000000001',
+    );
+    expect(contas).toHaveTextContent('Venda L01-C01-000002 · Cartão de Crédito');
+  }, 30_000);
+
+  it('o FINANCEIRO_PENDENTE fechado sozinho (sem "Ciente") aparece como "Resolvido", não como "Ciente"', async () => {
+    simularApi(
+      ...rotasSessao({ permissoes: ['vendas.ver', 'vendas.cancelar'], lojas: LOJAS, todasLojas: true }),
+      ({ url }) =>
+        url.pathname === `/api/vendas/${VENDA}`
+          ? {
+              corpo: {
+                ...DETALHE,
+                alertas: [
+                  {
+                    id: 'al3',
+                    tipo: ALERTA_FINANCEIRO_PENDENTE,
+                    severidade: 'critico',
+                    titulo: 'Financeiro da venda L01-C01-000002 pendente',
+                    mensagem: 'A forma "Cartão de Débito" não tem conta corrente.',
+                    lojaNome: null,
+                    criadoEm: '2026-12-20T14:00:00.000Z',
+                    resolvidoEm: '2026-12-21T09:30:00.000Z',
+                    resolvidoPorNome: null,
+                    resolucao: 'O financeiro da venda foi gerado.',
+                  },
+                ],
+              } satisfies VendaDetalhe,
+            }
+          : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    const alertas = await screen.findByTestId('alertas-vendas');
+    expect(within(alertas).getByText('Resolvido')).toBeInTheDocument();
+    expect(
+      within(alertas).getByText(/Resolvido em .*: O financeiro da venda foi gerado\./),
+    ).toBeInTheDocument();
+    expect(within(alertas).queryByText(/Ciente/)).not.toBeInTheDocument();
+    expect(within(alertas).queryByRole('button', { name: 'Ciente' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('sem contas geradas, a aba Financeiro não mostra o bloco', async () => {
+    const u = userEvent.setup();
+    simularApi(...rotasSessao({ permissoes: ['vendas.ver'], lojas: LOJAS, todasLojas: true }), ({ url }) =>
+      url.pathname === `/api/vendas/${VENDA}` ? { corpo: DETALHE } : undefined,
+    );
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('tab', { name: 'Financeiro' }));
+    await screen.findByRole('table', { name: 'Pagamentos da venda' });
+    expect(screen.queryByTestId('contas-da-venda')).not.toBeInTheDocument();
+  }, 30_000);
+});
+
 const SESSAO_DETALHE: SessaoCaixaDetalhe = {
   id: SESSAO,
   lojaId: CENTRO,
@@ -1206,6 +1344,7 @@ const SESSAO_DETALHE: SessaoCaixaDetalhe = {
   toleranciaConferencia: '0.00',
   motivoSemConferencia: null,
   avisosConferencia: [],
+  quebraSobra: [],
 };
 
 describe('<DetalheFechamentoCaixa> (ERP 14.9, C12; O3)', () => {
@@ -1447,6 +1586,8 @@ const PREVIA_DEVOLUCAO: PreviaDevolucaoVenda = {
     clienteId: null,
     clienteNome: null,
   },
+  contasDevolucao: [],
+  contaDevolucaoPadraoId: null,
 };
 
 /** O POST da devolução: a resposta de cada chamada, na ordem (a que lança simula a rede caída). */
@@ -1576,9 +1717,43 @@ describe('Devolver itens pelo ERP (F3-B59; D230, D245)', () => {
       itens: [{ itemVendaId: 'i1', quantidade: '3', destino: 'estoque' }],
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
     await u.click(within(modal).getByRole('button', { name: 'Fechar' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  }, 30_000);
+
+  it('dinheiro com o financeiro integrado (F4-B17): a conta padrão marcada e a escolhida vai no pedido', async () => {
+    const u = userEvent.setup();
+    const { chamadas } = apiDaDevolucao(['vendas.ver', 'vendas.cancelar'], {
+      ...PREVIA_DEVOLUCAO,
+      contasDevolucao: [
+        { id: 'cc-cofre', descricao: 'Cofre – loja 1' },
+        { id: 'cc-banco', descricao: 'Banco da empresa' },
+      ],
+      contaDevolucaoPadraoId: 'cc-cofre',
+    });
+    renderizarComSessao(<DetalheVenda />, `/vendas/${VENDA}`, 'vendas/:id/:aba?');
+    await u.click(await screen.findByRole('button', { name: 'Devolver itens' }));
+    const modal = await screen.findByRole('dialog', { name: 'Devolver itens da venda L01-C01-000002' });
+    await u.type(await within(modal).findByRole('textbox', { name: /Quantidade a devolver/ }), '3');
+    await u.type(
+      within(modal).getByRole('textbox', { name: /Motivo da devolução/ }),
+      'Cliente devolveu na loja',
+    );
+    expect(within(modal).queryByRole('combobox', { name: /Conta de onde sai o dinheiro/ })).toBeNull();
+    await u.click(within(modal).getByRole('radio', { name: /^Dinheiro \(devolvido fora do caixa\)/ }));
+    const conta = within(modal).getByRole('combobox', { name: /Conta de onde sai o dinheiro/ });
+    expect(conta).toHaveValue('Cofre – loja 1');
+    await u.click(conta);
+    await u.click(await screen.findByRole('option', { name: 'Banco da empresa', hidden: true }));
+    await u.click(within(modal).getByRole('button', { name: /^Devolver R\$/ }));
+    await waitFor(() =>
+      expect(chamadas.some((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')).toBe(true),
+    );
+    expect(
+      chamadas.find((c) => c.url.pathname.endsWith('/devolucoes') && c.metodo === 'POST')!.corpo,
+    ).toMatchObject({ resolucao: 'dinheiro', contaCorrenteDevolucaoId: 'cc-banco' });
   }, 30_000);
 
   it('o combo pela metade avisa e não grava; o aviso do caixa pede o "Estou ciente"', async () => {

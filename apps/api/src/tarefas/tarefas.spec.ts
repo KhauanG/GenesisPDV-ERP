@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { SessaoErp } from '../auth/auth.service.js';
 import {
   COMPLEMENTO_INTERROMPIDA_PADRAO,
   LIMITE_SINAL_TAREFA_MS,
@@ -44,6 +45,41 @@ describe('TarefasSegundoPlano.mensagemInterrompida', () => {
 
   it('o limite sem sinal cobre vários sinais perdidos', () => {
     expect(LIMITE_SINAL_TAREFA_MS / SINAL_TAREFA_MS).toBeGreaterThanOrEqual(4);
+  });
+});
+
+/** O resultado moldado pelo tipo para a sessão que lê o `GET /tarefas` (decisão 330). */
+describe('TarefasSegundoPlano.resultadoVisivel', () => {
+  const tarefas = () => new TarefasSegundoPlano({} as never, {} as never, {} as never, {} as never);
+  const executor = () => Promise.resolve();
+  const sessao = (lojas: string[] | null) => ({ lojas }) as unknown as SessaoErp;
+  const daLoja = (resultado: unknown, s: SessaoErp) =>
+    s.lojas === null ? resultado : { ...(resultado as object), lojas: 'só as dele' };
+
+  it('sem gancho (as exportações, as importações), o resultado sai como foi gravado, o mesmo objeto', () => {
+    const t = tarefas();
+    t.registrarTipo('exportacao_relatorio', executor);
+    const gravado = { linhas: 3 };
+    for (const tipo of ['exportacao_relatorio', 'desconhecido'])
+      expect(t.resultadoVisivel(tipo, gravado, sessao(['l1']))).toBe(gravado);
+  });
+
+  it('com gancho, moldado pela sessão; o resultado nulo não passa pelo gancho', () => {
+    const t = tarefas();
+    t.registrarTipo('conferencia', executor, { resultadoVisivel: daLoja });
+    expect(t.resultadoVisivel('conferencia', { n: 1 }, sessao(['l1']))).toEqual({
+      n: 1,
+      lojas: 'só as dele',
+    });
+    expect(t.resultadoVisivel('conferencia', { n: 1 }, sessao(null))).toEqual({ n: 1 });
+    expect(t.resultadoVisivel('conferencia', null, sessao(['l1']))).toBeNull();
+  });
+
+  it('registrar de novo sem gancho tira o anterior', () => {
+    const t = tarefas();
+    t.registrarTipo('conferencia', executor, { resultadoVisivel: daLoja });
+    t.registrarTipo('conferencia', executor);
+    expect(t.resultadoVisivel('conferencia', { n: 1 }, sessao(['l1']))).toEqual({ n: 1 });
   });
 });
 

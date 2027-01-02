@@ -73,6 +73,20 @@ describe('classificacaoDescontoParcela (a taxa do cartão fica na parcela)', () 
     });
   });
 
+  it('a parcela de vale-alimentação e refeição da venda: o desconto é a taxa do emissor (taxas_cartao)', () => {
+    const venda: ContaClassificada = { tipo: 'receber', origem: 'venda', planoContasId: 'vendas' };
+    for (const tipoForma of ['vale_alimentacao', 'vale_refeicao'])
+      expect(classificacaoDescontoParcela({ desconto: '6.00', tipoForma }, venda)).toEqual({
+        parte: 'taxa',
+        valor: '-6.00',
+        plano: { chaveSistema: 'taxas_cartao' },
+      });
+    // O vale-compra não é de emissor: o desconto da parcela é um desconto concedido.
+    expect(classificacaoDescontoParcela({ desconto: '1.00', tipoForma: 'vale' }, venda)?.parte).toBe(
+      'desconto',
+    );
+  });
+
   it('o recebimento de crediário com cartão também é taxa; a parcela sem cartão e a manual, desconto', () => {
     const crediario: ContaClassificada = {
       tipo: 'receber',

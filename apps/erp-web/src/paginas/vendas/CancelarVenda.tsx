@@ -12,7 +12,19 @@ import {
   type ValeEmitidoErp,
   type VendaDetalhe,
 } from '@genesis/shared';
-import { Alert, Button, Checkbox, Group, Modal, Radio, Skeleton, Stack, Text, Textarea } from '@mantine/core';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Group,
+  Modal,
+  Radio,
+  Select,
+  Skeleton,
+  Stack,
+  Text,
+  Textarea,
+} from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconAlertTriangle, IconBan, IconInfoCircle, IconPrinter } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,7 +41,8 @@ import { reais } from './comum';
  * Modal "Cancelar venda" (ERP 15.4.3; Fase 3, F3-B11; D112, D113): lê a prévia da API (`GET /vendas/:id/cancelamento`)
  * e mostra o bloqueio (sessão ainda aberta: "cancele no caixa"; o caixa já cancelou e não sincronizou; venda com troca
  * ou com documento fiscal) ou o formulário: o motivo (15 a 255, como no caixa), a forma de devolução ao cliente na
- * venda de caixa fechado (só registrada até a Fase 4) e os avisos do caixa de origem — offline ou com eventos pendentes
+ * venda de caixa fechado (lançada no financeiro integrado, F4-B17: no dinheiro do cofre, a conta corrente de onde ele
+ * sai, por padrão a de destino da sangria da loja) e os avisos do caixa de origem — offline ou com eventos pendentes
  * pede o "estou ciente"; abaixo da versão que lê a projeção, só informa. Com pagamento em vale (F3-B42; D215), "R$ X
  * voltam ao vale" e a forma só para o resto ("Devolver R$ Y ao cliente"): a venda paga só com vale não pede forma.
  *
@@ -57,6 +70,7 @@ export function ModalCancelarVenda({
   const [forma, setForma] = useState<FormaDevolucaoCancelamento | null>(null);
   const [ciente, setCiente] = useState(false);
   const [clienteValeId, setClienteValeId] = useState<string | null>(null);
+  const [contaDevolucaoId, setContaDevolucaoId] = useState<string | null>(null);
   const [emitido, setEmitido] = useState<ValeEmitidoErp | null>(null);
   const previa = useQuery({
     queryKey: ['venda-cancelamento', venda.id],
@@ -70,6 +84,7 @@ export function ModalCancelarVenda({
     setForma(null);
     setCiente(false);
     setClienteValeId(null);
+    setContaDevolucaoId(null);
     setEmitido(null);
     cancelar.reset();
     aoFechar();
@@ -81,6 +96,8 @@ export function ModalCancelarVenda({
         formaDevolucao: p?.exigeFormaDevolucao ? forma : null,
         confirmarAvisos: ciente,
         clienteValeId: pedeCliente ? clienteValeId : null,
+        // Nula = a conta padrão da loja (a API confere a escolhida).
+        contaCorrenteDevolucaoId: pedeConta ? contaDevolucaoId : null,
       } satisfies CancelarVendaEntrada),
     onSuccess: ({ valeEmitido, ...detalhe }) => {
       // O vale emitido (com os 4 dígitos) fica só no estado do modal, fora do cache da venda.
@@ -106,6 +123,8 @@ export function ModalCancelarVenda({
   });
   const p = previa.data;
   const pedeCliente = forma === 'vale' && !!p?.vale?.exigeCliente && !p.vale.clienteId;
+  // F4-B17: a conta do dinheiro do cofre, só com o financeiro integrado (a prévia traz as contas).
+  const pedeConta = forma === 'dinheiro_cofre' && (p?.contasDevolucao.length ?? 0) > 0;
   const tamanho = motivo.trim().length;
   const motivoValido = tamanho >= MOTIVO_CANCELAMENTO_VENDA_MIN && tamanho <= MOTIVO_CANCELAMENTO_VENDA_MAX;
   const exigeCiencia = p?.avisos.some((a) => a.exigeConfirmacao) ?? false;
@@ -197,7 +216,13 @@ export function ModalCancelarVenda({
           {p.exigeFormaDevolucao && (
             <Radio.Group
               label="Como a devolução ao cliente foi feita"
-              description={`Devolver ${reais(p.valorADevolver)} ao cliente: o caixa já foi fechado, então a devolução é feita fora dele. Até o financeiro (Fase 4) a forma só fica registrada no histórico da venda.`}
+              description={
+                `Devolver ${reais(p.valorADevolver)} ao cliente: o caixa já foi fechado, então a devolução é feita ` +
+                'fora dele. Com o financeiro integrado, a devolução entra em "Devoluções de vendas": o dinheiro sai ' +
+                'da conta escolhida (por padrão, o cofre da loja) e o PIX da conta do PIX; o estorno no cartão ' +
+                'cancela o que a adquirente ainda ia pagar (o que ela já pagou vira uma conta a pagar a ela); o vale ' +
+                'não lança, ele carrega o valor.'
+              }
               required
               value={forma}
               onChange={(v) => setForma(v as FormaDevolucaoCancelamento)}
@@ -221,6 +246,19 @@ export function ModalCancelarVenda({
                 })}
               </Stack>
             </Radio.Group>
+          )}
+          {pedeConta && (
+            <Select
+              label="Conta de onde sai o dinheiro"
+              description="O dinheiro devolvido sai desta conta corrente no financeiro."
+              placeholder="A padrão da loja (destino da sangria, senão a Caixa – loja)"
+              data={p.contasDevolucao.map((c) => ({ value: c.id, label: c.descricao }))}
+              value={contaDevolucaoId ?? p.contaDevolucaoPadraoId}
+              onChange={(id) => setContaDevolucaoId(id)}
+              searchable
+              allowDeselect={false}
+              error={erroCampos?.contaCorrenteDevolucaoId?.[0]}
+            />
           )}
           {forma === 'vale' && p.vale && (
             <Alert color="blue" icon={<IconInfoCircle size={16} />} p="xs" data-testid="vale-a-emitir">

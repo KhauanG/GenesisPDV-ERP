@@ -380,6 +380,18 @@ export interface PagamentoVendaDetalhe {
   vencimentos: ParcelaVendaDetalhe[];
 }
 
+/** Uma conta do financeiro gerada para a venda (F4-B15b), com o link para o detalhe dela no ERP. */
+export interface ContaDaVendaDetalhe {
+  id: string;
+  codigo: number;
+  /** `receber` (a do pagamento e a da gorjeta a repassar) ou `pagar` (a despesa da baixa interna). */
+  tipo: 'receber' | 'pagar';
+  descricao: string;
+  valorTotal: string;
+  /** O pagamento da venda que a conta cobre (`null` na da baixa interna, que junta os pagamentos). */
+  pagamentoVendaId: string | null;
+}
+
 export interface VendaDetalhe {
   id: string;
   numero: number;
@@ -431,7 +443,8 @@ export interface VendaDetalhe {
   cancelamentoOrigem: string | null;
   /**
    * Como a devolução ao cliente foi feita no cancelamento pelo ERP da venda de caixa fechado (D113; F3-B11), lida da
-   * auditoria do cancelamento: só registrada até a Fase 4. `null` sem cancelamento pelo ERP ou sem devolução.
+   * auditoria do cancelamento; com o financeiro integrado, lançada pelo estorno da venda (F4-B17). `null` sem
+   * cancelamento pelo ERP ou sem devolução.
    */
   formaDevolucaoCancelamento: FormaDevolucaoCancelamento | null;
   itens: ItemVendaDetalhe[];
@@ -446,6 +459,14 @@ export interface VendaDetalhe {
    * dobro) e o `BAIXA_INTERNA_MISTURADA` (crítico, F3-B51; D233), abertos primeiro.
    */
   alertas: AlertaVendasErp[];
+  /**
+   * As contas que a integração do financeiro gerou para a venda (F4-B15b): as de origem `venda` (a do pagamento e a da
+   * gorjeta) e a da baixa interna, mais a conta de outra venda religada a um pagamento desta (o pagamento transferido).
+   * Vazio com a integração desligada ou o financeiro pendente (o alerta `FINANCEIRO_PENDENTE` diz por quê). Só as que
+   * a sessão pode ver: as a receber com `contas_receber.ver`, as a pagar com `contas_pagar.ver`, e a da baixa interna
+   * (o valor dela é o custo da venda) também com `vendas.ver_lucro`.
+   */
+  contas: ContaDaVendaDetalhe[];
   /** `null` sem `vendas.ver_lucro` (ERP 15.4.2, aba Financeiro: custo, lucro R$ e margem %). */
   lucro: { custo: string; lucro: string; margemPct: string | null } | null;
   /**
@@ -732,6 +753,8 @@ export const RECUSAS_FINALIZAR_VENDA = [
   'frete_obrigatorio',
   'forma_exige_cliente',
   'sem_estoque',
+  /** F4-B15b: o financeiro da venda não fecha (a forma sem conta corrente ou sem plano…); `detalhes.pendencias`. */
+  'financeiro_pendente',
 ] as const;
 export type RecusaFinalizarVenda = (typeof RECUSAS_FINALIZAR_VENDA)[number];
 
@@ -749,8 +772,8 @@ export interface FaltaEstoqueFinalizar {
 
 /**
  * Aviso do Finalizar (não impede, D246): `limite_credito` — o valor a prazo da venda passa do limite de crédito do
- * cliente, ou o cliente está bloqueado para o crédito. Até a Fase 4 só avisa: ainda não há contas a receber para somar
- * o que o cliente já deve.
+ * cliente, ou o cliente está bloqueado para o crédito. Até o F4-B24 (D304) só avisa, sem somar o que o cliente já deve
+ * (as contas a receber da venda nascem desde o F4-B15b, com a integração do financeiro ligada).
  */
 export interface AvisoFinalizarVenda {
   codigo: 'limite_credito';
@@ -971,8 +994,11 @@ export const EXPORTACAO_VENDAS = 'listagem-vendas';
 /**
  * Forma de devolução ao cliente no cancelamento pelo ERP da venda de **caixa já fechado** (D113 = F3-Q43 (A)): o
  * dinheiro sai do cofre (a gaveta da sessão já foi fechada), o estorno no cartão ou no PIX é feito na maquininha ou no
- * banco, ou o cliente leva um vale. Até a Fase 4 só fica **registrada** (na auditoria do cancelamento): nenhuma conta
- * corrente nem movimento de caixa é lançado.
+ * banco, ou o cliente leva um vale. Fica registrada na auditoria do cancelamento e, com `financeiro.integracao_ligada`
+ * (F4-B17; README da API › decisão 325), é lançada no plano "Devoluções de vendas": o dinheiro sai da conta de destino
+ * da sangria da loja (o cofre), o PIX da conta da forma PIX da venda, o estorno no cartão cancela as parcelas que a
+ * adquirente ainda não pagou e a já paga vira uma conta a pagar à adquirente; o vale não lança (ele carrega o valor).
+ * Nenhum movimento de caixa é lançado (a sessão já fechou).
  */
 export const FORMAS_DEVOLUCAO_CANCELAMENTO = [
   'dinheiro_cofre',
@@ -1036,6 +1062,15 @@ export const cancelarVendaSchema = z.object({
     (v) => (v === '' ? null : v),
     z.uuid('Cliente inválido').nullable().default(null),
   ),
+  /**
+   * A conta corrente de onde sai o dinheiro devolvido (`dinheiro_cofre`, F4-B17, com `financeiro.integracao_ligada`):
+   * uma das `contasDevolucao` da prévia (ativa, visível, da loja da venda ou da empresa, D311). Nula = a padrão (a de
+   * destino da sangria da loja, senão a "Caixa – loja"). Ignorada nas outras formas.
+   */
+  contaCorrenteDevolucaoId: z.preprocess(
+    (v) => (v === '' ? null : v),
+    z.uuid('Conta corrente inválida').nullable().default(null),
+  ),
 });
 export type CancelarVenda = z.infer<typeof cancelarVendaSchema>;
 export type CancelarVendaEntrada = z.input<typeof cancelarVendaSchema>;
@@ -1067,6 +1102,12 @@ export interface AvisoCancelamentoVenda {
   codigo: 'terminal_offline' | 'eventos_pendentes' | 'versao_sem_status';
   mensagem: string;
   exigeConfirmacao: boolean;
+}
+
+/** Uma conta corrente de onde o dinheiro devolvido pelo escritório pode sair (F4-B17; D311). */
+export interface ContaDevolucaoOpcao {
+  id: string;
+  descricao: string;
 }
 
 /** `GET /vendas/:id/cancelamento` (`vendas.cancelar`): o que o modal mostra antes de cancelar. */
@@ -1118,6 +1159,14 @@ export interface PreviaCancelamentoVenda {
     clienteId: string | null;
     clienteNome: string | null;
   } | null;
+  /**
+   * F4-B17, com `financeiro.integracao_ligada`: as contas correntes de onde o dinheiro devolvido (`dinheiro_cofre`)
+   * pode sair (ativas, visíveis ao usuário, da loja da venda ou da empresa, D311). Vazia com a chave desligada (o
+   * dinheiro só fica registrado, sem conta corrente).
+   */
+  contasDevolucao: ContaDevolucaoOpcao[];
+  /** A conta padrão (a de destino da sangria da loja, senão a "Caixa – loja"), quando está em `contasDevolucao`. */
+  contaDevolucaoPadraoId: string | null;
 }
 
 /**
@@ -1404,6 +1453,24 @@ export interface SessaoCaixaDetalhe extends SessaoCaixaResumo {
   motivoSemConferencia: string | null;
   /** Avisos que não impedem a conferência (eventos do turno em erro ou retidos, cálculo da nuvem diferente). */
   avisosConferencia: AvisoConferenciaCaixa[];
+  /**
+   * A quebra/sobra do dinheiro no financeiro (Fase 4, F4-B18; F4-Q4 = D297): as contas do fechamento que valem agora
+   * (a da conferência atual ou, antes dela, a automática do que o operador contou); as estornadas pelo refazer ficam
+   * fora. Vazio sem diferença no dinheiro ou com a integração do financeiro desligada.
+   */
+  quebraSobra: QuebraSobraDetalhe[];
+}
+
+/** Uma conta de quebra ou sobra de caixa (origem `fechamento_caixa`), com o link para o detalhe dela no ERP. */
+export interface QuebraSobraDetalhe {
+  id: string;
+  codigo: number;
+  /** `pagar` = quebra (faltou dinheiro); `receber` = sobra. */
+  tipo: 'receber' | 'pagar';
+  descricao: string;
+  valorTotal: string;
+  /** Lançada pelo que o operador contou no fechamento (`financeiro.lanca_quebra_automatica`), antes da conferência. */
+  automatica: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

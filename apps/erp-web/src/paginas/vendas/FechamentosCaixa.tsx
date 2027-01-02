@@ -51,6 +51,7 @@ import {
   useOpcoesLojas,
   useOpcoesOperadores,
 } from './comum';
+import { ROTA_CONTAS } from '../financeiro/contas-comum';
 import { ROTA_VENDAS } from './Vendas';
 
 export const ROTA_FECHAMENTOS = '/financeiro/fechamentos-caixa';
@@ -75,8 +76,9 @@ export function BadgeSituacaoSessao({ situacao }: { situacao: string }) {
  * Fechamento de caixa / troca de turno (ERP 14.9; Fase 1C, bloco C12): as sessões dos PDVs pelo dia operacional (D7,
  * padrão hoje), com o calculado, o informado, a diferença e o conferido pelo gerente. Com o fechamento cego do dono
  * (O3), o gerente vê aqui o esperado que o operador não viu no caixa. As situações Conferida/Divergente vêm da
- * conferência (Fase 3, F3-B9; D114) e "Somente com diferença" olha o conferido quando há conferência; a quebra/sobra
- * no financeiro chega com a Fase 4.
+ * conferência (Fase 3, F3-B9; D114) e "Somente com diferença" olha o conferido quando há conferência. Com a
+ * integração do financeiro ligada, a diferença do dinheiro conferido vira a quebra/sobra na "Caixa – loja" (Fase 4,
+ * F4-B18), com o link no bloco Conferência.
  */
 export function ListaFechamentosCaixa() {
   const lojas = useOpcoesLojas();
@@ -603,6 +605,27 @@ function BlocoConferencia({ s }: { s: SessaoCaixaDetalhe }) {
           {c.conferidoPorNome ?? '—'}: {ROTULOS_SITUACAO_SESSAO[c.situacao] ?? c.situacao}, conferido{' '}
           {reais(c.totalConferido)} (diferença <Diferenca valor={c.diferenca} />)
         </Text>
+      )}
+      {s.quebraSobra.length > 0 && (
+        // F4-B18 (D297): a quebra/sobra do dinheiro no financeiro, quitada na "Caixa – loja"; refazer a conferência
+        // estorna a anterior e lança a nova (a estornada fica no detalhe da conta, não aqui).
+        <Stack gap={2} data-testid="quebra-sobra">
+          {s.quebraSobra.map((q) => (
+            <Text key={q.id} size="sm">
+              {q.tipo === 'pagar' ? 'Quebra de caixa' : 'Sobra de caixa'} no financeiro:{' '}
+              <Anchor component={Link} to={`${ROTA_CONTAS[q.tipo]}/${q.id}`} size="sm">
+                {q.tipo === 'pagar' ? 'A pagar' : 'A receber'} nº {q.codigo}
+              </Anchor>{' '}
+              · {reais(q.valorTotal)}
+              {q.automatica && (
+                <Text span size="xs" c="dimmed">
+                  {' '}
+                  (pelo contado no fechamento; a conferência substitui)
+                </Text>
+              )}
+            </Text>
+          ))}
+        </Stack>
       )}
       {/* O `calculo_divergente` já sai no bloco "Cálculo do dinheiro", logo acima. */}
       {s.avisosConferencia

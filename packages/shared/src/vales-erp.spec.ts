@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALERTA_FINANCEIRO_PENDENTE,
+  ALERTAS_DA_VENDA,
   ALERTAS_CIENTE_VENDAS,
   ALERTAS_PAINEL_VENDAS,
   cancelarValeSchema,
@@ -55,6 +57,10 @@ describe('contratos do vale no ERP (F3-B50)', () => {
   it('o painel de Vendas tem só críticos, todos com nome; o desconhecido (aviso) fica fora do painel', () => {
     for (const t of ALERTAS_CIENTE_VENDAS) expect(NOMES_ALERTA_VENDAS[t], t).toBeTruthy();
     expect(ALERTAS_PAINEL_VENDAS).not.toContain(ALERTA_VALE_DESCONHECIDO);
-    for (const t of ALERTAS_PAINEL_VENDAS) expect(ALERTAS_CIENTE_VENDAS).toContain(t);
+    // Todo alerta do painel aparece no detalhe da venda; o `FINANCEIRO_PENDENTE` (F4-B15b) não tem "Ciente": fecha
+    // sozinho quando o financeiro da venda é gerado.
+    for (const t of ALERTAS_PAINEL_VENDAS) expect(ALERTAS_DA_VENDA).toContain(t);
+    for (const t of ALERTAS_DA_VENDA) expect(NOMES_ALERTA_VENDAS[t], t).toBeTruthy();
+    expect(ALERTAS_CIENTE_VENDAS).not.toContain(ALERTA_FINANCEIRO_PENDENTE);
   });
 });

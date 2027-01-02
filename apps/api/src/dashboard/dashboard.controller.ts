@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, Query } from '@nestjs/common';
 import {
   ALERTA_EVENTO_COM_ERRO,
+  ALERTA_FINANCEIRO_PENDENTE,
   ALERTAS_PAINEL_VENDAS,
   ALERTA_EVENTO_DESCARTADO,
   ALERTA_EVENTO_DIVERGENTE,
@@ -67,8 +68,11 @@ const TIPOS_ALERTA_PAINEL = [
 /**
  * Os críticos de Vendas no painel (F3-B50; D231): o vale com saldo negativo, o vale cancelado ou vencido usado, a
  * venda já trocada cancelada inteira no caixa, desde o F3-B51 (D233) a baixa interna misturada com outra forma e, desde
- * o F3-B60, o orçamento convertido em duas vendas (o link à segunda venda), para quem tem `vendas.ver`, com o link ao
- * vale ou à venda (o "Ciente" fica lá). A chave do cache separa quem vê estes dos que veem os dos terminais.
+ * o F3-B60, o orçamento convertido em duas vendas (o link à segunda venda) e, desde o F4-B15b, o financeiro pendente
+ * (o da venda; desde o F4-B16 também o da sessão de caixa e o dos movimentos da gaveta), para quem tem `vendas.ver`,
+ * com o link ao vale, à venda ou, com `fechamentos_caixa.ver`, à conferência da sessão (o "Ciente" fica lá). Só
+ * aqui: quem vê só os terminais não recebe o financeiro pendente (D231). A chave do cache separa quem vê estes dos que
+ * veem os dos terminais.
  */
 const TIPOS_ALERTA_PAINEL_VENDAS: readonly string[] = ALERTAS_PAINEL_VENDAS;
 const TIPOS_ALERTA_PAINEL_TERMINAIS: readonly string[] = TIPOS_ALERTA_PAINEL;
@@ -238,6 +242,11 @@ export class DashboardController {
       ...(verVendas ? TIPOS_ALERTA_PAINEL_VENDAS : []),
     ];
     const verAlertas = tiposPainel.length > 0;
+    // O link à conferência da sessão (o financeiro pendente do caixa, F4-B16) só para quem a abre: a rota pede
+    // `fechamentos_caixa.ver`; sem ela, o alerta aparece sem o link.
+    const sessaoDoAlerta = verSessoes
+      ? sql`case when a.entidade = 'sessoes_caixa' and a.tipo = ${ALERTA_FINANCEIRO_PENDENTE} then a.registro_id end`
+      : sql`null`;
     const ondeAlertas = sql.join(
       [
         sql`a.severidade = 'critico'`,
@@ -374,12 +383,14 @@ export class DashboardController {
               terminal_id: string | null;
               vale_id: string | null;
               venda_id: string | null;
+              sessao_id: string | null;
               criado_em: Date | string;
             }>(sql`
               select a.id, a.tipo, a.titulo, a.mensagem, l.nome as loja_nome, a.criado_em,
                      case when a.entidade = 'vales' then a.registro_id end as vale_id,
                      case when a.entidade = 'vendas' and a.tipo = any(${`{${TIPOS_ALERTA_PAINEL_VENDAS.join(',')}}`}::text[])
                           then a.registro_id end as venda_id,
+                     ${sessaoDoAlerta} as sessao_id,
                      case when a.tipo = any(${`{${TIPOS_ALERTA_PAINEL_TERMINAIS.join(',')}}`}::text[])
                           then ${terminalDoAlerta({ entidade: sql`a.entidade`, registroId: sql`a.registro_id`, dados: sql`a.dados` })}
                      end as terminal_id
@@ -568,6 +579,7 @@ export class DashboardController {
                   terminalId: a.terminal_id,
                   valeId: a.vale_id,
                   vendaId: a.venda_id,
+                  sessaoId: a.sessao_id,
                   criadoEm: new Date(a.criado_em).toISOString(),
                 })),
               }

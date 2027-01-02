@@ -15,6 +15,7 @@
  */
 import {
   ALERTAS_CIENTE_VENDAS,
+  ALERTAS_DA_VENDA,
   ALERTAS_TROCA,
   ALERTAS_VALE,
   CAIXA_ERP,
@@ -359,9 +360,12 @@ export const alertasDoValeSql = (valeId: string) =>
   sql`(a.entidade = 'vales' and a.registro_id = ${valeId} and ${tiposAlertaSql(ALERTAS_VALE)})
       or (a.tipo = 'VALE_DESCONHECIDO' and a.dados ->> 'vale_id' = ${valeId})`;
 
-/** Os alertas da venda com o "Ciente": o da venda trocada cancelada, os de troca no acerto e o vale desconhecido. */
+/**
+ * Os alertas do detalhe da venda: os do "Ciente" (o da venda trocada cancelada, os de troca no acerto e o vale
+ * desconhecido) e o financeiro pendente (F4-B15b, sem "Ciente").
+ */
 export const alertasDaVendaSql = (vendaId: string) =>
-  sql`a.entidade = 'vendas' and a.registro_id = ${vendaId} and ${tiposAlertaSql(ALERTAS_CIENTE_VENDAS)}`;
+  sql`a.entidade = 'vendas' and a.registro_id = ${vendaId} and ${tiposAlertaSql(ALERTAS_DA_VENDA)}`;
 
 /**
  * O "Ciente" de um alerta de vale, de troca ou da venda trocada cancelada (D231; `vendas.cancelar`): trava o alerta,

@@ -3,6 +3,8 @@ import {
   CODIGO_TERMINAIS_DESATUALIZADOS,
   criarFormaPagamentoSchema,
   INTEGRACOES_FORMA,
+  MARCAS_FORMA_USADA,
+  MENSAGEM_MARCA_FORMA_USADA,
   MENSAGEM_TIPO_FORMA_USADA,
   ROTULOS_INTEGRACAO_FORMA,
   ROTULOS_TIPO_FORMA,
@@ -343,6 +345,8 @@ export function FormularioFormaPagamento() {
       label: `${m.codigo} - ${m.descricao}${m.ativo ? '' : ' (não vale mais na NFC-e)'}`,
     }));
   const comTroco = podeDarTroco(v);
+  /** F4-B15b (F4-Q5 = D298): as marcas do financeiro (`MARCAS_FORMA_USADA`) da forma já usada em venda não mudam. */
+  const marcaTravada = !c.novo && f?.usadaEmVenda === true;
   const travaVersao = caixasDesatualizados(c.erro);
   /** Tipo ou integração que não dá troco desliga a flag (O23). */
   const semTrocoSe = (campo: 'tipoForma' | 'integracao', valor: string) => {
@@ -500,7 +504,15 @@ export function FormularioFormaPagamento() {
                   <Checkbox
                     key={campo}
                     label={rotulo}
-                    disabled={campo === 'permiteTroco' && !comTroco && !v.permiteTroco}
+                    disabled={
+                      (campo === 'permiteTroco' && !comTroco && !v.permiteTroco) ||
+                      (marcaTravada && (MARCAS_FORMA_USADA as readonly string[]).includes(campo))
+                    }
+                    description={
+                      marcaTravada && (MARCAS_FORMA_USADA as readonly string[]).includes(campo)
+                        ? MENSAGEM_MARCA_FORMA_USADA
+                        : undefined
+                    }
                     {...form.getInputProps(campo, { type: 'checkbox' })}
                   />
                 ))}
@@ -595,6 +607,9 @@ export function FormularioFormaPagamento() {
                 <Switch
                   mt={30}
                   label="Lança quitada (Não = conta a receber em aberto)"
+                  // F4-B15b (F4-Q5 = D298): as marcas do financeiro da forma usada não mudam (a API recusaria com 422).
+                  disabled={marcaTravada}
+                  description={marcaTravada ? MENSAGEM_MARCA_FORMA_USADA : undefined}
                   {...form.getInputProps('lancaQuitada', { type: 'checkbox' })}
                 />
               </Grid.Col>

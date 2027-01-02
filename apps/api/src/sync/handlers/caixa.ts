@@ -1,8 +1,12 @@
 /**
  * Handlers dos eventos de caixa (SYNC 9.3–9.6, 10.1; bloco C5 da 1C): abertura, reforço, sangria, cancelamento de
  * movimento e fechamento/troca de turno. Só gravam o que veio do caixa (`sessoes_caixa`, `movimentos_caixa`,
- * `fechamentos_caixa` e as formas); a parte financeira (transferência da sangria, consolidação por sessão, quebra e
- * sobra, SYNC 10.1 e 10.3 passos 2 a 4) é da Fase 4.
+ * `fechamentos_caixa` e as formas) e, com `financeiro.integracao_ligada` (F4-B16; SYNC 10.1, 10.3), o financeiro: a
+ * transferência da abertura, da sangria (e da sangria de fechamento) e do reforço com a conta de destino da sangria da
+ * loja, o estorno dela no cancelamento do movimento e a consolidação da sessão no fechamento (`aplicar-caixa.ts`), cada
+ * um no savepoint dele (a recusa abre o `FINANCEIRO_PENDENTE` da sessão, e o evento fica aplicado). O evento que já
+ * existia (`ja_existia`) não lança nada de novo. A quebra e a sobra são da conferência do gerente; com
+ * `financeiro.lanca_quebra_automatica`, a do dinheiro contado já lança no `caixa.fechado` (F4-B18, `aplicarQuebraSobra`).
  *
  * Regras da 1C que corrigem a especificação (decisões técnicas, README da API):
  * - T11: a abertura depende da outra sessão aberta do mesmo terminal na nuvem (além da `sessao_anterior_id`). Se o
@@ -45,6 +49,14 @@ import {
   sessoesCaixa,
   terminais,
 } from '../../database/empresa/schema/index.js';
+import {
+  aplicarFinanceiroDaSessao,
+  aplicarFinanceiroDoMovimento,
+  resumoFinanceiroDaSessao,
+  resumoFinanceiroDoMovimento,
+  type OpcoesFinanceiroCaixa,
+} from '../../financeiro/integracao/aplicar-caixa.js';
+import { aplicarQuebraSobra, resumoQuebraSobra } from '../../financeiro/integracao/aplicar-quebra-sobra.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import type { TerminalDoEvento } from '../aplicacao.js';
 import { ErroRegraEvento } from '../erros.js';
@@ -75,6 +87,34 @@ const dependenciaSessao = (id: string): DependenciaEvento => ({
 const reais = (v: string) => `R$ ${v.replace('.', ',')}`;
 
 type LinhaSessao = typeof sessoesCaixa.$inferSelect;
+
+/** A origem das linhas do financeiro do caixa: o operador do evento, no terminal e na loja dele. */
+const origemFinanceira = (
+  ctx: ContextoHandler,
+  usuarioId: string | null | undefined,
+): OpcoesFinanceiroCaixa => ({
+  origem: {
+    origem: 'pdv',
+    usuarioId: usuarioId ?? ctx.evento.usuario_id ?? null,
+    terminalId: ctx.terminal.terminalId,
+    lojaId: ctx.terminal.lojaId,
+  },
+});
+
+/** O financeiro de cada movimento da gaveta gravado agora (F4-B16), para o resultado do evento. */
+async function financeiroDosMovimentos(
+  ctx: ContextoHandler,
+  movimentos: readonly MovimentoCaixa[],
+): Promise<Record<string, unknown>[]> {
+  const resumos: Record<string, unknown>[] = [];
+  for (const m of movimentos) {
+    const r = resumoFinanceiroDoMovimento(
+      await aplicarFinanceiroDoMovimento(ctx.tx, m.id, origemFinanceira(ctx, m.operador_id)),
+    );
+    if (r) resumos.push({ movimento_caixa_id: m.id, ...r });
+  }
+  return resumos;
+}
 
 /** Linha de `movimentos_caixa` como o handler grava (os padrões da coluna aplicados, MD 3.12.2). */
 export function valoresMovimento(m: MovimentoCaixa) {
@@ -299,6 +339,14 @@ async function aplicarAbertura(ctx: ContextoHandler, p: PayloadCaixaAberto) {
         ),
       );
   }
+  // F4-B16: o fundo que veio do cofre (a abertura menos o que o turno anterior deixou na gaveta) e, na sessão que já
+  // nasce fechada pela nuvem (T16), a consolidação dela (as vendas que chegarem depois geram a complementar).
+  const movimentosFinanceiro = await financeiroDosMovimentos(ctx, p.movimentos_caixa);
+  const sessaoFinanceiro = forcado
+    ? resumoFinanceiroDaSessao(
+        await aplicarFinanceiroDaSessao(tx, s.id, origemFinanceira(ctx, s.operador_id)),
+      )
+    : undefined;
   await registrarAuditoriaPdv(ctx, {
     entidade: 'sessoes_caixa',
     registroId: s.id,
@@ -319,7 +367,27 @@ async function aplicarAbertura(ctx: ContextoHandler, p: PayloadCaixaAberto) {
       contagem_cedulas: p.contagem_cedulas ?? null,
     },
   });
-  return { sessao_caixa_id: s.id, ...(forcado ? { fechamento_forcado: forcado } : {}) };
+  return {
+    sessao_caixa_id: s.id,
+    ...(forcado ? { fechamento_forcado: forcado } : {}),
+    ...financeiroDoResultado(movimentosFinanceiro, sessaoFinanceiro),
+  };
+}
+
+/** A chave `financeiro` do resultado do evento de caixa (ausente quando nada foi lançado nem ficou pendente). */
+function financeiroDoResultado(
+  movimentos: Record<string, unknown>[],
+  sessao?: Record<string, unknown>,
+  quebraSobra?: Record<string, unknown>,
+): { financeiro?: Record<string, unknown> } {
+  if (!movimentos.length && !sessao && !quebraSobra) return {};
+  return {
+    financeiro: {
+      ...(movimentos.length ? { movimentos } : {}),
+      ...(sessao ? { sessao } : {}),
+      ...(quebraSobra ? { quebra_sobra: quebraSobra } : {}),
+    },
+  };
 }
 
 async function aplicarMovimento(ctx: ContextoHandler, p: PayloadCaixaReforco | PayloadCaixaSangria) {
@@ -347,6 +415,8 @@ async function aplicarMovimento(ctx: ContextoHandler, p: PayloadCaixaReforco | P
       })
       .onConflictDoNothing();
   }
+  // F4-B16: a transferência "Caixa – loja" ↔ conta de destino da sangria da loja.
+  const movimentosFinanceiro = await financeiroDosMovimentos(ctx, [m]);
   const nome = m.tipo === 'sangria' ? 'Sangria' : 'Reforço';
   await registrarAuditoriaPdv(ctx, {
     entidade: 'movimentos_caixa',
@@ -370,6 +440,7 @@ async function aplicarMovimento(ctx: ContextoHandler, p: PayloadCaixaReforco | P
     movimento_caixa_id: m.id,
     ...(sessao.status === 'fechada' ? { sessao_fechada: true } : {}),
     ...(acimaDoEstimado ? { alerta: ALERTA_SANGRIA_ACIMA_DO_ESTIMADO } : {}),
+    ...financeiroDoResultado(movimentosFinanceiro),
   };
 }
 
@@ -408,6 +479,10 @@ async function aplicarCancelamentoMovimento(ctx: ContextoHandler, p: PayloadCaix
     return { movimento_caixa_id: c.id, ja_existia: true };
   }
   await tx.update(movimentosCaixa).set(valores).where(eq(movimentosCaixa.id, c.id));
+  // F4-B16: a transferência do movimento, se foi lançada, é estornada (dois movimentos inversos).
+  const financeiro = resumoFinanceiroDoMovimento(
+    await aplicarFinanceiroDoMovimento(tx, c.id, origemFinanceira(ctx, c.cancelado_por_id)),
+  );
   const nome = mov.tipo === 'sangria' ? 'Sangria' : 'Reforço';
   await registrarAuditoriaPdv(ctx, {
     entidade: 'movimentos_caixa',
@@ -421,7 +496,10 @@ async function aplicarCancelamentoMovimento(ctx: ContextoHandler, p: PayloadCaix
     antes: { cancelado: false },
     depois: { cancelado: true, motivo_cancelamento: c.motivo_cancelamento },
   });
-  return { movimento_caixa_id: c.id };
+  return {
+    movimento_caixa_id: c.id,
+    ...financeiroDoResultado(financeiro ? [{ movimento_caixa_id: c.id, ...financeiro }] : []),
+  };
 }
 
 /** Linha de `fechamentos_caixa_formas` como o handler grava (os padrões da coluna aplicados, MD 3.12.3). */
@@ -586,6 +664,17 @@ async function aplicarFechamento(ctx: ContextoHandler, p: PayloadCaixaFechado) {
     .update(terminais)
     .set({ sessaoCaixaId: null })
     .where(and(eq(terminais.id, terminal.terminalId), eq(terminais.sessaoCaixaId, sessao.id)));
+  // F4-B16: a sangria de fechamento vai à conta de destino, e a sessão consolida as vendas quitadas por forma (a
+  // venda que chegar depois gera a complementar; a sessão já fechada pela nuvem e consolidada só completa o que falta).
+  const movimentosFinanceiro = await financeiroDosMovimentos(ctx, p.movimentos_caixa);
+  const sessaoFinanceiro = resumoFinanceiroDaSessao(
+    await aplicarFinanceiroDaSessao(tx, sessao.id, origemFinanceira(ctx, f.usuario_anterior_id)),
+  );
+  // F4-B18: com `financeiro.lanca_quebra_automatica`, a diferença do dinheiro que o operador contou já lança (a
+  // conferência do gerente substitui depois); o fechamento reenviado (`ja_existia`) não chega aqui.
+  const quebraFinanceiro = resumoQuebraSobra(
+    await aplicarQuebraSobra(tx, f.id, { canal: 'pdv', ...origemFinanceira(ctx, f.usuario_anterior_id) }),
+  );
   const caixa = String(terminal.numeroCaixa).padStart(2, '0');
   const citada = f.resumo.ultima_sequencia_evento;
   const pendentes = await eventosPendentesDoTurno(
@@ -645,6 +734,7 @@ async function aplicarFechamento(ctx: ContextoHandler, p: PayloadCaixaFechado) {
     fechamento_caixa_id: f.id,
     ...(sessao.fechamentoForcado ? { sessao_fechada_a_forca: true } : {}),
     ...(pendentes.length ? { eventos_pendentes: pendentes.length } : {}),
+    ...financeiroDoResultado(movimentosFinanceiro, sessaoFinanceiro, quebraFinanceiro),
   };
 }
 

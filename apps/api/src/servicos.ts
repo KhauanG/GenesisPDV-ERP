@@ -36,6 +36,7 @@ import { provedorVendasFormaPagamento } from './relatorios/vendas-forma-pagament
 import { provedorVendasGeral } from './relatorios/vendas-geral.js';
 import { TarefasSegundoPlano } from './tarefas/tarefas.js';
 import { FilaDecisao } from './terminais/fila-decisao.js';
+import { ReprocessamentoFinanceiro } from './financeiro/integracao/retroativo-tarefa.js';
 import { CRON_MANUTENCAO_TERMINAIS, ManutencaoTerminais } from './terminais/manutencao.js';
 import { TerminaisErp } from './terminais/terminais.service.js';
 import { HeartbeatSync } from './sync/heartbeat.js';
@@ -100,6 +101,8 @@ export interface Servicos {
   terminais: TerminaisErp;
   /** Fila de decisão do ERP (ERP 12.5; SYNC 11.4): reprocessar, novo número, descartar e o lote por código. */
   filaDecisao: FilaDecisao;
+  /** F4-B19 (decisão 327): o estado da integração do financeiro e a tarefa "Gerar o financeiro do passado". */
+  reprocessamentoFinanceiro: ReprocessamentoFinanceiro;
   manutencaoTerminais: ManutencaoTerminais;
   /** Expiração diária da relevância das pessoas no PDV (MD 3.5.4; C14). */
   expiracaoRelevancia: ExpiracaoRelevancia;
@@ -272,6 +275,7 @@ export function criarServicos(
   );
   fila.agendar(FILAS.manutencaoTerminais, CRON_MANUTENCAO_TERMINAIS);
   const filaDecisao = new FilaDecisao(tenancy, auditoria, tarefas, permissoes);
+  const reprocessamentoFinanceiro = new ReprocessamentoFinanceiro({ tenancy, tarefas, permissoes });
   const expiracaoRelevancia = new ExpiracaoRelevancia(controle, resolvedor, tenancy);
   fila.registrar(
     FILAS.expiracaoRelevancia,
@@ -338,6 +342,7 @@ export function criarServicos(
     ativacao,
     terminais: new TerminaisErp(controle, tenancy, auditoria, ativacao),
     filaDecisao,
+    reprocessamentoFinanceiro,
     manutencaoTerminais,
     expiracaoRelevancia,
     cobrancasRecorrentes,

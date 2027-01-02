@@ -235,6 +235,7 @@ const RASCUNHO: VendaDetalhe = {
   trocas: [],
   orcamento: null,
   alertas: [],
+  contas: [],
   lucro: null,
   versao: 4,
   descontoTotalPct: null,

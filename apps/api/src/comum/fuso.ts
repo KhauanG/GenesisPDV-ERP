@@ -46,3 +46,14 @@ export async function lerHojeNaLoja(db: DbEmpresa, lojaId: string | null): Promi
   const { rows } = await db.execute<{ hoje: string }>(sql`select ${hojeNaLoja(lojaId)}::text as hoje`);
   return rows[0]!.hoje;
 }
+
+/**
+ * O dia (`AAAA-MM-DD`) de um instante no fuso da loja, lido do banco (o fuso é o da loja gravada): o dia do documento
+ * que o retroativo tem de repetir igual (a devolução pelo ERP, F4-B19), nunca o "hoje" de quem reprocessa.
+ */
+export async function lerDiaNaLoja(db: DbEmpresa, instante: Date, lojaId: string | null): Promise<string> {
+  const { rows } = await db.execute<{ dia: string }>(
+    sql`select ${diaNaLoja(sql`${instante.toISOString()}::timestamptz`, lojaId)}::text as dia`,
+  );
+  return rows[0]!.dia;
+}

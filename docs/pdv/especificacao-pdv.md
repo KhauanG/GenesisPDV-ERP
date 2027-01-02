@@ -2321,7 +2321,8 @@ Estornos pendentes (`tef_estorno_pendente`, `pix_devolucao_pendente`), `dinheiro
 geram movimento. O valor `estorno_venda` já consta do `ck_movimentos_caixa_tipo` do modelo.
 
 Estoque: a nuvem gera movimento **"Cancelamento de venda PDV"** (tipo existente no Nuvem3) revertendo a "Venda pelo
-PDV". Comissão: estornada na nuvem.
+PDV". Comissão: estornada na nuvem. Financeiro (Fase 4, F4-B17, com o financeiro integrado): a nuvem segue o `estorno`
+de cada pagamento (sincronizacao.md 10.4); o caixa não muda nada, e o PDV instalado manda o mesmo evento de antes.
 
 Cascos (10.12): o casco cobrado volta com a venda. Os **vazios trazidos** pelo cliente (`vasilhames[].devolvidos`)
 seguem `pdv.cancelamento_devolve_vazios` da loja — **ligado por padrão (decisão do dono, D29)**, a tela de

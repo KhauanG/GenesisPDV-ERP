@@ -221,7 +221,8 @@ export interface LinhaExtratoContaCorrente {
   /** O saldo depois desta linha (o anterior somado às linhas que contam, na ordem do extrato). */
   saldo: string | null;
   /**
-   * A outra conta da transferência (a de destino na saída, a de origem na entrada). A que o usuário não vê (de outra
+   * A outra conta da transferência (a de destino na saída, a de origem na entrada), também a da sangria, do reforço e
+   * da abertura lançados pela integração (F4-B16: o cofre e a "Caixa – loja"; F4-B17). A que o usuário não vê (de outra
    * loja, ou sem loja para quem não tem todas) vem sem o id e com a descrição genérica "outra conta corrente".
    */
   contaParId: string | null;
@@ -229,7 +230,11 @@ export interface LinhaExtratoContaCorrente {
   /** O documento da baixa e do estorno: a conta a pagar ou a receber. */
   contaFinanceiraId: string | null;
   contaFinanceiraTipo: 'pagar' | 'receber' | null;
-  /** O documento da sangria, do reforço e da abertura: a sessão de caixa. */
+  /**
+   * O documento da sangria, do reforço e da abertura: a sessão de caixa; também a da baixa (e do estorno dela) da conta
+   * da sessão (F4-B17: dois turnos do mesmo caixa no mesmo dia têm a mesma descrição, e o link os separa) e da quebra
+   * e da sobra do fechamento (F4-B18, a sessão do fechamento).
+   */
   sessaoCaixaId: string | null;
   usuarioNome: string | null;
 }

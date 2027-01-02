@@ -3045,6 +3045,158 @@ Divergências e lacunas (precedência ADR > MD > SYNC > ERP/PDV) e escolhas téc
        do preço de custo; o "Gerar financeiro" da movimentada começando pelas duplicatas e o da conta toda cancelada; o
        estorno com a conta avisando e refazendo a listagem de Contas a pagar).
 
+### Fase 4 – PR-35 integração automática das vendas e do caixa
+
+148. **A ação logo depois de gravar o documento novo fica na tela que o usuário vê** (Fase 4, F4-B14b; ERP 13.3, 13.7;
+     sem mudança na API). O defeito veio da primeira versão das telas e foi achado pelo Playwright
+     `e2e/fluxo-recebimento.spec.ts` no fim do PR-34: no recebimento **novo**, o "Salvar e movimentar" gravava o rascunho
+     e trocava a rota de `/estoque/recebimentos/novo` para `/:id` **antes** de chamar o Movimentar. As duas rotas são
+     elementos diferentes do `cadastro()` (`rotas.tsx`: o `/:id` vai sob o `ExigeIdValido`), então o formulário desmonta
+     e monta de novo, e a resposta do Movimentar chegava à instância desmontada: a pergunta "Atualizar o preço de custo?"
+     (D49), a recusa por lote, a falta de permissão de preço e qualquer outro erro se perdiam, e o rascunho ficava gravado
+     sem aviso (só o segundo clique movimentava). O "Salvar e enviar" da transferência nova tinha o mesmo padrão (a
+     recusa do saldo insuficiente por item se perdia).
+     - **Agora** a ação é feita na tela do `/novo`, logo depois de gravar, e só então a rota troca para a do rascunho
+       gravado (`replace`: a tentativa seguinte não grava um segundo rascunho, como antes). Deu certo: a notificação de
+       sempre e a tela do documento movimentado ou enviado. Não deu: a pergunta ou a recusa vai no `state` da navegação
+       em objeto simples (`estadoComRecusa`, em `componentes/recusaNaNavegacao.ts`: o histórico copia o `state` por cópia
+       estruturada, e a classe `ErroRequisicao` não passaria), e a tela nova a trata pelo `useRecusaDaNavegacao` com o
+       **mesmo** tratamento do erro da ação feita nela (o erro refeito como `ErroRequisicao`): o modal do preço de custo
+       com o "Sim, atualizar" / "Não" que movimenta de novo, o alerta com a mensagem e os erros por item na grade (o 409
+       da transferência vai para o aviso de "outro usuário"). A recusa (não a pergunta) avisa também "Rascunho Nº N
+       gravado; o recebimento não foi movimentado" (ou "a transferência não foi enviada"), como a venda nova faz.
+     - O caminho foi o segundo do plano (fazer a ação antes de trocar a rota e levar a resposta), e não o de levar o
+       **pedido** da ação para a tela nova refazer: assim **a ação nunca é repetida** por causa da navegação. O efeito
+       repetido do StrictMode, o voltar e avançar do navegador e o recarregar da página só poderiam repetir o que a tela
+       mostra, e nem isso: a recusa é tratada uma vez por navegação (`tratada`), só quando o registro já está no
+       formulário (`pronto`, para os erros por campo não serem apagados pelo `setValues` do carregamento) e, lida, sai
+       do histórico (`navigate` com `state: null`, como a `recusa` do `FormularioVenda`). O gancho também aceita a recusa
+       que chega com a mesma instância montada (se um dia as duas rotas forem o mesmo elemento).
+     - **O ERP inteiro conferido**: só o recebimento e a transferência tinham o padrão (gravar o novo, trocar a rota e
+       seguir com uma ação que pode perguntar ou recusar). A venda nova já levava a recusa do Finalizar no `state`
+       (decisão 128, F3-B58); o orçamento, as contas, as pessoas, os produtos e o usuário (a senha
+       provisória fica na mesma tela antes de trocar a rota) só trocam a rota depois de gravar, sem ação depois; a NF-e
+       de fornecedor não tem "Novo" (nasce do XML) e o acerto de estoque só efetiva o gravado.
+     - Testes: `componentes/recusaNaNavegacao.test.tsx` (a tela nova trata o erro refeito uma vez, só pronta, e a recusa
+       sai do histórico; a mesma instância montada também a recebe; o erro sem classe vira `Error`);
+       `Recebimentos.test.tsx` › "novo: a pergunta do preço de custo (D49) do 'Salvar e movimentar' aparece no rascunho
+       gravado, e 'Sim' movimenta uma vez" e "novo: o movimentar recusado deixa a tela no rascunho gravado…" (que agora
+       confere a recusa **depois** da troca de rota); `Transferencias.test.tsx` › "novo: 'Salvar e enviar' com o saldo
+       insuficiente mostra a recusa no rascunho gravado…". As rotas dos dois testes passaram a pôr o `/:id` sob o
+       `ExigeIdValido`, como o `cadastro()`: com as duas rotas no mesmo elemento, o teste não desmontava o formulário e
+       passava com o defeito (foi o que escondeu o defeito até o Playwright). Cada teste foi conferido falhando sem a
+       correção. O Playwright `fluxo-recebimento.spec.ts` e o `fluxo-transferencia.spec.ts` ficaram verdes à mão.
+
+149. **O financeiro da venda no ERP** (Fase 4, F4-B15b; ERP 14.10; README da API › decisão 323).
+     - **As contas da venda**: a aba Financeiro do detalhe (`Vendas.tsx`) ganha o bloco "Contas no financeiro"
+       (`VendaDetalhe.contas`), uma linha por conta gerada ou religada ("A receber nº 42 · descrição · valor"), com o link
+       para a conta em Contas a receber ou a pagar (`ROTA_CONTAS`); sem contas (a integração desligada, a venda de antes
+       dela ou pendente), o bloco não aparece. A API só manda as contas que o usuário pode ver (a receber com "Contas a
+       receber: Ver"; a da baixa interna, cujo valor é o custo, com "Contas a pagar: Ver" e "Vendas: Ver lucro"; README
+       da API › decisão 323), então o link nunca leva a uma tela que ele não abre. O texto do formulário da venda (`FormularioVenda.tsx`) deixa de dizer que
+       as contas chegam "com o financeiro (Fase 4)" e diz o que acontece ao finalizar com a integração ligada. A recusa
+       `financeiro_pendente` da finalização (422) chega pela mensagem da API, que diz qual cadastro corrigir.
+     - **O `FINANCEIRO_PENDENTE` sem "Ciente"**: o alerta aparece no detalhe da venda e no painel do Dashboard (com o link
+       à venda), mas fecha sozinho quando o financeiro é gerado; por isso o bloco de alertas (`AlertasVendas.tsx`) só
+       oferece o "Ciente" aos tipos de `ALERTAS_CIENTE_VENDAS`, e o fechado aparece como "Resolvido".
+     - **As marcas da forma usada**: em Formas de pagamento, a forma já usada em venda deixa desabilitadas, com a
+       explicação (`MENSAGEM_MARCA_FORMA_USADA`), "Venda a prazo", "Crédito funcionário" e "É boleto" (aba Uso no PDV) e
+       "Lança quitada" (aba Financeiro), como o tipo (decisão 123); as outras marcas continuam editáveis. A coerência do
+       tipo (a prazo só em crediário, crédito do funcionário e boleto) vem do zod do shared na criação e da API na
+       alteração, no campo.
+     - Testes: `Vendas.test.tsx` (o alerta sem "Ciente" e as contas com o link; sem contas, sem o bloco) e
+       `FormasPagamento.test.tsx` (as marcas desabilitadas na forma usada e editáveis na nunca usada).
+
+150. **O `FINANCEIRO_PENDENTE` da sessão de caixa no Dashboard** (Fase 4, F4-B16; ERP 14.10; README da API › decisão
+     324). O alerta crítico "Financeiro pendente" agora nasce também na sessão de caixa (a consolidação do fechamento,
+     a abertura, a sangria ou o reforço sem o cadastro para lançar), e o painel do Dashboard o leva à conferência da
+     sessão (`/financeiro/fechamentos-caixa/:id`) pelo `sessaoId` que a API manda (`destinoAlertaCritico`, depois do
+     vale e da venda); o nome do tipo passa a "Financeiro pendente (venda ou caixa)". Vem só nos críticos de Vendas
+     (com `vendas.ver`), não nos alertas dos terminais, e o `sessaoId` só vem para quem tem `fechamentos_caixa.ver` (a
+     rota da conferência): sem ele, e sem `terminais.ver` para cair na tela dos terminais, o título aparece como texto,
+     sem link. Como o da venda, não tem "Ciente": fecha sozinho quando o financeiro é gerado (o da sessão também quando
+     uma venda atrasada da sessão o completa; o do movimento, pelo reprocessamento). Testes: `Importacao.test.tsx` (os
+     críticos de Vendas, com o link à sessão e o alerta de movimento sem link).
+
+151. **Os estornos nas telas de vendas e o extrato com a sessão** (Fase 4, F4-B17; ERP 14.7, 14.10, 15.4.3; README da
+     API › decisão 325). Os textos que diziam "só registrada até a Fase 4" passam a dizer o que o financeiro lança: no
+     modal **Cancelar venda**, a forma de devolução da venda de caixa fechado explica que a devolução entra em
+     "Devoluções de vendas" (o dinheiro sai do cofre da loja, o PIX da conta do PIX, o estorno no cartão cancela o que
+     a adquirente ainda ia pagar e o já pago vira uma conta a pagar a ela; o vale carrega o valor); no **Devolver
+     venda**, o dinheiro "devolvido fora do caixa: com o financeiro integrado, sai da conta escolhida, por padrão o
+     cofre da loja"; no detalhe da venda cancelada pelo ERP, a devolução "fica nas contas da venda, em Devoluções de
+     vendas" (o vale: "nada é lançado no financeiro"). As contas da venda no detalhe passam a trazer os documentos do estorno (`estorno_venda` e a
+     `devolucao` do cartão), pela API. No **extrato da conta corrente**, a linha com sessão de caixa (a sangria, o
+     reforço, a abertura, a troca em dinheiro e a baixa da conta da sessão) leva ao fechamento do caixa
+     (`/financeiro/fechamentos-caixa/:id`), com a outra conta ao lado no texto ("Sangria: Cofre – Loja Centro") em vez
+     do link ao extrato dela: a sessão explica o movimento melhor que a outra conta. **A conta de onde sai o
+     dinheiro**: com o financeiro integrado, o dinheiro do cofre no **Cancelar venda** e o dinheiro no **Devolver
+     venda** mostram o Select "Conta de onde sai o dinheiro" (a lista `contasDevolucao` da prévia: as contas ativas da
+     loja e da empresa que o usuário vê), já na padrão (`contaDevolucaoPadraoId`, a de destino da sangria da loja,
+     senão a "Caixa – loja"); o POST leva `contaCorrenteDevolucaoId` (nulo sem a lista, e a API usa a padrão).
+     Testes: `ContasCorrentes.test.tsx` (a sangria e a baixa da sessão com o link ao fechamento) e `Vendas.test.tsx`
+     (a conta escolhida no cancelamento com o dinheiro do cofre).
+152. **A quebra e a sobra de caixa na conferência** (Fase 4, F4-B18; ERP 14.9; F4-Q4 = D297; README da API › decisão
+     326). O bloco **Conferência** do detalhe do fechamento (`FechamentosCaixa.tsx`) mostra a quebra/sobra do dinheiro
+     lançada no financeiro (o campo `quebraSobra` do detalhe da sessão): "Quebra de caixa no financeiro: A pagar nº 17 ·
+     R$ 5,00" (ou "Sobra de caixa … A receber nº …"), com o link ao detalhe da conta em Contas a pagar/receber; a
+     lançada pelo que o operador contou no fechamento (`financeiro.lanca_quebra_automatica`) traz "(pelo contado no
+     fechamento; a conferência substitui)". Sem diferença no dinheiro, ou com a integração desligada, nada aparece. A
+     estornada pelo refazer não aparece aqui (fica no detalhe da própria conta). A pendência do cadastro (a loja sem a
+     "Caixa – loja", o plano inativo) volta como o 422 `financeiro_pendente` da API e sai no alerta de erro do bloco,
+     com a conferência não gravada. Sai o texto "a quebra/sobra no financeiro chega com a Fase 4". No **extrato da
+     conta corrente**, a baixa e o estorno da quebra/sobra levam ao fechamento, como a baixa da conta da sessão
+     (decisão 151), pela API. Testes: `ConferenciaCaixa.test.tsx` (a quebra com o link à conta a pagar, a sobra
+     automática com o aviso e o link à conta a receber, e nada sem lançamento).
+153. **Ligar a integração e gerar o financeiro do passado** (Fase 4, F4-B19; ERP 9.7, 14.10; F4-Q6 = D299, F4-Q13;
+     README da API › decisão 327). A aba **Financeiro** de Configurações sai do `Configuracoes.tsx` para
+     `AbaFinanceiro.tsx` (as chaves e os templates de antes, iguais) e ganha no topo o cartão **"Integração automática
+     do financeiro"** (`IntegracaoFinanceira`), que lê `GET /financeiro/integracao`:
+     - **Desligada**: o badge "Desligada" e o botão **"Ligar a integração automática"**, que abre o modal com o
+       **checklist** (as formas sem plano ou sem conta corrente, com o que falta; as lojas sem "Caixa – loja"; as lojas
+       sem conta de destino da sangria; as chaves que ficam fixas e o valor de cada uma, pelo rótulo da opção) e o aviso
+       de que ela não desliga mais. O checklist avisa, não impede (o que faltar vira pendência que fecha sozinha depois
+       de corrigido). "Ligar a integração" grava a chave pelo `PUT /configuracoes` de sempre e oferece, num segundo
+       modal, **"Gerar o financeiro do passado"** (ou "Depois").
+     - **Ligada**: o badge "Ligada", o checklist enquanto ainda houver pendência de cadastro e o botão **"Gerar o
+       financeiro do passado"** (`POST /financeiro/integracao/reprocessar`), desabilitado enquanto uma geração anda.
+       A **última execução** mostra o status, quem pediu e quando, a barra "Andamento da geração" (a tela relê a cada 3 s
+       enquanto a tarefa está na fila ou executando; a tarefa também aparece no ícone Tarefas do cabeçalho, decisão 65),
+       o erro da tarefa e o **resumo por tipo de documento** (documentos, gerados, em dia, sem financeiro, pendentes,
+       erros). Rodar de novo é seguro: só grava o que falta.
+     - Os botões aparecem só para quem tem "Configurações: Editar" **e** "Contas a receber: Criar" (a API recusa com 403
+       os outros); quem só vê as configurações vê o estado e a última execução.
+     Testes: `AbaFinanceiro.test.tsx` (as pendências do checklist; desligada → ligar → o PUT → a oferta → o pedido da
+     tarefa; ligada com o resumo; sem "Contas a receber: Criar", sem os botões; em andamento, a barra e o botão
+     desabilitado).
+154. **Conferir o financeiro** (Fase 4, F4-B19b; ERP 14.10; F4-Q13; README da API › decisão 328). O cartão
+     "Integração automática do financeiro" da aba Financeiro ganha, ao lado de "Gerar o financeiro do passado", o botão
+     **"Conferir"** (`POST /financeiro/integracao/conferir`): a mesma tarefa no modo conferir, que refaz a conta de
+     todos os documentos **sem gravar nada** e compara com o que está gravado.
+     - Aparece só para quem tem "Configurações: Ver", "Configurações: Editar" **e** "Contas a receber: Criar" (as
+       mesmas do gerar mais a de ver o estado; a API recusa os outros com 403). Os dois botões ficam desabilitados
+       enquanto qualquer uma das duas tarefas anda (uma por vez por empresa), e a tela relê a cada 3 s enquanto alguma
+       está na fila ou executando.
+     - A **última conferência** (`ultimaConferencia` do estado) mostra o status, quem pediu e quando, a barra "Andamento
+       da conferência" e o erro da tarefa (o mesmo `LinhaExecucao` da última execução); concluída, as contagens
+       (documentos conferidos, lançamentos esperados e gravados) e, sem diferença, o aviso verde "Nenhuma diferença".
+     - Com diferença: o total, o **resumo por loja × dia × forma** (a tabela "Diferenças por loja, dia e forma", com as
+       diferenças e os valores esperado e gravado), a lista das **100 primeiras** (a tabela "Diferenças": tipo, o que,
+       documento, esperado, gravado e o detalhe, como "Difere em: parcelas."), os documentos que deram erro e a legenda
+       dos tipos. O **"Exportar CSV"** (`apiErp.baixar` de
+       `/financeiro/integracao/conferencias/:tarefaId/exportar?formato=csv`, o arquivo de sempre pelo `salvarArquivo`)
+       leva as guardadas (até 5.000, `LIMITE_DIFERENCAS_CONFERENCIA`: acima disso, o total diz "as 5.000 primeiras no
+       Exportar" em vez de "todas no Exportar") e aparece só para quem pode conferir **e** tem "Contas a receber:
+       Exportar" ou "Relatórios: Exportar" (a API pede as duas coisas).
+     - **Quem vê o quê** (o `conferenciaVisivel` da API): sem as permissões do conferir, o estado vem com
+       `detalheOculto` e a tela mostra só o total ("A lista fica para quem pode conferir"), sem a lista, o resumo nem o
+       aviso verde; quem não vê todas as lojas recebe só as diferenças das suas, e a tela avisa "Só as diferenças das
+       lojas que você vê" (`somenteLojasPermitidas`; sem nenhuma, "Nenhuma diferença nas lojas que você vê.").
+     Testes: `AbaFinanceiro.test.tsx` (o pedido do Conferir e a conferência sem diferença; as diferenças com o resumo, a
+     lista e o Exportar CSV; com diferenças, sem o Exportar para quem não exporta ou não confere; o texto das 5.000
+     primeiras; o `detalheOculto` e o aviso das lojas; sem "Configurações: Ver", sem o Conferir; a conferência andando
+     com a barra e os dois botões desabilitados).
+
 ## O que ainda não foi feito (Fase 0)
 
 Busca global (Ctrl+K) (o ícone Tarefas do cabeçalho chegou no F2-B30, decisão 65); avisos globais (certificado, PDV com pendências); "Ver diferenças" no conflito 409 e o antes × depois dentro do Histórico do formulário (o do relatório Histórico de produtos chegou no F2-B42, decisão 76; o de toda a auditoria, pela tela de Auditoria que o Histórico abre, no REL-B9, decisão 106); "Mostrar

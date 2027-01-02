@@ -2,13 +2,16 @@
  * Handler do `venda.finalizada` (SYNC 9.7, 10.2; bloco C6b da 1C): grava a venda inteira que veio do caixa (cabeçalho,
  * itens, complementos, pagamentos, parcelas, TEF e PIX), lança o estoque com o motor do documento (C6a,
  * `lancarDocumento`) **antes** do `INSERT` da venda, para o custo de cada item já entrar nele, e atualiza
- * `numeracoes`, os alertas e a relevância `compra` do cliente. O financeiro (contas a receber, consolidação,
- * crédito) é da Fase 4. O vale (F3-B42; SYNC 10.2, 14.4): só na venda que nasceu na v3, o pagamento `tipo_forma = vale`
- * baixa o vale (`utilizacao`, pelo `uq_movimentos_vale_pagamento`) e consome a reserva do mesmo pagamento, com o vale
- * travado antes de qualquer outra escrita; o vale que a nuvem não tem abre o `VALE_DESCONHECIDO` e é lançado quando
- * chegar (D212; `handlers/vales.ts`). A v3 recusa o pagamento em vale sem o `vale_id`, o `vale_id` em outra forma e o
- * `transferido_de_id` que não é de uma venda cancelada do caixa (`conferirPagamentosV3`). A v1 e a v2 com pagamento em
- * vale gravam o pagamento sem baixar vale nenhum.
+ * `numeracoes`, os alertas e a relevância `compra` do cliente. O financeiro (F4-B15b; SYNC 10.1, 10.2): com a chave
+ * `financeiro.integracao_ligada`, as contas, as parcelas e as baixas do gerador (`aplicarFinanceiroDaVenda`, em
+ * `financeiro/integracao/aplicar.ts`), por último e num savepoint (a recusa desfaz só o financeiro e abre o
+ * `FINANCEIRO_PENDENTE`); a venda que já existia (`ja_existia`) não gera nada (o retroativo, F4-B19). O vale (F3-B42;
+ * SYNC 10.2, 14.4): só na venda que nasceu na v3, o pagamento `tipo_forma = vale` baixa o vale (`utilizacao`, pelo
+ * `uq_movimentos_vale_pagamento`) e consome a reserva do mesmo pagamento, com o vale travado antes de qualquer outra
+ * escrita; o vale que a nuvem não tem abre o `VALE_DESCONHECIDO` e é lançado quando chegar (D212; `handlers/vales.ts`).
+ * A v3 recusa o pagamento em vale sem o `vale_id`, o `vale_id` em outra forma e o `transferido_de_id` que não é de uma
+ * venda cancelada do caixa (`conferirPagamentosV3`). A v1 e a v2 com pagamento em vale gravam o pagamento sem baixar
+ * vale nenhum.
  *
  * Regras do estoque (SYNC 10.2, com as decisões da 1C, README da API › decisão 133):
  * - estoque = `contexto.estoque_id` do envelope se ainda for válido e da loja do terminal (o atual ou um que ela já
@@ -86,6 +89,7 @@
  */
 import {
   ALERTA_BAIXA_INTERNA_MISTURADA,
+  ALERTA_FINANCEIRO_PENDENTE,
   ALERTA_ORCAMENTO_DESCONHECIDO,
   CODIGO_NUMERO_VENDA_IMPLAUSIVEL,
   CODIGO_RENUMERACAO_SEM_NUMERO,
@@ -107,6 +111,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import { agruparEm } from '../../comum/colecoes.js';
 import { lancarComodato } from '../../estoques/comodato.js';
 import { compensarDefinir } from '../../estoques/compensacao.js';
+import { aplicarFinanceiroDaVenda, resumoFinanceiroDaVenda } from '../../financeiro/integracao/aplicar.js';
 import {
   lancarDocumento,
   LINHAS_POR_COMANDO,
@@ -1767,6 +1772,28 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     if (novo) alertasGerados.push(ALERTA_VENDA_INCONSISTENTE);
   }
 
+  // F4-B15b (SYNC 10.1, 10.2): o financeiro da venda, com `financeiro.integracao_ligada`, por último: a recusa dele
+  // desfaz só ele (o savepoint do `aplicarFinanceiroDaVenda`), e a venda e o estoque ficam com o `FINANCEIRO_PENDENTE`.
+  const financeiro = await aplicarFinanceiroDaVenda(tx, v.id, {
+    canal: 'pdv',
+    origem: {
+      origem: 'pdv',
+      usuarioId: v.operador_id,
+      terminalId: terminal.terminalId,
+      lojaId: terminal.lojaId,
+    },
+    inconsistente: diferencas.length > 0,
+    alertar: true,
+  });
+  // F4-B16: a venda que chegou com a sessão já fechada gera a complementar da sessão (o alerta dela, se pendente).
+  if (
+    (financeiro.situacao === 'pendente' && financeiro.alertaNovo) ||
+    (financeiro.situacao !== 'desligada' &&
+      financeiro.sessao?.situacao === 'pendente' &&
+      financeiro.sessao.alertaNovo)
+  )
+    alertasGerados.push(ALERTA_FINANCEIRO_PENDENTE);
+
   const relevancia =
     prep.clienteId && prep.clienteVivo
       ? await relevanciaCompra(ctx, prep.clienteId, v.finalizada_em ?? null)
@@ -1795,6 +1822,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       ...(prep.baixaInterna.situacao !== 'comum' ? { baixa_interna: prep.baixaInterna.situacao } : {}),
       liberacoes: p.liberacoes,
       ...resultadoRenumeracao(renumeracao),
+      ...resumoFinanceiroDaVenda(financeiro),
     },
   });
   return {
@@ -1808,6 +1836,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
     ...(acerto ? { trocas_acertadas: resumoAcerto(acerto) } : {}),
     ...(relevancia ? { relevancia_compra: relevancia } : {}),
+    ...resumoFinanceiroDaVenda(financeiro),
     ...(alertasGerados.length ? { alertas: alertasGerados } : {}),
   };
 }

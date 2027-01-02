@@ -473,3 +473,76 @@ export async function transferir(
     });
   return { saidaId: saida.id, entradaId: entrada.id, criada: saida.criado };
 }
+
+export interface TransferenciaEstornada {
+  /** Os dois movimentos inversos (vazio quando não havia transferência gravada). */
+  movimentoIds: string[];
+  /** Falso quando não havia o que estornar ou o estorno já existia. */
+  estornada: boolean;
+}
+
+/**
+ * Estorna a transferência automática do caixa (a sangria, o reforço ou a abertura do `movimento_caixa` cancelado;
+ * F4-B16): para cada lado gravado, um movimento inverso de origem `estorno`, com `estorno_de_id` apontando o original
+ * (`uq_movimentos_conta_corrente_estorno`: um estorno por movimento) e o mesmo `origem_id` (as naturezas invertidas não
+ * colidem na chave). Na data dada (o dia operacional da sessão do movimento; o inverso de um movimento anterior à data
+ * do saldo leva a data dele) e na conta inativa também. Idempotente: o lado já estornado devolve o estorno que existe; a
+ * transferência nunca gravada (a de antes da integração, a loja sem destino) não estorna nada. As duas contas são
+ * travadas em ordem de id, como na transferência. Só pela integração (a marca).
+ */
+export async function estornarTransferencia(
+  tx: DbEmpresa,
+  deps: DepsFinanceiro,
+  e: {
+    origem: 'sangria' | 'reforco' | 'abertura';
+    origemId: string;
+    data: string;
+    descricao: string;
+  },
+): Promise<TransferenciaEstornada> {
+  if (!ehIntegracao(deps))
+    throw origemAutomatica('A transferência do caixa é estornada pelo cancelamento do movimento.');
+  const originais = await tx
+    .select()
+    .from(movimentosContaCorrente)
+    .where(
+      and(eq(movimentosContaCorrente.origem, e.origem), eq(movimentosContaCorrente.origemId, e.origemId)),
+    )
+    .orderBy(movimentosContaCorrente.contaCorrenteId);
+  if (!originais.length) return { movimentoIds: [], estornada: false };
+  await tx
+    .select({ id: contasCorrentes.id })
+    .from(contasCorrentes)
+    .where(inArray(contasCorrentes.id, [...new Set(originais.map((m) => m.contaCorrenteId))].sort()))
+    .orderBy(contasCorrentes.id)
+    .for('update');
+  const ids: string[] = [];
+  let criou = false;
+  for (const m of originais) {
+    const [existente] = await tx
+      .select({ id: movimentosContaCorrente.id })
+      .from(movimentosContaCorrente)
+      .where(eq(movimentosContaCorrente.estornoDeId, m.id));
+    if (existente) {
+      ids.push(existente.id);
+      continue;
+    }
+    const inverso = await gravarMovimento(tx, deps, {
+      contaCorrenteId: m.contaCorrenteId,
+      dataMovimento: e.data,
+      natureza: m.natureza === 'entrada' ? 'saida' : 'entrada',
+      valor: m.valor,
+      descricao: e.descricao,
+      planoContasId: m.planoContasId,
+      lojaId: m.lojaId,
+      origem: 'estorno',
+      origemId: e.origemId,
+      estornoDeId: m.id,
+      dataOriginal: m.dataMovimento,
+      aceitaInativa: true,
+    });
+    ids.push(inverso.id);
+    criou ||= inverso.criado;
+  }
+  return { movimentoIds: ids, estornada: criou };
+}

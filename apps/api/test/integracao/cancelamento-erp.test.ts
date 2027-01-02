@@ -463,6 +463,9 @@ describe('cancelar venda pelo ERP (F3-B11)', () => {
       valorValeCancelado: '0.00',
       avisos: [],
       vale: expect.objectContaining({ clienteId: null, exigeConferencia: expect.any(Boolean) }),
+      // Sem o financeiro integrado, não há conta a escolher para o dinheiro do cofre (F4-B17).
+      contasDevolucao: [],
+      contaDevolucaoPadraoId: null,
     });
     // A venda de caixa fechado pede a forma de devolução (D113); o motivo de 15 a 255.
     const semForma = await cancelar(v.vendas.id, {});

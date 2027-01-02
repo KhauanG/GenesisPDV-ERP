@@ -1,4 +1,9 @@
-import { NOMES_ALERTA_VENDAS, type AlertaVendasErp, type CienteAlertaEntrada } from '@genesis/shared';
+import {
+  ALERTAS_CIENTE_VENDAS,
+  NOMES_ALERTA_VENDAS,
+  type AlertaVendasErp,
+  type CienteAlertaEntrada,
+} from '@genesis/shared';
 import { Alert, Badge, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconAlertOctagon, IconAlertTriangle, IconCheck } from '@tabler/icons-react';
@@ -14,7 +19,8 @@ import { formatarDataHora } from '../../util/formato';
  * Os alertas de vale e de troca no ERP (F3-B50; D231; README do ERP › decisão 121): a lista com o "Ciente" (de quem
  * pode cancelar venda, `vendas.cancelar`), usada no detalhe do vale, da venda e da troca e na tela de Vales (o
  * `VALE_DESCONHECIDO`). O "Ciente" pede o que foi conferido e fecha o alerta (a API audita); o já fechado mostra quem
- * fechou, quando e o que escreveu.
+ * fechou, quando e o que escreveu. O `FINANCEIRO_PENDENTE` (F4-B15b) não tem "Ciente": fecha sozinho quando o financeiro
+ * da venda é gerado (o reprocessamento depois de corrigido o cadastro), e o fechado mostra "Resolvido".
  */
 export function ListaAlertasVendas({
   alertas,
@@ -42,6 +48,7 @@ export function ListaAlertasVendas({
       {alertas.map((a) => {
         const aberto = a.resolvidoEm === null;
         const critico = a.severidade === 'critico';
+        const temCiente = ALERTAS_CIENTE_VENDAS.includes(a.tipo);
         return (
           <Alert
             key={a.id}
@@ -56,7 +63,7 @@ export function ListaAlertasVendas({
                 </Badge>
                 {!aberto && (
                   <Badge size="xs" variant="light" color="gray">
-                    Ciente
+                    {temCiente ? 'Ciente' : 'Resolvido'}
                   </Badge>
                 )}
               </Group>
@@ -69,6 +76,7 @@ export function ListaAlertasVendas({
                 {a.lojaNome ? ` · ${a.lojaNome}` : ''}
               </Text>
               {aberto ? (
+                temCiente &&
                 pode('vendas.cancelar') && (
                   <Group>
                     <Button
@@ -83,7 +91,7 @@ export function ListaAlertasVendas({
                 )
               ) : (
                 <Text size="xs" c="dimmed">
-                  Ciente em {formatarDataHora(a.resolvidoEm)}
+                  {temCiente ? 'Ciente' : 'Resolvido'} em {formatarDataHora(a.resolvidoEm)}
                   {a.resolvidoPorNome ? ` por ${a.resolvidoPorNome}` : ''}
                   {a.resolucao ? `: ${a.resolucao}` : ''}
                 </Text>

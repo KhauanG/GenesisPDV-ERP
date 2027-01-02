@@ -4,7 +4,11 @@ import {
   criarFormaPagamentoSchema,
   filtroFormasPagamentoSchema,
   limiteDeslocamento,
+  incoerenciasMarcasForma,
+  MARCAS_FORMA_USADA,
+  MENSAGEM_MARCA_FORMA_USADA,
   MENSAGEM_TIPO_FORMA_USADA,
+  type MarcaFormaUsada,
   type FormaPagamentoDetalhe,
   type FormaPagamentoResumo,
   type OpcoesFormaPagamento,
@@ -296,9 +300,27 @@ export class FormasPagamentoController {
         // F3-B51 (D238): com a linha da forma travada (`for update`), que espera a venda que acabou de usá-la (a FK dos
         // pagamentos segura a linha com `for key share`), o tipo de forma já usada em venda não muda. A venda que
         // classificou com o tipo de antes e grava depois desta edição relê o cadastro e refaz a transação dela.
-        if (dados.tipoForma !== antes.tipoForma && (await formaUsadaEmVenda(tx, id)))
+        // F4-B15b (F4-Q5 = D298): as marcas do financeiro da forma usada também não mudam (o gerador lê o cadastro atual
+        // e o retroativo tem de dar o que a integração online deu), e o tipo incoerente com elas é recusado quando um dos
+        // dois muda (a forma antiga incoerente e já usada continua editável nos outros campos).
+        const marcasMudaram = MARCAS_FORMA_USADA.filter((m) => dados[m] !== antes[m]);
+        if (
+          (dados.tipoForma !== antes.tipoForma || marcasMudaram.length) &&
+          (await formaUsadaEmVenda(tx, id))
+        )
           throw new ErroApi('VALIDACAO', 'Verifique os campos destacados.', {
-            campos: { tipoForma: [MENSAGEM_TIPO_FORMA_USADA] },
+            campos: {
+              ...(dados.tipoForma !== antes.tipoForma ? { tipoForma: [MENSAGEM_TIPO_FORMA_USADA] } : {}),
+              ...Object.fromEntries(marcasMudaram.map((m) => [m, [MENSAGEM_MARCA_FORMA_USADA]])),
+            },
+          });
+        const incoerentes = Object.entries(incoerenciasMarcasForma(dados)).filter(
+          ([campo]) =>
+            dados.tipoForma !== antes.tipoForma || marcasMudaram.includes(campo as MarcaFormaUsada),
+        );
+        if (incoerentes.length)
+          throw new ErroApi('VALIDACAO', 'Verifique os campos destacados.', {
+            campos: Object.fromEntries(incoerentes.map(([campo, m]) => [campo, [m]])),
           });
         await conferirTravaVersaoForma(
           tx,

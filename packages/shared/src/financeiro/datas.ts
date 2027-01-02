@@ -2,7 +2,8 @@
  * Datas do financeiro (F4-B2): sempre o **dia** `aaaa-mm-dd`, já no fuso da loja (quem chama converte o instante com o
  * `diaNaLoja` da API ou o relógio do caixa). As contas são em dias corridos pelo calendário UTC, sem hora: o mesmo dia
  * dá o mesmo resultado na API, no ERP e no caixa, em qualquer fuso da máquina. O mês somado é o `somarMesesVenda` das
- * vendas (o dia que não existe cai no último do mês), sem uma segunda versão aqui.
+ * vendas (o dia que não existe cai no último do mês), sem uma segunda versão aqui. Exportadas pelo índice do
+ * financeiro desde o F4-B15: o gerador da venda na API soma os `dias_recebimento` da forma com o mesmo `somarDias`.
  */
 
 const DIA = /^(\d{4})-(\d{2})-(\d{2})$/;

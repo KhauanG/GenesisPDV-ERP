@@ -428,18 +428,25 @@ const NOMES_ALERTA: Record<string, string> = {
 };
 
 /**
- * Onde o alerta se decide: o vale ou a venda (os críticos de Vendas, F3-B50, com o "Ciente" lá), o terminal, ou a
- * listagem dos terminais (o de força bruta na ativação, sem terminal: o "Liberar ativações" fica lá).
+ * Onde o alerta se decide: o vale ou a venda (os críticos de Vendas, F3-B50, com o "Ciente" lá), a conferência da
+ * sessão de caixa (o financeiro pendente do caixa, F4-B16), o terminal, ou a listagem dos terminais (o de força bruta na
+ * ativação, sem terminal: o "Liberar ativações" fica lá).
  */
 export function destinoAlertaCritico(a: {
   valeId: string | null;
   vendaId: string | null;
+  sessaoId?: string | null;
   terminalId: string | null;
 }): string {
   if (a.valeId) return `/vendas/vales/${a.valeId}`;
   if (a.vendaId) return `/vendas/${a.vendaId}`;
+  if (a.sessaoId) return `/financeiro/fechamentos-caixa/${a.sessaoId}`;
   return a.terminalId ? `/cadastros/pdvs/${a.terminalId}` : '/cadastros/pdvs';
 }
+
+/** O alerta tem destino próprio (o vale, a venda, a sessão ou o terminal), além da listagem dos terminais. */
+const temDestino = (a: Parameters<typeof destinoAlertaCritico>[0]) =>
+  !!(a.valeId || a.vendaId || a.sessaoId || a.terminalId);
 
 /**
  * Alertas críticos abertos (O11): total por tipo e os mais recentes, cada um levando aonde se decide
@@ -481,9 +488,17 @@ function PainelAlertas({ alertas }: { alertas: NonNullable<DadosDashboard['alert
           {alertas.recentes.map((a) => (
             <Table.Tr key={a.id}>
               <Table.Td>
-                <Anchor component={Link} to={destinoAlertaCritico(a)} size="sm" fw={500}>
-                  {a.titulo}
-                </Anchor>
+                {/* O alerta sem destino próprio (o do caixa para quem não abre a conferência da sessão, F4-B16) cai na
+                    listagem dos terminais: sem `terminais.ver`, fica só o título. */}
+                {temDestino(a) || pode('terminais.ver') ? (
+                  <Anchor component={Link} to={destinoAlertaCritico(a)} size="sm" fw={500}>
+                    {a.titulo}
+                  </Anchor>
+                ) : (
+                  <Text size="sm" fw={500}>
+                    {a.titulo}
+                  </Text>
+                )}
                 {a.mensagem && (
                   <Text size="xs" c="dimmed" lineClamp={2}>
                     {a.mensagem}

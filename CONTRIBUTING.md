@@ -104,7 +104,7 @@ scripts/verificar-local.sh --mudancas origin/main  # só os jobs do que mudou (o
 - **Matriz de compatibilidade (job `compatibilidade`; F3-B37A, D211).** O PDV instalado nas lojas, compilado de cada
   tag de `apps/api/test/e2e-pdv/tags-compatibilidade.txt` (o mais antigo em uso, conferido no ERP › Terminais, e as
   versões publicadas desde ele; hoje `pdv-v0.13.0`, `pdv-v0.14.0`, `pdv-v0.14.1`, `pdv-v0.15.0`, `pdv-v0.16.0`, `pdv-v0.16.1` e `pdv-v0.17.0`), ativa,
-  puxa, vende e fecha o caixa contra a API da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`, que roda o e2e **da tag**). É **obrigatório em todo PR que
+  puxa, vende e fecha o caixa contra a API da árvore (`apps/api/test/e2e-pdv/compatibilidade.sh`, que roda o e2e **da tag**; o `DoisCaixasE2ETests` da tag, desde a 0.17.0, roda sozinho antes do resto, porque o da 0.17.0 espera o preço semeado que o `PontaAPontaTests` muda e o xUnit v3 sorteia a ordem das classes). É **obrigatório em todo PR que
   muda `apps/api` (as migrações inclusive) ou `packages/shared`**, mesmo só de nuvem, e a linha dele vai na tabela do
   corpo do PR: nenhum PR fica verde no portão sem o caixa instalado ter vendido contra a API nova. O `--mudancas` o
   escolhe pela saída `e2e` do `mudancas.sh`. Tag ausente no clone **reprova** o job, antes de subir qualquer coisa,

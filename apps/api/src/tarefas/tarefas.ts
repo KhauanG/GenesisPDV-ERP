@@ -91,6 +91,13 @@ export interface OpcoesTipoTarefa {
    * sabe se é seguro repetir; sem ele, vale `COMPLEMENTO_INTERROMPIDA_PADRAO`.
    */
   seInterrompida?: string;
+  /**
+   * O `resultado` como a sessão que lê (`GET /tarefas`, `GET /tarefas/:id`) pode vê-lo, com o acesso **do momento**
+   * (README da API › decisão 330): o resultado gravado é o do executor, às vezes da empresa inteira (a conferência do
+   * financeiro), e a rota genérica não sabe o que nele é de uma loja. Sem o gancho, o resultado sai como foi gravado
+   * (as exportações e as importações, que já gravam só o que o usuário pôde ver). Recebe só o resultado não nulo.
+   */
+  resultadoVisivel?: (resultado: unknown, sessao: SessaoErp) => unknown;
 }
 
 /** Intervalo do "último sinal" (`atualizado_em`) da tarefa em execução. */
@@ -117,6 +124,7 @@ export const COMPLEMENTO_INTERROMPIDA_PADRAO = 'Confira o que já foi feito ante
 export class TarefasSegundoPlano {
   private readonly executores = new Map<string, ExecutorTarefa>();
   private readonly complementos = new Map<string, string>();
+  private readonly moldadores = new Map<string, NonNullable<OpcoesTipoTarefa['resultadoVisivel']>>();
   /** Tarefas que este processo está executando agora: a retentativa e a varredura nunca as marcam. */
   private readonly locais = new Set<string>();
   private readonly log = new Logger('TarefasSegundoPlano');
@@ -133,6 +141,14 @@ export class TarefasSegundoPlano {
     this.executores.set(tipo, executor);
     if (opcoes.seInterrompida) this.complementos.set(tipo, opcoes.seInterrompida);
     else this.complementos.delete(tipo);
+    if (opcoes.resultadoVisivel) this.moldadores.set(tipo, opcoes.resultadoVisivel);
+    else this.moldadores.delete(tipo);
+  }
+
+  /** O resultado de uma tarefa como `sessao` o vê (`OpcoesTipoTarefa.resultadoVisivel`; sem gancho, o gravado). */
+  resultadoVisivel(tipo: string, resultado: unknown, sessao: SessaoErp): unknown {
+    const moldar = this.moldadores.get(tipo);
+    return moldar && resultado !== null && resultado !== undefined ? moldar(resultado, sessao) : resultado;
   }
 
   /** Mensagem ao usuário da tarefa interrompida: a genérica mais o complemento do tipo. */
@@ -323,9 +339,12 @@ export class TarefasSegundoPlano {
   /**
    * Tarefas do usuário (ícone "Tarefas" do cabeçalho, ERP 3.6), com link de download assinado: 7 dias, sem passar da
    * retenção do arquivo (`validadeDownloadS`). Retenção vencida → `download: null` e `downloadExpirado: true`. A
-   * forma é o contrato `RespostaTarefas` do `@genesis/shared` (F2-B30), que o ERP lê.
+   * forma é o contrato `RespostaTarefas` do `@genesis/shared` (F2-B30), que o ERP lê. Só as tarefas do próprio usuário
+   * (`sessao.usuarioId`), com o `resultado` moldado pelo tipo para o acesso atual da sessão (`resultadoVisivel`,
+   * decisão 330).
    */
-  async doUsuario(usuarioId: string, tarefaId?: string): Promise<RespostaTarefas> {
+  async doUsuario(sessao: SessaoErp, tarefaId?: string): Promise<RespostaTarefas> {
+    const usuarioId = sessao.usuarioId;
     const linhas = await this.tenancy.cx().consulta((db) =>
       db
         .select({
@@ -353,7 +372,7 @@ export class TarefasSegundoPlano {
             status: t.status as StatusTarefa,
             progressoPct: t.progressoPct,
             mensagem: t.mensagem,
-            resultado: t.resultado,
+            resultado: this.resultadoVisivel(t.tipo, t.resultado, sessao),
             erro: t.erro,
             criadoEm: t.criadoEm.toISOString(),
             concluidaEm: t.concluidaEm?.toISOString() ?? null,

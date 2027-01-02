@@ -4054,6 +4054,11 @@ Situação exibida no ERP: `aberta` (sessão aberta) · `fechada` (sem conferên
   forma, em valor absoluto, fica dentro de `pdv.tolerancia_diferenca_caixa` da loja; refazer atualiza a linha e as formas
   (upsert por `uq_conferencias_caixa_formas`), com a auditoria `conferir` em `sessoes_caixa`. Só existe conferência
   para sessão com `fechamentos_caixa`; `conta_financeira_id` nulo até a Fase 4.
+- F4-B18 (sem migração; F4-Q4 = D297; README da API › decisão 326): com a integração do financeiro ligada,
+  `conta_financeira_id` aponta a conta da quebra/sobra do dinheiro da **revisão atual** (origem `fechamento_caixa`,
+  `origem_id` = o fechamento, `origem_item` = `conferencia:<conferido_em>` em UTC com os microssegundos), nula sem
+  diferença no dinheiro; como refazer altera a mesma linha, a conta da revisão anterior fica estornada em
+  `contas_financeiras` (a parcela cancelada), com o `origem_item` dela.
 
 #### 3.12.5 `recebimentos_crediario` e `pagamentos_recebimento_crediario` (D, ↑)
 

@@ -205,7 +205,19 @@ describe('cancelar venda pelo ERP (F3-B11; D112, D113)', () => {
       formaDevolucao: null,
       confirmarAvisos: false,
       clienteValeId: null,
+      contaCorrenteDevolucaoId: null,
     });
+    // A conta de onde sai o dinheiro do cofre (F4-B17): o vazio do Select é nulo; o resto, um uuid.
+    expect(
+      cancelarVendaSchema.parse({ motivo: 'Venda registrada com erro', contaCorrenteDevolucaoId: '' })
+        .contaCorrenteDevolucaoId,
+    ).toBeNull();
+    expect(
+      cancelarVendaSchema.safeParse({
+        motivo: 'Venda registrada com erro',
+        contaCorrenteDevolucaoId: 'cofre',
+      }).success,
+    ).toBe(false);
     for (const motivo of ['curto demais', `   ${'x'.repeat(14)}   `, 'x'.repeat(256), undefined])
       expect(cancelarVendaSchema.safeParse({ motivo }).success, String(motivo)).toBe(false);
     expect(cancelarVendaSchema.safeParse({ motivo: 'x'.repeat(255) }).success).toBe(true);

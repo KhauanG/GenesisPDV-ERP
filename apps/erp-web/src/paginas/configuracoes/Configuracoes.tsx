@@ -33,9 +33,9 @@ import { ErroRequisicao } from '../../api/http';
 import { usePode } from '../../auth/permissoes';
 import { AvisoSaida, useAvisarPendente } from '../../componentes/AvisoSaida';
 import { SeletorLoja } from '../../componentes/seletores';
+import { AbaFinanceiro } from './AbaFinanceiro';
 import { CamposConfiguracoes } from './CamposConfiguracoes';
 import {
-  ABA_FINANCEIRO,
   ABA_GERAL,
   ABA_PARAMETROS,
   ABA_PDV,
@@ -51,7 +51,8 @@ const ABAS = ['geral', 'parametros', 'pdv', 'vendas', 'orcamentos', 'financeiro'
 /**
  * Cadastros › Configurações (ERP 9): abas Geral, Parâmetros (PDV), PDV com a tabela de atalhos, Vendas com o "Nº da
  * próxima venda" por loja (F3-B12) e os templates da impressão da venda e do recibo, Orçamentos com os templates do
- * orçamento (F3-B55) e Financeiro com as chaves da ERP 9.7 e os templates dos recibos da baixa e do e-mail (F4-B6).
+ * orçamento (F3-B55) e Financeiro com a integração automática (F4-B19), as chaves da ERP 9.7 e os templates dos
+ * recibos da baixa e do e-mail (F4-B6).
  */
 export function Configuracoes() {
   useDocumentTitle('Configurações · GenesisPDV');
@@ -136,25 +137,11 @@ export function Configuracoes() {
           />
         </Tabs.Panel>
         <Tabs.Panel value="financeiro">
-          <Stack gap="lg">
-            <CamposConfiguracoes
-              itens={ABA_FINANCEIRO}
-              somenteLeitura={somenteLeitura}
-              aoPendente={setCampos}
-            />
-            <TemplatesDocumentos
-              tipos={['recibo_receber', 'recibo_pagar', 'email_cliente']}
-              titulo="Templates dos recibos e do e-mail ao cliente"
-              ajuda={
-                'O "Imprimir recibo" da baixa de contas a receber usa o template padrão de "Recibo de contas a ' +
-                'receber" da loja da conta (ou o de todas as lojas), e o da baixa de contas a pagar, o de "Recibo de ' +
-                'contas a pagar". O "E-mail ao cliente" fica guardado, sem envio por ora: a cobrança por e-mail vem ' +
-                'com o boleto e o WhatsApp (Fase 7).'
-              }
-              somenteLeitura={somenteLeitura}
-              aoPendente={setTemplates}
-            />
-          </Stack>
+          <AbaFinanceiro
+            somenteLeitura={somenteLeitura}
+            aoPendenteCampos={setCampos}
+            aoPendenteTemplates={setTemplates}
+          />
         </Tabs.Panel>
       </Tabs>
       <Text size="xs" c="dimmed">

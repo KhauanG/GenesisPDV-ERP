@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ExigeIdValido } from '../../auth/RotaProtegida';
 import { ProvedorSessao, useSessao } from '../../auth/sessao';
 import { renderizarRotas, rotasSessao, simularApi } from '../../teste/utilidades';
 import {
@@ -232,7 +233,16 @@ function renderizar(url: string) {
           { path: '/estoque/recebimentos', element: comSessao(<ListaRecebimentos />) },
           { path: '/estoque/recebimentos/novo', element: comSessao(<FormularioRecebimento />) },
           { path: '/estoque/recebimentos/:id/espelho', element: comSessao(<EspelhoRecebimento />) },
-          { path: '/estoque/recebimentos/:id', element: comSessao(<FormularioRecebimento />) },
+          // Como o `cadastro()` de `rotas.tsx`: o `/:id` sob o `ExigeIdValido`, e a troca do `/novo` para ele monta o
+          // formulário de novo (decisão 148).
+          {
+            path: '/estoque/recebimentos/:id',
+            element: comSessao(
+              <ExigeIdValido>
+                <FormularioRecebimento />
+              </ExigeIdValido>,
+            ),
+          },
         ],
       },
     ],
@@ -834,12 +844,18 @@ describe('Recebimento manual (ERP 13.3; F2-B16)', () => {
     await waitFor(() => expect(botao).toBeEnabled());
     await usuario.click(botao);
     await usuario.click(await screen.findByRole('button', { name: 'Movimentar' }));
+    // O rascunho gravado passa a ser a tela, mesmo com o movimentar recusado, e a recusa aparece nela (não na tela do
+    // `/novo`, que desmonta: decisão 148). Lida, ela sai do histórico.
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/estoque/recebimentos/${RECEBIMENTO}`));
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
     expect(
       await screen.findByText(/exige "Produtos: Alterar preço"/, { selector: '[role="alert"] *' }),
     ).toBeInTheDocument();
-    // O rascunho gravado passa a ser a tela, mesmo com o movimentar recusado.
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/estoque/recebimentos/${RECEBIMENTO}`));
-    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    expect(
+      await screen.findByText('Rascunho Nº 12 gravado; o recebimento não foi movimentado.'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar'))).toHaveLength(1);
     await usuario.click(await screen.findByRole('button', { name: 'Salvar e movimentar' }));
     await usuario.click(await screen.findByRole('button', { name: 'Movimentar' }));
     expect(await screen.findByText('Recebimento movimentado: estoque atualizado')).toBeInTheDocument();
@@ -847,6 +863,133 @@ describe('Recebimento manual (ERP 13.3; F2-B16)', () => {
       chamadas.filter((c) => c.metodo === 'POST' && c.url.pathname === '/api/recebimentos'),
     ).toHaveLength(1);
     expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar'))).toHaveLength(2);
+  }, 30_000);
+
+  it('novo: a pergunta do preço de custo (D49) do "Salvar e movimentar" aparece no rascunho gravado, e "Sim" movimenta uma vez', async () => {
+    const usuario = userEvent.setup();
+    let pergunta = true;
+    const { chamadas, router } = (() => {
+      const api = simularApi(
+        ...sessao(),
+        ...referencias,
+        ({ url, metodo }) =>
+          metodo === 'POST' && url.pathname === '/api/recebimentos'
+            ? { status: 201, corpo: detalhe() }
+            : undefined,
+        ({ url, metodo }) =>
+          metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+            ? { corpo: detalhe() }
+            : undefined,
+        ({ url, metodo }) => {
+          if (metodo !== 'POST' || url.pathname !== `/api/recebimentos/${RECEBIMENTO}/movimentar`)
+            return undefined;
+          if (pergunta) {
+            pergunta = false;
+            return {
+              status: 422,
+              corpo: {
+                codigo: 'REGRA_NEGOCIO',
+                mensagem: 'O custo desta compra é diferente do preço de custo de 1 produto(s).',
+                campos: { atualizarPrecoCusto: ['Atualizar o preço de custo?'] },
+                detalhes: {
+                  precosCusto: [{ produtoId: PILSEN.id, nome: PILSEN.nome, atual: '4.0000', novo: '5.1000' }],
+                },
+              },
+            };
+          }
+          return { corpo: detalhe({}, 'movimentado') };
+        },
+      );
+      return { ...api, ...renderizar('/estoque/recebimentos/novo') };
+    })();
+    await screen.findByRole('heading', { name: 'Novo recebimento manual' });
+    await waitFor(() => expect(seletor(/^Estoque de destino/)).toHaveValue('Loja 1 - Ice Beer Hermes'));
+    await usuario.type(seletor(/^Fornecedor/), 'distri');
+    await usuario.click(await screen.findByRole('option', { name: /DISTRIBUIDORA X LTDA/, hidden: true }));
+    const grade = await escolherProduto(usuario, 1, 'pilsen');
+    await usuario.type(within(grade).getByLabelText('Quant. da linha 1'), '10');
+    await usuario.type(within(grade).getByLabelText('Preço compra da linha 1'), '5,00');
+    const botao = screen.getByRole('button', { name: 'Salvar e movimentar' });
+    await waitFor(() => expect(botao).toBeEnabled());
+    await usuario.click(botao);
+    await usuario.click(await screen.findByRole('button', { name: 'Movimentar' }));
+    // A tela já é a do rascunho gravado, e a pergunta está nela (antes, chegava à tela do `/novo`, desmontada).
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/estoque/recebimentos/${RECEBIMENTO}`));
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    const modal = await screen.findByRole('dialog', { name: 'Atualizar o preço de custo?' });
+    expect(within(modal).getByText('R$ 5,1')).toBeInTheDocument();
+    // A pergunta não é recusa: sem o aviso de "não foi movimentado", e fora do histórico depois de lida.
+    expect(screen.queryByText(/o recebimento não foi movimentado/)).not.toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await usuario.click(within(modal).getByRole('button', { name: 'Sim, atualizar' }));
+    expect(await screen.findByText('Recebimento movimentado: estoque atualizado')).toBeInTheDocument();
+    expect(await screen.findByText(/o documento não muda mais \(use Estornar\)/)).toBeInTheDocument();
+    // Um rascunho, e o movimentar só duas vezes: sem resposta (a pergunta) e com o "Sim".
+    expect(
+      chamadas.filter((c) => c.metodo === 'POST' && c.url.pathname === '/api/recebimentos'),
+    ).toHaveLength(1);
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar')).map((c) => c.corpo)).toEqual([
+      { versao: 4, atualizarPrecoCusto: null },
+      { versao: 4, atualizarPrecoCusto: true },
+    ]);
+  }, 30_000);
+
+  it('novo: "Salvar e movimentar" que dá certo na primeira tentativa troca a rota para o recebimento movimentado, sem outro rascunho', async () => {
+    const usuario = userEvent.setup();
+    // O GET do `/:id` (depois da troca de rota) devolve o que a API tem: o rascunho antes, o movimentado depois.
+    let atual = detalhe();
+    const { chamadas, router } = (() => {
+      const api = simularApi(
+        ...sessao(),
+        ...referencias,
+        ({ url, metodo }) =>
+          metodo === 'POST' && url.pathname === '/api/recebimentos'
+            ? { status: 201, corpo: detalhe() }
+            : undefined,
+        ({ url, metodo }) =>
+          metodo === 'GET' && url.pathname === `/api/recebimentos/${RECEBIMENTO}`
+            ? { corpo: atual }
+            : undefined,
+        ({ url, metodo }) => {
+          if (metodo !== 'POST' || url.pathname !== `/api/recebimentos/${RECEBIMENTO}/movimentar`)
+            return undefined;
+          atual = detalhe({}, 'movimentado');
+          return { corpo: atual };
+        },
+      );
+      return { ...api, ...renderizar('/estoque/recebimentos/novo') };
+    })();
+    await screen.findByRole('heading', { name: 'Novo recebimento manual' });
+    await waitFor(() => expect(seletor(/^Estoque de destino/)).toHaveValue('Loja 1 - Ice Beer Hermes'));
+    await usuario.type(seletor(/^Fornecedor/), 'distri');
+    await usuario.click(await screen.findByRole('option', { name: /DISTRIBUIDORA X LTDA/, hidden: true }));
+    const grade = await escolherProduto(usuario, 1, 'pilsen');
+    await usuario.type(within(grade).getByLabelText('Quant. da linha 1'), '10');
+    await usuario.type(within(grade).getByLabelText('Preço compra da linha 1'), '5,00');
+    const botao = screen.getByRole('button', { name: 'Salvar e movimentar' });
+    await waitFor(() => expect(botao).toBeEnabled());
+    await usuario.click(botao);
+    await usuario.click(await screen.findByRole('button', { name: 'Movimentar' }));
+    // O sucesso também troca a rota (o `if (c.novo)` do `depoisDaAcao`, decisão 148): sem ele, a tela ficava no
+    // `/novo`, e o próximo "Salvar" gravava um segundo recebimento com os mesmos itens.
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/estoque/recebimentos/${RECEBIMENTO}`));
+    expect(router.state.location.state).toBeNull();
+    expect(await screen.findByText('Recebimento movimentado: estoque atualizado')).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Recebimento Nº 12' });
+    expect(await screen.findByText(/o documento não muda mais \(use Estornar\)/)).toBeInTheDocument();
+    // Sem "Salvar e movimentar" nem "Movimentar" (o do modal de confirmação, fechando, fora da conta).
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Salvar e movimentar' })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: 'Salvar e movimentar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Movimentar' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/o recebimento não foi movimentado/)).not.toBeInTheDocument();
+    expect(
+      chamadas.filter((c) => c.metodo === 'POST' && c.url.pathname === '/api/recebimentos'),
+    ).toHaveLength(1);
+    expect(chamadas.filter((c) => c.url.pathname.endsWith('/movimentar')).map((c) => c.corpo)).toEqual([
+      { versao: 4, atualizarPrecoCusto: null },
+    ]);
   }, 30_000);
 
   it('a loja com preço próprio: a proposta é o preço dela, e mudar avisa que o geral não vale nela', async () => {

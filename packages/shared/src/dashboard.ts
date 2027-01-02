@@ -51,6 +51,11 @@ export interface AlertaCriticoDashboard {
   valeId: string | null;
   /** A venda do `CANCELAMENTO_DE_VENDA_COM_TROCA` (F3-B50; D231): o link leva ao detalhe dela, com o "Ciente". */
   vendaId: string | null;
+  /**
+   * A sessão de caixa do `FINANCEIRO_PENDENTE` da consolidação ou de um movimento da gaveta (F4-B16): o link leva à
+   * conferência dela (`/financeiro/fechamentos-caixa/:id`). Opcional: a API anterior ao F4-B16 não o manda.
+   */
+  sessaoId?: string | null;
   criadoEm: string;
 }
 

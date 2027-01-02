@@ -2089,6 +2089,11 @@ contas a pagar** (`recibo_pagar`, impresso na baixa).
 > quebra automática ficam **fixas depois de ligada a integração automática do financeiro**
 > (`financeiro.integracao_ligada`, que liga pelo botão próprio da aba e não se desliga; F4-Q6 = D299): a tela as
 > desabilita e a API recusa a mudança com 422. O "Gera boleto automaticamente" fica desabilitado com "Fase 7".
+>
+> **Feito no F4-B19 (README da API › decisão 327, do ERP › decisão 153):** no topo da aba, o cartão "Integração
+> automática do financeiro", com o checklist, o botão "Ligar a integração automática" e, ligada, "Gerar o financeiro do
+> passado" com a última execução (14.10). **No F4-B19b (decisões 328 e 154):** o botão "Conferir", com a última
+> conferência, o resumo por loja × dia × forma e o Exportar CSV das diferenças.
 
 | Campo | Chave | Tipo | Padrão | Loja | PDV | Efeito |
 |---|---|---|---|---|---|---|
@@ -3287,7 +3292,9 @@ repetir em várias linhas; o mesmo item (linha já gravada) não. Os totais grav
 | Código de barras/PIX | texto por parcela | N | — |
 
 **Botões**: **Novo**, **Salvar** (rascunho), **Salvar e movimentar** (efetiva), **Voltar**, **Estornar**,
-**Imprimir** (espelho do recebimento), **Histórico**.
+**Imprimir** (espelho do recebimento), **Histórico**. No recebimento **novo**, o "Salvar e movimentar" grava o rascunho e
+movimenta; movimentado ou não, a tela passa a ser a do rascunho gravado (a tentativa seguinte não grava outro), e a
+pergunta do preço de custo (D49) ou a recusa do Movimentar aparece nela (Fase 4, F4-B14b; README do ERP › decisão 148).
 
 ```mermaid
 stateDiagram-v2
@@ -3747,7 +3754,9 @@ tipo de estoque, data, motivo, observações e a NF-e de fora; a grade com produ
 quantidade, a quantidade **em embalagens** ("5 FD + 3 UN", pela embalagem de compra de maior fator) e, depois do envio,
 recebida, diferença e tratamento (a coluna de variação só com o PR-12). **Botões por situação e permissão**: Sugerir
 reposição (preenche a grade; com o destino fora dos estoques permitidos, a tela explica que a sugestão precisa ver o
-saldo do destino), Salvar e enviar, Receber (a conferência item a item, já com a enviada, e "Receber tudo como
+saldo do destino), Salvar e enviar (na transferência nova, grava o rascunho e envia; enviada ou não, a tela passa a ser
+a do rascunho gravado, com a recusa do Enviar, como o saldo insuficiente por item, nela: Fase 4, F4-B14b; README do ERP ›
+decisão 148), Receber (a conferência item a item, já com a enviada, e "Receber tudo como
 enviado"), Tratar diferença (por item, "Retornar à origem" ou "Baixar como perda"), Cancelar (o rascunho) ou Cancelar
 envio (em trânsito), a NF-e de fora depois do envio e o **Romaneio**. O alerta de transferência parada aberto aparece no
 topo. **Romaneio** pela impressão do navegador: o cabeçalho da empresa, a origem e o destino (estoque, loja com CNPJ e
@@ -4271,7 +4280,7 @@ Regras:
 | Imutável | A sessão, o fechamento e os valores informados no PDV não são editados no ERP; o ERP só registra a **conferência** (`conferencias_caixa` + `conferencias_caixa_formas`, modelo 3.12.4) |
 | Fechamento cego | `pdv.fechamento_cego` (Configurações › PDV, padrão Sim; snapshot em `fechamentos_caixa.fechamento_cego`): o operador informa os valores sem ver o calculado; o ERP sempre mostra os dois |
 | Troca de turno | Não zera o caixa: o "Valor de Caixa" (`fechamentos_caixa.valor_caixa`) deixado vira a abertura da sessão seguinte (`zera_caixa = false`, `usuario_subsequente_id` preenchido quando o próximo abre); fechamento zera (`zera_caixa = true`) |
-| Diferença | Ao conferir (ou ao receber o fechamento, se `financeiro.lanca_quebra_automatica = Sim`), lança "Quebra de caixa" (despesa) ou "Sobra de caixa" (receita) |
+| Diferença | Só a do **dinheiro** (F4-Q4 = D297; a do cartão e a do PIX fica só na conferência). Ao conferir (ou ao receber o fechamento, se `financeiro.lanca_quebra_automatica = Sim`, fixa depois de ligada a integração), lança "Quebra de caixa" (despesa, conta a pagar) ou "Sobra de caixa" (receita, conta a receber), quitada na "Caixa – loja" no dia operacional do fechamento; refazer a conferência estorna a anterior e lança a nova; a primeira conferência substitui a automática; diferença zero não lança (Fase 4, F4-B18) |
 | Sessão aberta há mais de 24 h | Alerta no Dashboard e no detalhe do terminal |
 
 **Fase 1C (bloco C12), só leitura**: `GET /api/sessoes-caixa` (filtros `lojaId`, `dataInicial`/`dataFinal` pelo dia
@@ -4286,8 +4295,8 @@ nuvem com o que já chegou da sessão (pagamentos aprovados ou estornados de ven
 cancelados; o esperado é antes da `sangria_fechamento`) e aparece ao lado do calculado que o PDV mandou: diferente =
 evento da sessão ainda pendente ou retido (fila de decisão, 12.5). "Vendas" leva à listagem filtrada pela sessão
 (sem datas: a sessão esquecida aberta tem vendas de mais de um dia); enquanto esse filtro vale, a listagem de Vendas
-mostra um aviso com "Remover" (o filtro não tem campo no formulário). Fica para a Fase 4 a quebra/sobra no
-financeiro; o alerta de sessão aberta há mais de 24 h está no Dashboard desde o C14 ("Caixas abertos há muito
+mostra um aviso com "Remover" (o filtro não tem campo no formulário). A quebra/sobra no financeiro chegou na Fase 4
+(F4-B18, abaixo); o alerta de sessão aberta há mais de 24 h está no Dashboard desde o C14 ("Caixas abertos há muito
 tempo", ERP 6, calculado com `pdv.horas_alerta_sessao`).
 
 **Fase 3 (F3-B9), a conferência** (D114 = F3-Q44 (A); README da API › decisão 227; README do ERP › decisão 88):
@@ -4303,6 +4312,19 @@ coluna Conferido e "Somente com diferença" olha o conferido quando há conferê
 total). A situação "Conferida/Divergente" é derivada de `conferencias_caixa`; nada do que veio do caixa muda e
 `conta_financeira_id` fica nulo até a Fase 4.
 
+**Fase 4 (F4-B18), a quebra e a sobra no financeiro** (F4-Q4 = D297; README da API › decisão 326; README do ERP ›
+decisão 152): com a integração ligada, a conferência lança a diferença do **dinheiro** (a `diferenca` gravada em
+`conferencias_caixa_formas`, conferido − calculado, somada entre as formas de dinheiro): falta = "Quebra de caixa",
+conta a pagar em `quebra_caixa`; sobra = "Sobra de caixa", conta a receber em `sobra_caixa`; quitada na "Caixa – loja"
+no dia operacional do fechamento, origem `fechamento_caixa`, uma conta por conferência (`origem_item`
+`conferencia:<conferido_em>`), e `conferencias_caixa.conta_financeira_id` aponta a da revisão atual. Refazer estorna a
+anterior (a baixa estornada e a parcela cancelada; a conta fica no histórico) e lança a nova; com o valor certo, só o
+estorno. Com `financeiro.lanca_quebra_automatica`, o `caixa.fechado` já lança o que o operador contou (uma conta por
+forma de dinheiro, `automatica:<forma>`), e a primeira conferência a substitui. Sem o cadastro (a "Caixa – loja" da
+loja, o plano ativo), a conferência é 422 `financeiro_pendente` e não é gravada; no caixa, a pendência abre o
+`FINANCEIRO_PENDENTE` na sessão. O bloco Conferência mostra a conta lançada com o link, e o extrato da "Caixa – loja"
+leva a baixa e o estorno à sessão do fechamento.
+
 **Entidades** (modelo 3.12): `sessoes_caixa`, `movimentos_caixa`, `fechamentos_caixa` e `fechamentos_caixa_formas`
 (calculado e digitado por forma, vindos do PDV), `conferencias_caixa` e `conferencias_caixa_formas` (conferido por
 forma, gravado no ERP), `vendas`, `pagamentos_venda`, `trocas`. **API**: `GET /api/sessoes-caixa`, `GET /api/sessoes-caixa/:id`,
@@ -4313,13 +4335,102 @@ forma, gravado no ERP), `vendas`, `pagamentos_venda`, `trocas`. **API**: `GET /a
 | Fato | Lançamento financeiro |
 |---|---|
 | Venda finalizada (PDV ou ERP) — pagamento em forma **Lança Quitada** | conta a receber (origem `venda` ou `sessao_caixa`) já quitada, com baixa na conta corrente da forma na data da venda. Consolidação conforme `financeiro.consolidar_vendas_quitadas`: `por_sessao` (padrão: uma conta por sessão × forma, criada no fechamento) ou `por_venda` |
-| Pagamento em forma **não quitada** (cartão a receber da adquirente, caderneta, crédito funcionário, boleto) | uma conta a receber **por venda**, com as parcelas da forma (ex.: crédito 3×: 3 parcelas, vencimentos a cada `dias_recebimento`), taxa da forma em `taxa_valor` |
-| Troco | abate do dinheiro da venda |
-| Cancelamento de venda | cancela as parcelas em aberto; parcelas quitadas recebem estorno de baixa |
-| Sangria | registro em `movimentos_caixa`; se a loja tiver `financeiro.conta_destino_sangria` (Lojas › Parâmetros), transferência da conta "Caixa – loja" para a conta de destino (cofre/banco) |
-| Reforço | registro em `movimentos_caixa`; sem lançamento automático (não há chave de conta de origem no catálogo, modelo 3.1.2) |
+| Pagamento em forma **não quitada** (cartão a receber da adquirente, vale-alimentação e refeição, caderneta, crédito funcionário, boleto, cheque) | uma conta a receber **por pagamento**, com as parcelas do pagamento (as `parcelas_venda`, ou as da forma: crédito 3× = 3 parcelas, vencimentos a cada `dias_recebimento`); no cartão e no vale-alimentação e refeição, a taxa pela `taxa_pct` do snapshot do pagamento, repartida como o desconto das parcelas (o líquido previsto; em Taxas de cartão na DRE); nas outras, sem taxa. No cartão, sem pessoa (quem deve é a adquirente); na caderneta, no crédito do funcionário e no boleto, a pessoa do pagamento |
+| Troco | abate do dinheiro da venda: o `pagamentos_venda.valor` já é o aplicado, sem o troco, e é a base da conta; o troco dado numa forma que não é o dinheiro sai da "Caixa – loja" (F4-B15, F4-B16) |
+| Gorjeta (taxa de serviço) | fora da receita: uma segunda conta do pagamento no passivo `gorjetas_a_repassar`, com os mesmos vencimentos; a taxa do cartão fica toda na conta principal (F4-B15) |
+| Cancelamento de venda | cancela as parcelas em aberto; parcelas quitadas recebem estorno de baixa; a venda consolidada na sessão ganha o documento `estorno_venda` da venda × forma, em "Devoluções de vendas" (F4-B17) |
+| Devolução e troca em dinheiro | saída da conta de onde o dinheiro saiu, em "Devoluções de vendas": a "Caixa – loja" na troca e no resgate de vale no caixa; o cofre da loja (a conta de destino da sangria) na devolução pelo ERP, que também abate o a prazo da venda; a troca por vale não lança (F4-B17) |
+| Sangria (e a sangria do fechamento) | registro em `movimentos_caixa`; se a loja tiver `financeiro.conta_destino_sangria` (Lojas › Parâmetros), transferência da conta "Caixa – loja" para a conta de destino (cofre/banco) (F4-B16) |
+| Reforço | registro em `movimentos_caixa`; com a conta de destino da loja, a transferência de volta, do destino para a "Caixa – loja" (F4-Q3 = D296, F4-B16); sem ela, nada |
+| Abertura do caixa | com a conta de destino da loja, transferência do destino para a "Caixa – loja" pelo fundo **menos o que o turno anterior do mesmo caixa deixou na gaveta** (todo o fundo depois de um "Zera caixa"; nada na troca de turno que deixou o fundo); só a diferença positiva (F4-B16) |
+| Cancelamento do movimento de caixa | estorna a transferência da sangria, do reforço ou da abertura (o inverso de cada lado, na data do original) (F4-B16) |
 | Diferença de fechamento | 14.9 |
 | Recebimento manual / NF-e com "Gerar financeiro" | conta a pagar (13.3, 13.4) |
+
+O que cada venda gera sai de um **gerador puro** (`financeiroDaVenda`, `apps/api/src/financeiro/integracao/venda.ts`;
+README da API › decisão 322), o mesmo do push do caixa, da venda do ERP e do reprocessamento retroativo, pelas regras
+da tabela acima: nada para o vale (a parte paga com vale-compra), a despesa quitada do custo na baixa interna e, no
+"Cancelar e refazer", a conta do pagamento original religada ao novo (o pagamento original refeito não gera conta
+própria, qualquer que seja a ordem em que as duas vendas chegam). O cadastro que falta (a forma
+sem conta corrente ou sem plano, o plano inativo, a loja sem "Caixa – loja", o pagamento a prazo sem a pessoa, a baixa
+interna sem custo) deixa o financeiro da venda **pendente** com o motivo, sem recusar a venda.
+
+**Ligar e aplicar (F4-B15b; README da API › decisão 323, do ERP › decisão 149).** Nada disso acontece enquanto a chave
+`financeiro.integracao_ligada` (empresa, padrão Não) estiver desligada. Ligar pede "Configurações: Editar" e "Contas a
+receber: Criar", e **ligada ela não desliga**. Na venda do caixa, a pendência abre o alerta crítico "Financeiro da venda
+pendente" (`FINANCEIRO_PENDENTE`, no detalhe da venda e no Dashboard, com o link à venda), que **fecha sozinho** quando o
+financeiro é gerado (sem "Ciente"); a venda e o estoque ficam. Na venda do ERP (sempre por venda: o dinheiro quitado na
+"Caixa – loja" da loja), a pendência **recusa a finalização** (422, com o cadastro a corrigir) e a venda continua
+rascunho. A aba Financeiro do detalhe da venda lista as contas geradas, com o link para cada uma. Em Formas de
+pagamento, a forma já usada em venda não muda "Venda a prazo", "Crédito funcionário", "É boleto" nem "Lança quitada"
+(422, os campos desabilitados; para outra regra, crie uma forma nova e inative a antiga), e o tipo fica coerente com as
+marcas: a prazo só em crediário, crédito do funcionário e boleto; crédito do funcionário só no tipo dele; boleto só no
+tipo boleto.
+
+**A sessão de caixa e a gaveta (F4-B16; README da API › decisão 324, do ERP › decisão 150).** Com `por_sessao`, o
+fechamento do caixa (o `caixa.fechado` e o fechamento pela nuvem, na revogação ou substituição do terminal) gera uma
+conta a receber por forma quitada da sessão ("Dinheiro – caixa 02", documento `L01-C02 aaaa-mm-dd`), já quitada no dia
+operacional na conta corrente da forma, com todas as vendas finalizadas da sessão, **canceladas ou não** (o estorno da
+cancelada é um documento à parte, F4-B17); a gorjeta numa segunda conta da forma, e o troco dado em dinheiro por outra
+forma numa conta a pagar quitada na "Caixa – loja", no plano da forma (padrão até a confirmação do dono, D312; com
+`por_venda`, a própria venda lança esse troco); a forma quitada que dá troco (o cheque de 100 numa venda de 70) lança a
+conta dela pelo recebido (100), e os 30 saem da "Caixa – loja". A venda da sessão que chega **depois** do fechamento gera a **conta
+complementar** pelo que falta ("… (complemento 2)"); o fechamento reenviado não gera nada. O cadastro que falta (a forma
+sem conta corrente ou plano, a loja sem "Caixa – loja", a conta de destino inativa) deixa a sessão ou o movimento com o
+alerta crítico "Financeiro pendente" na sessão (nos críticos de Vendas do Dashboard, com o link à conferência da sessão
+para quem tem `fechamentos_caixa.ver`), que fecha sozinho quando o financeiro é gerado (o da sessão também quando uma
+venda atrasada dela o completa; o do movimento, pelo reprocessamento do financeiro); o fechamento e o movimento ficam gravados. O extrato da "Caixa – loja" mostra, por turno, a
+abertura que veio do cofre, o dinheiro do caixa, as sangrias e os reforços.
+
+**Os estornos (F4-B17; README da API › decisão 325, do ERP › decisão 151).** O cancelamento segue o dinheiro: o que o
+caixa devolveu ao cliente sai de onde saiu, e o que ficou fica. Pelo `estorno` de cada pagamento (o caixa escolhe na
+hora, SYNC 10.4): o dinheiro devolvido, o estorno na maquininha, no TEF ou no PIX (inclusive o pendente) e o crédito
+cancelado da forma a prazo desfazem as contas do pagamento (a baixa estornada, as parcelas canceladas, o crédito do
+cliente devolvido; a forma a prazo com parcela já recebida fica pendente, para quem cuida decidir); o dinheiro não
+devolvido fica; o pagamento transferido ("Cancelar e refazer"), o vale e a baixa interna (só a despesa se desfaz) não
+mexem. O troco não volta: o cliente o levou, e o estorno é do que ficou na loja. O cartão devolvido em dinheiro (O22)
+mantém a conta da adquirente, e o dinheiro sai da "Caixa – loja". Na venda consolidada na sessão, o estorno é um
+documento à parte por venda × forma ("Estorno da venda …", em "Devoluções de vendas"), sem mexer na conta da sessão.
+**Pelo ERP** (a sessão já fechada), a forma de devolução escolhida lança de verdade: dinheiro do cofre (da conta
+escolhida no modal, por padrão a de destino da sangria da loja, senão a "Caixa – loja"), PIX da conta do PIX da loja,
+estorno no cartão (as parcelas da adquirente ainda em aberto canceladas e as já pagas numa conta a pagar à
+adquirente), vale (nada: o vale carrega o valor); a conta quitada da venda fica, porque o dinheiro dela já foi ao cofre.
+A parte a prazo (também a caderneta do caixa) nunca se devolve. Se o caixa também devolveu em dinheiro uma venda que o
+ERP já tinha cancelado, a saída da gaveta entra na "Caixa – loja" (a devolução em dobro aparece no cofre). A
+**devolução pelo ERP** em dinheiro sai da conta escolhida (por padrão o cofre), e a parte a prazo abate as parcelas em
+aberto, a última primeiro; o cancelamento da devolução desfaz as duas coisas, e recusa (409) se uma parcela abatida foi
+paga ou renegociada depois. A venda de antes da integração cancelada depois não estorna nada (o
+reprocessamento gera os dois juntos). O cadastro que falta deixa o cancelamento, a troca ou o resgate gravados com o
+alerta "Financeiro pendente" (na venda ou na sessão), que fecha sozinho; no ERP, a tela recusa (422) com o que corrigir.
+
+**O financeiro do passado (F4-B19; README da API › decisão 327, do ERP › decisão 153).** Em Configurações ›
+Financeiro, o cartão "Integração automática do financeiro" mostra o **checklist** (as formas sem plano de contas ou sem
+conta corrente, as lojas sem "Caixa – loja" e sem conta de destino da sangria, as chaves que vão ficar fixas) e liga a
+integração pelo botão **"Ligar a integração automática"**; ligada, oferece **"Gerar o financeiro do passado"**, uma
+tarefa em segundo plano ("Configurações: Editar" e "Contas a receber: Criar"; uma por vez) que percorre, em ordem, as
+vendas (caixa e ERP), as sessões, os movimentos do caixa, os cancelamentos, as devoluções pelo ERP, as trocas, os
+resgates de vale e as conferências desde a Fase 1 e grava, pelas mesmas regras desta seção, **só o que falta**: rodar
+de novo não repete nada. As datas são as de cada documento (a parcela da caderneta já vencida nasce Atrasada); a forma e
+o plano, os do cadastro de agora. A venda de antes cancelada depois ganha o original e o estorno juntos. O que não tiver
+cadastro fica com o alerta "Financeiro pendente", que fecha sozinho na próxima geração depois de corrigido. As notas de
+fornecedor e os recebimentos de antes não entram (F4-Q7). A tela mostra a última execução: o andamento, quem pediu e o
+resumo por tipo de documento. O mesmo código roda pelo comando `db:reprocessar-financeiro` (suporte, na VPS pelo
+`implantar.sh tarefa`).
+
+**Conferir o financeiro (F4-B19b; README da API › decisão 328, do ERP › decisão 154).** Ao lado de "Gerar o financeiro
+do passado", o botão **"Conferir"** (quem tem também "Configurações: Ver") roda a mesma tarefa sem gravar nada: refaz,
+pelas mesmas regras, o que cada documento deveria ter no financeiro e compara com o que está gravado, por totais
+(as contas de cada documento com as parcelas e as baixas da integração; a consolidação por sessão × forma × conta
+corrente; a quebra/sobra pelo líquido da sessão; os movimentos do caixa pelo líquido por conta). A tela mostra a última
+conferência: nenhuma diferença, ou o **resumo por loja × dia × forma** e a lista das diferenças (falta no financeiro,
+sobra no financeiro, valores diferentes, pendente de cadastro, falta completar), com o **Exportar CSV** das guardadas
+(até 5.000; acima disso, a tela avisa que o Exportar traz as 5.000 primeiras, e o resumo conta todas). A lista, o
+resumo e o Exportar são de quem pode conferir (quem só tem "Configurações: Ver" vê as contagens) e mostram só as lojas
+que a pessoa vê (a conferência é da empresa inteira; a tela avisa), também no ícone Tarefas; os erros por documento,
+do conferir e do gerar, só para quem vê todas as lojas. A conferência para sozinha, sem gravar nada, se
+uma atualização do sistema esperar as tabelas que ela lê (peça de novo depois). O comando `db:reprocessar-financeiro --conferir` faz o mesmo pela linha de comando. Ficam de fora, de
+propósito, a conferência refeita e a venda depois do fechamento (entram pelo total), e a devolução em dinheiro da gaveta
+num cancelamento duplo (o caixa não diz de que venda é).
 
 Chaves de configuração usadas aqui (aba Financeiro, 9.7): `financeiro.consolidar_vendas_quitadas` (enum
 `por_sessao`/`por_venda`, padrão `por_sessao`), `financeiro.lanca_quebra_automatica` (booleano, Não),
@@ -4676,9 +4787,9 @@ stateDiagram-v2
 | Cálculo da venda (F3-B54) | Uma conta só para a tela e para o servidor, igual à do caixa: `packages/shared/src/venda-calculo.ts`, em decimal. Preço pela regra do PDV 11.3 (loja, quantidade, mix, atacado, embalagem; sem promoção automática, D110; o preço manual guarda o `preco_tabela` para o limite), combo rateado pelo varejo dos componentes (nenhuma linha abaixo de R$ 0,01), ficha técnica com a perda em 3 casas, desconto do item e no total com o líquido mínimo de R$ 0,01 por item, o desconto padrão do cliente (origem `cliente`) fora do limite do operador, acréscimo e frete rateados pela mesma base. O que passaria do máximo é recusado (o caixa ajusta ao recalcular); o desconto de um item de combo vai no total. Paridade com o caixa pelos vetores de `packages/shared/testes/precos/` (README da API › decisão 281) |
 | Vendas do PDV | Chegam pelo evento `venda.finalizada` (sync 9.7: itens, complementos, pagamentos, parcelas, TEF, PIX, operador, vendedor, sessão); o **documento fiscal** chega em eventos próprios `nfce.*` (`nfce.autorizada`, `nfce.contingencia`, `nfce.rejeitada`, `nfce.cancelada`, sync 9.10–9.14), que atualizam `documentos_fiscais` e `vendas.status_fiscal`. São **somente leitura** no ERP. Se a venda referir cliente criado no caixa (`pessoa.criada_no_caixa`), aplica 7.2 (mescla por CPF/CNPJ via `pessoas_aliases`) |
 | Cancelar venda | Exige motivo (15–255 caracteres), `vendas.cancelar` e `vendas.ver` (a gravação devolve o detalhe). **Prevenção (venda de PDV, sync 10.4)**: antes de cancelar, o ERP consulta o terminal de origem em `terminais` — se o último heartbeat informou a venda em `terminais.vendas_cancelamento_pendente` (o PDV ainda não envia o campo), **bloqueia** ("o caixa já cancelou esta venda; aguarde a sincronização"), e bloqueia também quando o `venda.cancelada` do caixa já chegou e parou na fila (`eventos_recebidos` em `recebido`, `erro` ou `retido`: "resolva-o na aba Eventos com erro do terminal"); se o terminal está offline (`ultimo_contato_em` antigo) ou com `eventos_pendentes > 0`, **avisa** ("o caixa está offline com N eventos pendentes; um cancelamento feito lá ainda pode chegar") e exige confirmação. Venda com **NFC-e/NF-e autorizada**: só dentro do prazo legal de cancelamento (10.3.3; NF-e 24 h), e a nuvem envia o evento de cancelamento à SEFAZ [P6] (`documentos_fiscais_eventos`, `origem = 'erp'`) — sem autorização do evento, a venda não é cancelada. Fora do prazo: bloqueado, com orientação para devolução. Efeitos: `CANC_VENDA_*` no estoque, cancelamento/estorno das contas a receber (14.10), estorno de comissão, `cancelamento_origem = 'erp'`. **`vendas` não desce ao PDV** (modelo 6.2): o cancelamento chega ao terminal de origem pela **projeção de status das vendas** do fluxo `operacao` (sync 16.3, ajuste M13), que impede troca/reimpressão da venda cancelada |
-| Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → informativo; vale compra → gera vale, a partir do anúncio da v3, na R4: emitido pelo caixa `00`, com os 4 dígitos mostrados uma vez, pelo total menos a parte paga com vale; D230; **implementado no F3-B50**: um `vale_compra` com `origem_tipo = 'venda'`, a validade por `pdv.vale_compra_validade_dias`, o cliente da venda ou o escolhido no modal, obrigatório acima de `pdv.vale_exige_cliente_acima`, a conferência conforme `pdv.vale_exige_conferencia`, o "Imprimir vale" pelo navegador; os dígitos nunca vão a log, auditoria nem outra tela; README da API › decisão 274, do ERP › decisão 121) |
-| Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até o anúncio da v3, na R4, e emite o vale do caixa `00` depois dela; F3-B50, D230) —, **só registrada** até a Fase 4 (na auditoria do cancelamento e no detalhe da venda; nenhum movimento de caixa nem conta corrente) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). Na venda paga com vale, o valor em vale volta ao vale e a forma de devolução vale só para o resto; paga só com vale, não pede forma (D215; **implementado no F3-B42**: a prévia traz `valorVoltaAoVale` e `valorADevolver`, o modal mostra "R$ X voltam ao vale" e "Devolver R$ Y ao cliente", e a auditoria grava os dois; README da API › decisão 268, do ERP › decisão 120). A baixa interna também não pede forma de devolução (D235; implementado no F3-B52b: a prévia traz `baixaInterna`, `exigeFormaDevolucao` falso e `valorADevolver` zero, e o modal diz "A mercadoria volta ao estoque; não há dinheiro a devolver."). A prévia avisa "recolher N cascos do cliente" na venda com comodato (F3-B39). README da API › decisão 229 |
-| Cancelar venda do ERP (F3-B57, D248) | O mesmo endpoint: sem terminal nem sessão, `CANC_VENDA_ERP` e `ESTORNO_BAIXA_INSUMO` (cada saída volta no lote dela); pede a forma de devolução ao cliente quando o total é maior que zero, só registrada até a Fase 4; a auditoria diz "do ERP". A venda de integração continua bloqueada (cancela na plataforma) |
+| Cancelamento de venda de sessão fechada | Pede a **forma de devolução ao cliente** (dinheiro do cofre → saída na conta corrente escolhida; estorno no cartão → as parcelas da adquirente em aberto canceladas e as já pagas numa conta a pagar a ela (F4-B17); vale compra → gera vale, a partir do anúncio da v3, na R4: emitido pelo caixa `00`, com os 4 dígitos mostrados uma vez, pelo total menos a parte paga com vale; D230; **implementado no F3-B50**: um `vale_compra` com `origem_tipo = 'venda'`, a validade por `pdv.vale_compra_validade_dias`, o cliente da venda ou o escolhido no modal, obrigatório acima de `pdv.vale_exige_cliente_acima`, a conferência conforme `pdv.vale_exige_conferencia`, o "Imprimir vale" pelo navegador; os dígitos nunca vão a log, auditoria nem outra tela; README da API › decisão 274, do ERP › decisão 121) |
+| Cancelar venda do PDV na Fase 3 (F3-B11; D112, D113) | `GET /vendas/:id/cancelamento` (a prévia do modal) e `POST /vendas/:id/cancelar` (`vendas.cancelar`, motivo de 15 a 255). **Sessão ainda aberta: bloqueado** com "cancele no caixa" (D112: o dinheiro está na gaveta e o fechamento ficaria errado). **Sessão fechada** com valor: escolher a forma de devolução — dinheiro do cofre, estorno no cartão ou devolução por PIX (o vale aparece desabilitado até o anúncio da v3, na R4, e emite o vale do caixa `00` depois dela; F3-B50, D230) —, registrada na auditoria do cancelamento e no detalhe da venda e, com o financeiro integrado (F4-B17; 14.10 "Os estornos"), lançada em "Devoluções de vendas" (nenhum movimento de caixa: a sessão já fechou) (D113). Bloqueados também: venda com troca ("cancele a troca primeiro"), venda com documento fiscal (fase fiscal) e a venda que o caixa já cancelou e ainda não sincronizou. O caixa de origem offline ou com eventos pendentes pede o "Estou ciente"; o caixa abaixo do PDV 0.14.0 é só avisado de que não verá o cancelamento até atualizar. Efeitos: o estoque volta ao custo da venda (`CANC_VENDA_PDV`, os vazios conforme `pdv.cancelamento_devolve_vazios`), os pagamentos ficam `estornado`, `cancelamento_origem = 'erp'` e a projeção `vendas_status_pdv` desce ao caixa (sync 16.3). Na venda paga com vale, o valor em vale volta ao vale e a forma de devolução vale só para o resto; paga só com vale, não pede forma (D215; **implementado no F3-B42**: a prévia traz `valorVoltaAoVale` e `valorADevolver`, o modal mostra "R$ X voltam ao vale" e "Devolver R$ Y ao cliente", e a auditoria grava os dois; README da API › decisão 268, do ERP › decisão 120). A baixa interna também não pede forma de devolução (D235; implementado no F3-B52b: a prévia traz `baixaInterna`, `exigeFormaDevolucao` falso e `valorADevolver` zero, e o modal diz "A mercadoria volta ao estoque; não há dinheiro a devolver."). A prévia avisa "recolher N cascos do cliente" na venda com comodato (F3-B39). README da API › decisão 229 |
+| Cancelar venda do ERP (F3-B57, D248) | O mesmo endpoint: sem terminal nem sessão, `CANC_VENDA_ERP` e `ESTORNO_BAIXA_INSUMO` (cada saída volta no lote dela); pede a forma de devolução ao cliente quando o total é maior que zero, lançada com o financeiro integrado (F4-B17; 14.10); a auditoria diz "do ERP". A venda de integração continua bloqueada (cancela na plataforma) |
 | Finalizar (ERP) — o que a Fase 3 grava (F3-B57; D109, D246, F3-Q39, F3-Q41) | As saídas na hora do Finalizar, no estoque da loja, sem terminal: o item e o complemento com saldo próprio como `VENDA_ERP`, a ficha técnica (do item e do complemento ligado a um Produzido) como `BAIXA_INSUMO`, o combo pelos componentes; o lote escolhido ou o FEFO. Com `vendas.valida_estoque` (a mesma chave dos caixas), o saldo que ficaria negativo recusa com a lista; sem ela, finaliza e abre o `ESTOQUE_NEGATIVO`. Custo e comissão prevista pelas contas do caixa. Pagamentos `aprovado` e parcelas gravadas, sem contas a receber (Fase 4). Formas recusadas: vale, consumo interno, TEF e Pix dinâmico. Limite de crédito só avisa. A venda do ERP não mexe em vasilhame. Nos relatórios ela conta como as do caixa, com o Caixa **"ERP"** (o filtro aceita o 0); o Fechamento de caixa não a tem (sem sessão) |
 | Devolução (Novo) | Seleciona itens/quantidades devolvidos de uma venda finalizada e grava uma **troca** com `trocas.origem = 'erp'` (abaixo); NF-e de devolução de venda com NF-e em P6 |
 | Emitir NF-e [P6] | Para vendas finalizadas tipo `venda`, ou tipo `pdv` **sem** documento fiscal (cliente pediu nota depois). Venda com NFC-e autorizada não pode receber NF-e (duplicidade). Validações: cliente com CPF/CNPJ e endereço completo, indicador de IE, "Bloqueia PF fora do estado", itens com NCM/CFOP/CST/origem, volumes se "Valida volumes NFe"; CFOP dentro/fora do estado escolhido pela UF do destinatário; transmissão pela API com o certificado A1 da loja; contingência SVC-AN/SVC-RS quando a SEFAZ autorizadora estiver fora. Situações: Processando → Autorizada / Rejeitada (mostra motivo; corrigir e reenviar com o mesmo número) / Denegada. Ações: DANFE, XML, e-mail ao cliente (e-mails com "recebe documentos"), **Carta de correção** (até 20 por nota, 15–1.000 caracteres), **Cancelar NF-e** |
@@ -4697,8 +4808,8 @@ com estas diferenças (modelo 3.13.1 e seed 7.3): `trocas.origem = 'erp'` (`erp`
 | Origem | venda finalizada (do ERP, do PDV ou de integração), `venda_origem_id` obrigatório; quantidades ≤ `quantidade − quantidade_devolvida` de cada item |
 | Estoque | `DEVOLUCAO_ERP` (+) por item no estoque vinculado da loja, com a regra da troca do caixa (README da API › decisões 269 e 286): no lote e ao custo de cada saída da venda (`VENDA_PDV`, `VENDA_ERP` ou a `BAIXA_INTERNA` do produto), sem o custo dos complementos e da ficha; o Produzido pela ficha e o serviço só devolvem o valor; `itens_troca.destino = 'avaria'` entra no tipo de estoque Avaria. O combo volta inteiro, na mesma proporção, com `pdv.troca_kit_parcial` desligada; o casco cobrado não se devolve (F11 › V no caixa); o valor pela regra do restante (a última unidade leva os centavos) |
 | Venda de origem | atualiza `itens_venda.quantidade_devolvida` e `vendas.devolucao` (`parcial`/`total`); o terminal de origem fica sabendo pela projeção de status (sync 16.3) |
-| Resolução (`trocas.resolucao`) | `vale_troca` (gera `vales` + `movimentos_vale` `emissao`, código `VC` do caixa 0, sync 13.4) ou `dinheiro` (estorno: cancela parcelas em aberto / saída na conta corrente escolhida). `troca_imediata` não existe no ERP (faça uma venda nova). Até a Fase 4 o dinheiro só fica registrado (D115); o código de conferência do vale aparece uma única vez, na emissão (D230) |
-| Venda do ERP com parte a prazo | O valor devolvido abate primeiro o a prazo **ainda não abatido** (o a prazo da venda menos o que as devoluções vivas já abateram) e só o resto volta ao cliente, em vale ou dinheiro: o a prazo nunca recebido não se devolve nem vira vale (a mesma regra do cancelamento da venda do ERP). Sem nada a devolver, não há vale nem resolução a escolher, só a mercadoria entra. O abatido fica na auditoria (`valor_a_prazo_abatido`, `pendente_fase_4.a_prazo_abatido` para as parcelas da Fase 4), a prévia traz o `valorAPrazo` e a tela mostra as duas partes; o cancelamento da devolução desfaz o abatimento. O frete rateado no item volta em proporção na devolução parcial (D288 (A)). No relatório Vendas geral › Trocas, a Resolução diz "Abatido do a prazo (nada voltou ao cliente)" ou o quanto abateu. A venda do caixa não muda. README da API › decisão 287 |
+| Resolução (`trocas.resolucao`) | `vale_troca` (gera `vales` + `movimentos_vale` `emissao`, código `VC` do caixa 0, sync 13.4) ou `dinheiro` (estorno: cancela parcelas em aberto / saída na conta corrente escolhida). `troca_imediata` não existe no ERP (faça uma venda nova). O dinheiro fica registrado (D115) e, com o financeiro integrado (F4-B17; 14.10), sai da conta escolhida no modal (por padrão o cofre da loja) em "Devoluções de vendas", e a parte a prazo abate as parcelas em aberto da venda, a última primeiro; o código de conferência do vale aparece uma única vez, na emissão (D230) |
+| Venda com parte a prazo (do ERP ou do caixa, F4-B17) | O valor devolvido abate primeiro o a prazo **ainda não abatido** (o a prazo da venda menos o que as devoluções vivas já abateram) e só o resto volta ao cliente, em vale ou dinheiro: o a prazo nunca recebido não se devolve nem vira vale (a mesma regra do cancelamento da venda do ERP). Sem nada a devolver, não há vale nem resolução a escolher, só a mercadoria entra. O abatido fica na auditoria (`valor_a_prazo_abatido`; com o financeiro integrado, as parcelas abatidas em `financeiro.abatimentos` e o que não coube em `financeiro.a_prazo_nao_abatido`; desligado, `pendente_fase_4.a_prazo_abatido`), a prévia traz o `valorAPrazo` e a tela mostra as duas partes; o cancelamento da devolução desfaz o abatimento. O frete rateado no item volta em proporção na devolução parcial (D288 (A)). No relatório Vendas geral › Trocas, a Resolução diz "Abatido do a prazo (nada voltou ao cliente)" ou o quanto abateu. Desde o F4-B17, a parte a crédito da venda do caixa (a caderneta, o crédito do funcionário, o boleto) abate do mesmo jeito. README da API › decisões 287 e 325 |
 | Cancelamento | `POST /api/vendas/:id/devolucoes/:trocaId/cancelar`, com motivo: `trocas.status = 'cancelada'`, `ESTORNO_DEVOLUCAO_ERP` e o vale cancelado; 409 se o vale já foi utilizado ou tem reserva ativa; 422 na venda cancelada depois da devolução e na troca do caixa (que não se cancela pelo ERP) |
 | Tela | "Devolver itens" no detalhe da venda finalizada (prévia `GET /api/vendas/:id/devolucoes/previa`, gravação `POST /api/vendas/:id/devolucoes` com o id gerado na tela: a repetição devolve a mesma devolução); a devolução aparece no bloco "Trocas" do detalhe, com o "Cancelar devolução". O vale-troca sai impresso pelo navegador (VALE-TROCA). O documento fiscal da devolução é da fase fiscal |
 

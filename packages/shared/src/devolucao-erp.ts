@@ -22,7 +22,7 @@ import {
   MOTIVO_CANCELAMENTO_VENDA_MIN,
 } from './sync/eventos.js';
 import type { ValeEmitidoErp } from './vales-erp.js';
-import type { AvisoCancelamentoVenda, VendaDetalhe } from './vendas.js';
+import type { AvisoCancelamentoVenda, ContaDevolucaoOpcao, VendaDetalhe } from './vendas.js';
 
 /**
  * As resoluções da devolução no ERP (F3-Q45): o vale-troca (emitido pelo caixa 00, como o vale do cancelamento, D230)
@@ -96,6 +96,14 @@ export const devolverVendaSchema = z
     clienteValeId: z.preprocess(
       (v) => (v === '' ? null : v),
       z.uuid('Cliente inválido').nullable().default(null),
+    ),
+    /**
+     * A conta corrente de onde sai o dinheiro devolvido (resolução `dinheiro`, F4-B17, com a integração ligada): uma
+     * das `contasDevolucao` da prévia. Nula = a padrão (a de destino da sangria da loja, senão a "Caixa – loja").
+     */
+    contaCorrenteDevolucaoId: z.preprocess(
+      (v) => (v === '' ? null : v),
+      z.uuid('Conta corrente inválida').nullable().default(null),
     ),
   })
   .superRefine((d, ctx) => {
@@ -172,10 +180,10 @@ export interface PreviaDevolucaoVenda {
   /** As resoluções aceitas agora: o vale-troca só com a v3 do `venda.finalizada` anunciada (D230). */
   resolucoes: ResolucaoDevolucaoErp[];
   /**
-   * A parte a prazo da venda do ERP **ainda não abatida** (README da API › decisão 287): o a prazo dos pagamentos
-   * aprovados (o crediário nunca recebido até a Fase 4) menos o que as devoluções anteriores ainda registradas (não
-   * canceladas) já abateram. O valor devolvido abate primeiro esta parte (`divisaoDaDevolucao`), e só o resto volta ao
-   * cliente. `'0.00'` na venda do caixa e na de integração.
+   * A parte a crédito da venda **ainda não abatida** (README da API › decisões 287 e 325): o dos pagamentos aprovados
+   * de forma de crédito (a prazo, crédito do funcionário, boleto; em qualquer canal, não recebido no ato) menos o que as
+   * devoluções anteriores ainda registradas (não canceladas) já abateram. O valor devolvido abate primeiro esta parte
+   * (`divisaoDaDevolucao`), e só o resto volta ao cliente. `'0.00'` na venda sem forma de crédito.
    */
   valorAPrazo: string;
   /** O vale-troca a emitir (validade, cliente e conferência da loja); `null` sem a resolução vale. */
@@ -186,6 +194,13 @@ export interface PreviaDevolucaoVenda {
     clienteId: string | null;
     clienteNome: string | null;
   } | null;
+  /**
+   * F4-B17, com `financeiro.integracao_ligada`: as contas correntes de onde o dinheiro devolvido pode sair (ativas,
+   * visíveis, da loja da venda ou da empresa, D311); vazia com a chave desligada.
+   */
+  contasDevolucao: ContaDevolucaoOpcao[];
+  /** A conta padrão (a de destino da sangria da loja, senão a "Caixa – loja"), quando está em `contasDevolucao`. */
+  contaDevolucaoPadraoId: string | null;
 }
 
 /** O que a devolução gravou (ou já tinha gravado, `jaExistia`, na repetição do mesmo pedido). */
@@ -251,8 +266,8 @@ export function valorDevolvidoDoItem(item: ItemVendaParaDevolucao, quantidade: V
 }
 
 /**
- * A parte a prazo da venda do ERP que ainda pode ser abatida (README da API › decisão 287): o a prazo da venda (os
- * pagamentos aprovados e vivos de forma `a_prazo`, `valorAPrazo` do cancelamento) menos o que cada devolução anterior
+ * A parte a crédito da venda que ainda pode ser abatida (README da API › decisões 287 e 325): a da venda (os
+ * pagamentos aprovados e vivos de forma de crédito, `valorAPrazo` do cancelamento) menos o que cada devolução anterior
  * **ainda registrada** abateu (a cancelada não conta: o cancelamento dela desfez o abatimento), nunca abaixo de zero. O
  * abatido de cada devolução é o que ela gravou (não se refaz a conta: a devolução que veio depois de uma cancelada já
  * devolveu ao cliente o que devolveu).

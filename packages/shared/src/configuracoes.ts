@@ -75,6 +75,9 @@ export const CHAVES_CONGELADAS_INTEGRACAO: readonly string[] = [
 /** Código de `detalhes.codigo` do 422 da chave congelada (`detalhes.chaves` = as chaves recusadas). */
 export const CODIGO_CHAVE_CONGELADA = 'CHAVE_CONGELADA_INTEGRACAO';
 
+/** Código de `detalhes.codigo` do 422 de quem tenta desligar a integração ligada (F4-B15b; F4-Q6 = D299). */
+export const CODIGO_INTEGRACAO_NAO_DESLIGA = 'INTEGRACAO_NAO_DESLIGA';
+
 /** A conta corrente de destino da sangria (F4-Q3 = D296; ERP 9.7, 14.10): o tipo de campo "conta corrente" do ERP. */
 export const CHAVE_CONTA_DESTINO_SANGRIA = 'financeiro.conta_destino_sangria';
 
@@ -293,10 +296,11 @@ const LINHAS: Linha[] = [
   // (`CHAVES_CONGELADAS_INTEGRACAO`), para o retroativo e o "conferir" refazerem o mesmo financeiro.
   ['financeiro.consolidar_vendas_quitadas', umDe(['por_sessao', 'por_venda']), 'por_sessao'],
   ['financeiro.lanca_quebra_automatica', bool, false],
-  // F4-Q6 (D299): a integração automática do financeiro começa quando o dono a liga e não se desliga depois. Entra no
-  // catálogo no F4-B6 só para o congelamento das duas de cima; o PUT genérico de Configurações a recusa (ela liga pelo
-  // botão do F4-B19, com o checklist) e o F4-B15 a faz descer ao caixa.
-  [CHAVE_INTEGRACAO_LIGADA, bool, false],
+  // F4-Q6 (D299): a integração automática do financeiro começa quando o dono a liga e não se desliga depois. Entrou no
+  // catálogo no F4-B6 para o congelamento das duas de cima; desde o F4-B15b desce ao caixa (o PDV da Fase 4 lê dela se
+  // a venda gera contas) e o PUT de Configurações a liga com `configuracoes.editar` e `contas_receber.criar`, só na
+  // empresa, e recusa desligar (o botão com o checklist e o retroativo é do F4-B19).
+  [CHAVE_INTEGRACAO_LIGADA, bool, false, SO_PDV],
   ['financeiro.juros_mes_pct', percentual, '0', SO_PDV],
   // F4-B6 (ERP 9.7; MD 3.1.2; CDC, art. 52, § 1º): até 2,0000 % (o regex de antes aceitava 2,9999; o valor gravado
   // acima de 2 já foi corrigido pelo passo de dados da 0036).

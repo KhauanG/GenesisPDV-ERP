@@ -13,7 +13,8 @@
 # depois dele, o ensaio da ressincronização publicada pela migração (F3-B67; README da API › decisão 302): o
 # EnsaioMigracaoTests.cs, da mesma pasta, pede ao mesmo controle as migrações de teste dos casos (a) e (b) da SYNC 17.6
 # e confere o valor no SQLite. As duas rodadas são separadas (uma classe por vez: as duas não rodam em paralelo). No
-# fim de cada tag derruba a API, que apaga os bancos que criou. Uso, da raiz:
+# fim de cada tag derruba a API, que apaga os bancos que criou. A consolidação das quitadas do financeiro alterna pelas
+# tags (`E2E_CONSOLIDACAO`: `por_sessao` e `por_venda`, F4-B16; README da API › decisão 324). Uso, da raiz:
 #   apps/api/test/e2e-pdv/compatibilidade.sh [pdv-v0.13.0 pdv-v0.14.0 ...] [-- <opções do dotnet test>]
 # Sem tags: as de tags-compatibilidade.txt, ao lado deste script (o mais antigo em uso e as publicadas desde ele; F3-B37A,
 # D211); aí toda tag do ensaio-restauracao/tags.txt tem de estar nela (a que saiu da matriz, ou a digitada errado,
@@ -32,6 +33,7 @@ arquivo_tags="$raiz/apps/api/test/e2e-pdv/tags-compatibilidade.txt"
 pasta_ensaio="$raiz/apps/api/test/e2e-pdv/ensaio-restauracao"
 classe_ensaio="GenesisPDV.E2E.Tests.EnsaioRestauracaoTests"
 classe_ensaio_migracao="GenesisPDV.E2E.Tests.EnsaioMigracaoTests"
+classe_dois_caixas="GenesisPDV.E2E.Tests.DoisCaixasE2ETests"
 tags=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do tags+=("$1"); shift; done
 [[ "${1:-}" == "--" ]] && shift
@@ -104,8 +106,15 @@ trap limpar EXIT
 
 resumo=()
 falhou=0
+indice=0
 for tag in "${tags[@]}"; do
   versao="${tag#pdv-v}"
+  # A consolidação das quitadas alterna pelas tags (F4-B16): a primeira, a terceira… com `por_sessao` (o padrão do
+  # produto, a conta da sessão no fechamento) e as outras com `por_venda`; o `conferir-compatibilidade.ts` lê a da
+  # empresa do e2e. A tag sozinha na linha de comando roda com `por_sessao`.
+  consolidacao="por_sessao"
+  if ((indice % 2)); then consolidacao="por_venda"; fi
+  indice=$((indice + 1))
 
   temporario="$(mktemp -d)"
   estado="$temporario/estado.json"
@@ -125,9 +134,18 @@ for tag in "${tags[@]}"; do
     filtro=(--filter-not-class "$classe_ensaio" --filter-not-class "$classe_ensaio_migracao")
     controle_da_tag="$porta_controle"
   fi
+  # O DoisCaixasE2ETests da tag (desde a 0.17.0, F3-B70) roda antes do resto do roteiro, sozinho, contra a mesma API:
+  # o da 0.17.0 espera o preço semeado do produto (4,99), que o PontaAPontaTests muda para 5,49, e o xUnit v3 sorteia a
+  # ordem das classes (a correção 10f52d2 chegou à árvore, não à tag já publicada). Com opções no `--` (repetir um
+  # teste), o roteiro roda inteiro como antes.
+  dois_caixas=0
+  if (($# == 0)) && [[ -f "$temporario/apps/pdv/tests/GenesisPDV.E2E.Tests/DoisCaixasE2ETests.cs" ]]; then
+    dois_caixas=1
+    filtro+=(--filter-not-class "$classe_dois_caixas")
+  fi
 
-  echo "compatibilidade: $tag — subindo a API desta árvore na porta $porta (log em $log)"
-  E2E_ESTADO="$estado" E2E_PORTA_API="$porta" E2E_PORTA_CONTROLE="$controle_da_tag" \
+  echo "compatibilidade: $tag — subindo a API desta árvore na porta $porta, quitadas $consolidacao (log em $log)"
+  E2E_ESTADO="$estado" E2E_PORTA_API="$porta" E2E_PORTA_CONTROLE="$controle_da_tag" E2E_CONSOLIDACAO="$consolidacao" \
     pnpm --dir "$raiz/apps/api" exec tsx test/e2e-pdv/servidor.ts >"$log" 2>&1 &
   pid=$!
   limite=$((SECONDS + 180))
@@ -141,12 +159,23 @@ for tag in "${tags[@]}"; do
   done
 
   status=0
-  (
-    cd "$temporario/apps/pdv"
-    GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
-      dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \
-      "${filtro[@]}" "$@"
-  ) || status=$?
+  if ((dois_caixas)); then
+    echo "compatibilidade: $tag — DoisCaixasE2ETests antes do roteiro (o preço semeado do produto)"
+    (
+      cd "$temporario/apps/pdv"
+      GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
+        dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 1 \
+        --filter-class "$classe_dois_caixas"
+    ) || status=$?
+  fi
+  if [[ $status -eq 0 ]]; then
+    (
+      cd "$temporario/apps/pdv"
+      GENESIS_E2E_API="http://127.0.0.1:$porta/" GENESIS_E2E_ESTADO="$estado" GENESIS_E2E_EXIGIR=1 \
+        dotnet test --project tests/GenesisPDV.E2E.Tests -c Release --fail-skips on --minimum-expected-tests 5 \
+        "${filtro[@]}" "$@"
+    ) || status=$?
+  fi
   if [[ $status -eq 0 ]]; then
     pnpm --dir "$raiz/apps/api" exec tsx test/e2e-pdv/conferir-compatibilidade.ts "$estado" "$versao" || status=$?
   fi
@@ -177,11 +206,11 @@ for tag in "${tags[@]}"; do
     echo "Últimas linhas do log da API:"
     tail -n 80 "$log" || true
     falhou=1
-    resumo+=("$tag: FALHOU")
+    resumo+=("$tag: FALHOU (quitadas $consolidacao)")
   else
     sufixo=""
     if ((ensaio)); then sufixo=" (com os ensaios do banco restaurado e da migração)"; fi
-    resumo+=("$tag: ok$sufixo")
+    resumo+=("$tag: ok, quitadas $consolidacao$sufixo")
   fi
   encerrar_api
   rm -rf "$temporario"

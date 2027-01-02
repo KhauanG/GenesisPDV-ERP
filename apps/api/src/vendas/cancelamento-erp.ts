@@ -24,10 +24,12 @@
  *   a v3 do `venda.finalizada` anunciada: `emitirValeDoCancelamento`, `vales-erp.ts`). O valor pago em vale
  *   da venda v3 volta ao vale (F3-B42; D215: `estornarValesDaVenda`, o `estorno_utilizacao` de cada pagamento), e a
  *   forma vale só para o resto (`valorADevolver` = total − `valorVale`): a venda paga só com vale não pede forma. O
- *   pago com um vale **já cancelado** (F3-B50) não volta a ele: entra no resto (`valorValeCancelado`). Até a
- *   Fase 4 a forma só fica na auditoria (`pendente_fase_4`, com o valor a devolver; `valor_volta_ao_vale` e
- *   `valor_a_devolver` ao lado): nenhum movimento de caixa (a sessão já fechou e foi conferida pelo que o caixa
- *   mandou, F3-B9), nenhuma conta corrente;
+ *   pago com um vale **já cancelado** (F3-B50) não volta a ele: entra no resto (`valorValeCancelado`). Nenhum
+ *   movimento de caixa (a sessão já fechou e foi conferida pelo que o caixa mandou, F3-B9). Com
+ *   `financeiro.integracao_ligada` (F4-B17, README da API › decisão 325), o estorno financeiro
+ *   (`aplicarEstornoDaVenda`): as parcelas a prazo canceladas, o cartão não pago cancelado (ou, já pago, a conta a
+ *   pagar à adquirente) e o que o cliente levou de volta como saída da conta da forma de devolução, em "Devoluções de
+ *   vendas"; desligada, a forma fica na auditoria (`pendente_fase_4`, com o valor a devolver), para o retroativo;
  * - **efeitos**: o estoque pelo núcleo do cancelamento do caixa (`vendas/estorno-venda.ts`, F3-B10: cada saída volta
  *   ao custo dela, `CANC_VENDA_PDV`/`ESTORNO_BAIXA_INSUMO`, os vazios conforme `pdv.cancelamento_devolve_vazios` da
  *   loja, a compensação do "Definir"), na data do cancelamento, sem terminal nem evento; `status = 'cancelada'` com
@@ -37,8 +39,9 @@
  *
  * - **a venda do ERP** (caixa 0, `canal = 'erp'`; F3-B57, README › decisão 284): sem sessão, sem terminal e sem caixa
  *   que leia a projeção. Pede a forma de devolução sempre que há valor a devolver (não há gaveta de onde o dinheiro
- *   tenha saído), e o que ficou a prazo (`valorAPrazo`, o crediário nunca recebido até a Fase 4) sai do valor a
- *   devolver: a venda só a prazo não pede forma nem emite vale, e a mista pede só para o recebido. O estoque volta
+ *   tenha saído), e o que ficou a crédito (`valorAPrazo`: a prazo, crédito do funcionário ou boleto, não recebido no
+ *   ato; em qualquer canal) sai do valor a devolver: a venda só a prazo não pede forma nem emite vale, e a mista pede
+ *   só para o recebido. O estoque volta
  *   pelo `CANC_VENDA_ERP` (e `ESTORNO_BAIXA_INSUMO` da ficha), a `vendas_status_pdv` não é gravada e a auditoria diz
  *   "do ERP" no lugar do caixa;
  *
@@ -67,6 +70,8 @@ import type { SessaoErp } from '../auth/auth.service.js';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import { lojaPermitida } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
+import { aplicarEstornoDaVenda, resumoEstornoDaVenda } from '../financeiro/integracao/aplicar-estornos.js';
+import { conferirContaDaDevolucao, contasDaDevolucao } from '../financeiro/integracao/conta-devolucao.js';
 import { estornarValesDaVenda, versaoDaVendaSql } from '../sync/handlers/vales.js';
 import { registrarStatusPdv } from '../sync/status-pdv.js';
 import { baixaInterna } from '../relatorios/comum-vendas.js';
@@ -127,9 +132,10 @@ export interface VendaParaCancelar {
    */
   valorValeCancelado: string;
   /**
-   * O que a venda do ERP (`canal = 'erp'`; F3-B57) deixou a prazo (os pagamentos aprovados e vivos de forma `a_prazo`,
-   * o crediário da D246): nunca foi recebido (não há contas a receber até a Fase 4, F3-Q41), então não se devolve ao
-   * cliente nem vira vale. Fora da venda do ERP, `'0.00'`.
+   * O que a venda deixou a crédito (os pagamentos aprovados e vivos de forma de crédito: a prazo, o crediário da D246,
+   * a caderneta do caixa; o crédito do funcionário; o boleto), em qualquer canal: não foi recebido no ato (sem a
+   * integração do financeiro ligada não há conta a receber, F3-Q41; com ela, a conta se desfaz no estorno, F4-B17),
+   * então não se devolve ao cliente nem vira vale.
    */
   valorAPrazo: string;
   /**
@@ -178,8 +184,8 @@ export async function lerVendaParaCancelar(
       cross join lateral (
         select coalesce(sum(pv.valor), 0)::numeric(15,2)::text as valor_a_prazo
           from pagamentos_venda pv join formas_pagamento fp on fp.id = pv.forma_pagamento_id
-         where pv.venda_id = v.id and v.canal = 'erp' and pv.status = 'aprovado' and pv.excluido_em is null
-           and fp.a_prazo) ap
+         where pv.venda_id = v.id and pv.status = 'aprovado' and pv.excluido_em is null
+           and (fp.a_prazo or fp.credito_funcionario or fp.e_boleto)) ap
      where v.id = ${vendaId} and v.status <> 'rascunho'
      ${travar ? sql`for update of v` : sql``}`);
   const r = rows[0];
@@ -372,9 +378,9 @@ export function bloqueioCancelamento(
 
 /**
  * O valor a devolver ao cliente fora do vale (D215): o total menos o que volta ao vale (nunca abaixo de zero); na baixa
- * interna, zero (F3-B52b: nenhum cliente pagou). Na venda do ERP sai também o que ficou a prazo (F3-B57,
- * `valorAPrazo`): o cliente não pagou essa parte, então ela não se devolve nem vira vale (a venda só a prazo não pede
- * forma; a mista pede só para o recebido). Função pura (`cancelamento-erp.spec.ts`).
+ * interna, zero (F3-B52b: nenhum cliente pagou). Sai também o que ficou a crédito (F3-B57, F4-B17: `valorAPrazo`, a
+ * prazo, crédito do funcionário ou boleto, em qualquer canal): o cliente não pagou essa parte no ato, então ela não se
+ * devolve nem vira vale (a venda só a prazo não pede forma; a mista pede só para o recebido). Função pura (`cancelamento-erp.spec.ts`).
  */
 export function valorADevolver(
   v: Pick<VendaParaCancelar, 'total' | 'valorVale'> &
@@ -505,6 +511,10 @@ export async function previaCancelamento(
     cascosARecolher: recolher,
     avisos: bloqueio === null ? avisosCancelamento(terminais) : [],
     vale,
+    // F4-B17: de onde o dinheiro do `dinheiro_cofre` sai (só quando a venda pede a forma e a integração está ligada).
+    ...(exige
+      ? await contasDaDevolucao(db, sessao, v.lojaId)
+      : { contasDevolucao: [], contaDevolucaoPadraoId: null }),
   };
 }
 
@@ -570,6 +580,11 @@ export async function cancelarVendaPeloErp(
   const bloqueio = bloqueioCancelamento(v, terminais, devolvidos.size > 0, naFila);
   if (bloqueio) throw erroDoBloqueio(bloqueio);
   const forma = formaDaDevolucao(v, dados.formaDevolucao);
+  // F4-B17: a conta escolhida para o dinheiro do cofre (conferida antes de gravar; nula = a padrão).
+  const contaDevolucaoId =
+    forma === 'dinheiro_cofre'
+      ? await conferirContaDaDevolucao(tx, sessao, v.lojaId, dados.contaCorrenteDevolucaoId)
+      : null;
   const avisos = avisosCancelamento(terminais);
   const aConfirmar = avisos.filter((a) => a.exigeConfirmacao);
   if (aConfirmar.length && !dados.confirmarAvisos)
@@ -642,6 +657,15 @@ export async function cancelarVendaPeloErp(
           dados.clienteValeId,
         )
       : null;
+  // F4-B17 (ERP 14.10): o estorno financeiro, com `financeiro.integracao_ligada`: as parcelas a prazo canceladas, o
+  // cartão não pago cancelado (ou a conta a pagar à adquirente) e o que o cliente levou de volta saindo da conta da
+  // forma de devolução. A pendência recusa com 422 e a transação inteira volta (quem cancela corrige o cadastro).
+  const financeiro = await aplicarEstornoDaVenda(tx, v.id, {
+    canal: 'erp',
+    origem: deps.origem,
+    formaDevolucao: forma,
+    contaDevolucaoId,
+  });
   const devolucao = forma ? ROTULOS_FORMA_DEVOLUCAO_CANCELAMENTO[forma] : null;
   await deps.auditoria.registrar(tx, deps.origem, {
     acao: 'cancelar',
@@ -665,6 +689,8 @@ export async function cancelarVendaPeloErp(
       cancelamento_origem: 'erp',
       motivo_cancelamento: dados.motivo,
       forma_devolucao: forma,
+      // F4-B17: a conta escolhida para o dinheiro do cofre (o retroativo a lê; sem ela, a padrão).
+      ...(contaDevolucaoId ? { conta_corrente_devolucao_id: contaDevolucaoId } : {}),
       // D215: o que voltou ao vale e o que foi devolvido ao cliente fora dele (sem isso, o registro diria que o
       // cliente recebeu o total e também o vale).
       valor_volta_ao_vale: v.valorVale,
@@ -685,18 +711,21 @@ export async function cancelarVendaPeloErp(
       // F3-B52b: a baixa interna não teve pagamento de cliente (sem forma nem valor a devolver).
       ...(v.baixaInterna ? { baixa_interna: true } : {}),
       avisos_confirmados: avisos.filter((a) => a.exigeConfirmacao).map((a) => a.codigo),
-      // O financeiro (a saída do cofre na conta corrente, a conta a receber, a consolidação) é da Fase 4: o que o
-      // cancelamento deixou registrado para ela.
-      pendente_fase_4: {
-        forma_devolucao: forma,
-        valor: forma ? aDevolver : null,
-        pagamentos_estornados: estornados.map((p) => ({
-          pagamento_venda_id: p.id,
-          forma: p.descricao_forma,
-          tipo_forma: p.tipo_forma,
-          valor: p.valor,
-        })),
-      },
+      // F4-B17: com a integração ligada, o que o estorno lançou; desligada, o que fica para o retroativo (F4-B19) ler.
+      ...(financeiro.situacao === 'desligada'
+        ? {
+            pendente_fase_4: {
+              forma_devolucao: forma,
+              valor: forma ? aDevolver : null,
+              pagamentos_estornados: estornados.map((p) => ({
+                pagamento_venda_id: p.id,
+                forma: p.descricao_forma,
+                tipo_forma: p.tipo_forma,
+                valor: p.valor,
+              })),
+            },
+          }
+        : resumoEstornoDaVenda(financeiro)),
     },
   });
   return {

@@ -21,17 +21,22 @@
  *   (F3-B10) dá a mais com o devolvido acumulado, no estoque da loja da venda (`lojas.estoque_id`); destino `avaria` no
  *   tipo Avaria. Sem saída própria (o Produzido pela ficha, o serviço, o produto sem controle de estoque) só o valor
  *   volta. A compensação do "Definir" como na troca;
- * - **a parte a prazo** da venda do ERP (README da API › decisão 287; a regra do cancelamento, F3-B57): o valor
- *   devolvido abate primeiro o a prazo ainda não abatido (`aPrazoAindaNaoAbatido`: o `valorAPrazo` da venda menos o
- *   que as devoluções do ERP ainda registradas já abateram, pela auditoria da gravação delas) e só o resto volta ao
- *   cliente (`divisaoDaDevolucao` do shared). O que abate não se devolve nem vira vale (o crediário nunca foi recebido;
- *   as parcelas são da Fase 4: `pendente_fase_4.a_prazo_abatido`). Com nada a devolver, não há vale nem forma: só a
- *   mercadoria entra, e a troca grava `dinheiro` com o valor a devolver zero (a coluna não aceita nulo). A venda do
- *   caixa e a de integração não têm a prazo pelo ERP: tudo volta, como antes;
+ * - **a parte a crédito** da venda (README da API › decisões 287 e 325; a regra do cancelamento, F3-B57): o valor
+ *   devolvido abate primeiro o a crédito ainda não abatido (`aPrazoAindaNaoAbatido`: o `valorAPrazo` da venda, a
+ *   prazo, crédito do funcionário ou boleto em qualquer canal, menos o que as devoluções do ERP ainda registradas já
+ *   abateram, pela auditoria da gravação delas) e só o resto volta ao cliente (`divisaoDaDevolucao` do shared). O que
+ *   abate não se devolve nem vira vale (o cliente não pagou no ato). Com `financeiro.integracao_ligada` (F4-B17), abate
+ *   as parcelas em aberto da venda, a última primeiro (`abaterAPrazoDaVenda`: a coberta inteira cancelada, o resto como
+ *   desconto, com o crédito recalculado; o que mudou fica em `financeiro.abatimentos` da auditoria, e o que não coube,
+ *   em `financeiro.a_prazo_nao_abatido`); desligada, fica em `pendente_fase_4.a_prazo_abatido`. Com nada a devolver,
+ *   não há vale nem forma: só a mercadoria entra, e a troca grava `dinheiro` com o valor a devolver zero (a coluna não
+ *   aceita nulo). A venda sem forma de crédito devolve tudo, como antes;
  * - **resolução** `vale_troca` (o vale do caixa 00 pela emissão do ERP do F3-B50, `emitirValeNoErp`: `origem_tipo =
- *   'troca'`, `movimentos_vale.troca_id`, só com a v3 do `venda.finalizada` anunciada, D230) ou `dinheiro` (só
- *   registrado até a Fase 4, F3-Q45: na auditoria, `pendente_fase_4`), do valor que volta. Os 4 dígitos do vale voltam
- *   uma única vez, na resposta; nunca na auditoria nem no log;
+ *   'troca'`, `movimentos_vale.troca_id`, só com a v3 do `venda.finalizada` anunciada, D230) ou `dinheiro` (com a
+ *   integração ligada, F4-B17, a saída da conta escolhida no modal, por padrão a de destino da sangria da loja, senão a
+ *   "Caixa – loja", em "Devoluções de vendas", com `origem_id` = a devolução; desligada, só registrado, F3-Q45:
+ *   `pendente_fase_4`), do valor que volta. Os 4 dígitos do vale voltam uma única vez, na resposta; nunca na auditoria
+ *   nem no log;
  * - **idempotência**: o `id` da devolução vem da tela; a repetição do mesmo pedido devolve a troca gravada (sem outro
  *   vale e sem os dígitos), e outro pedido com o mesmo id é 409;
  * - **venda de origem**: `itens_venda.quantidade_devolvida`, `vendas.devolucao` (`atualizarDevolucaoDaVenda`) e, na
@@ -39,9 +44,10 @@
  *
  * O **cancelamento da devolução** (`cancelarDevolucaoPeloErp`) estorna as entradas (`ESTORNO_DEVOLUCAO_ERP`, cada uma
  * com `estorno_de_id`), devolve a quantidade e a situação da venda e cancela o vale (e desfaz o abatimento do a prazo:
- * a devolução cancelada sai da conta da próxima); 409 com o vale já usado (uma
- * utilização não estornada, mesmo com o vale cancelado depois em Vendas › Vales, ou o saldo abaixo do emitido) ou com
- * reserva ativa de um caixa. Quem cancelou fica na auditoria (a `trocas` não tem a coluna).
+ * a devolução cancelada sai da conta da próxima; F4-B17: a saída do dinheiro estornada e as parcelas abatidas de volta,
+ * `desfazerFinanceiroDaDevolucao`); 409 com o vale já usado (uma utilização não estornada, mesmo com o vale cancelado
+ * depois em Vendas › Vales, ou o saldo abaixo do emitido), com reserva ativa de um caixa ou com parcela abatida que
+ * mudou depois (`a_prazo_alterado`). Quem cancelou fica na auditoria (a `trocas` não tem a coluna).
  */
 import {
   aPrazoAindaNaoAbatido,
@@ -69,10 +75,22 @@ import type { SessaoErp } from '../auth/auth.service.js';
 import type { AuditoriaService, OrigemAcao } from '../auditoria/auditoria.service.js';
 import { lojaPermitida } from '../autorizacao/lojas.js';
 import { ErroApi } from '../comum/erros.js';
+import { lerDiaNaLoja } from '../comum/fuso.js';
 import { lerConfiguracoes } from '../configuracoes/valores.js';
 import { itensTroca, movimentosVale, trocas, vales } from '../database/empresa/schema/index.js';
 import { compensarDefinir } from '../estoques/compensacao.js';
 import { lancarDocumento, lerCadastrosEstoque, type NovoMovimento } from '../estoques/movimentos.js';
+import { cortar } from '../financeiro/comum.js';
+import {
+  abaterAPrazoDaVenda,
+  aplicarSaidaDeDevolucao,
+  chaveFinanceiroPendenteDevolucao,
+  desfazerAbatimentoAPrazo,
+  estornarSaidaDeDevolucao,
+  type AbatimentoParcela,
+} from '../financeiro/integracao/aplicar-estornos.js';
+import { fecharPendente } from '../financeiro/integracao/aplicar-caixa.js';
+import { conferirContaDaDevolucao, contasDaDevolucao } from '../financeiro/integracao/conta-devolucao.js';
 import {
   anularLotesForaDoEstoque,
   entradasDoItem,
@@ -306,6 +324,10 @@ export async function previaDevolucao(
     resolucoes: resolucoesDisponiveis(comVale),
     valorAPrazo,
     vale,
+    // F4-B17: de onde o dinheiro devolvido sai (só com a integração ligada).
+    ...(bloqueio === null
+      ? await contasDaDevolucao(db, sessao, v.lojaId)
+      : { contasDevolucao: [], contaDevolucaoPadraoId: null }),
   };
 }
 
@@ -479,6 +501,11 @@ export async function devolverVendaPeloErp(
       { campos: { resolucao: ['O vale-troca ainda não está disponível'] } },
     );
   const emVale = comValor && resolucao === 'vale_troca';
+  // F4-B17: a conta escolhida para o dinheiro devolvido (conferida antes de gravar; nula = a padrão).
+  const contaDevolucaoId =
+    comValor && resolucao === 'dinheiro'
+      ? await conferirContaDaDevolucao(tx, sessao, v.lojaId, dados.contaCorrenteDevolucaoId)
+      : null;
 
   const { rows: caixa0 } = await tx.execute<{ id: string }>(sql`
     select id from caixas where loja_id = ${v.lojaId} and sistema and excluido_em is null limit 1`);
@@ -636,6 +663,36 @@ export async function devolverVendaPeloErp(
 
   const rotulo = comValor ? ROTULOS_RESOLUCAO_DEVOLUCAO_ERP[resolucao] : 'nada a devolver';
   const abateu = dec(abateAPrazo).gt(0);
+  // F4-B17 (ERP 14.10), com `financeiro.integracao_ligada`: o dinheiro devolvido sai da conta escolhida (por padrão a de
+  // destino da sangria da loja, senão a "Caixa – loja") em "Devoluções de vendas", com a devolução como documento; o
+  // abatido do a prazo reduz as parcelas em aberto da venda (a última primeiro). A pendência recusa com 422 (a
+  // transação volta).
+  const saida =
+    comValor && resolucao === 'dinheiro'
+      ? await aplicarSaidaDeDevolucao(
+          tx,
+          {
+            origemId: trocaId,
+            lojaId: v.lojaId,
+            valor: volta,
+            // O dia da devolução na loja (o retroativo relê o mesmo de `ocorrida_em`, F4-B19).
+            dia: await lerDiaNaLoja(tx, ocorrida, v.lojaId),
+            descricao: cortar(`Devolução ${codigo ?? ''} da venda ${v.numeroExibicao} (ERP)`, 150),
+            de: 'cofre',
+            contaCorrenteId: contaDevolucaoId,
+          },
+          { origem: deps.origem },
+        )
+      : null;
+  const abatimento = abateu
+    ? await abaterAPrazoDaVenda(
+        tx,
+        v.id,
+        abateAPrazo,
+        cortar(`Abatida pela devolução ${codigo ?? ''} da venda ${v.numeroExibicao}`, 255),
+      )
+    : null;
+  const lancado = (saida && saida.situacao !== 'desligada') || abatimento !== null;
   await deps.auditoria.registrar(tx, deps.origem, {
     acao: 'criar',
     entidade: 'trocas',
@@ -670,19 +727,34 @@ export async function devolverVendaPeloErp(
       // O vale da devolução (D230): o id e o código, nunca os dígitos de conferência.
       ...(valeEmitido ? { vale_emitido: { vale_id: valeEmitido.id, codigo: valeEmitido.codigo } } : {}),
       avisos_confirmados: aConfirmar.map((a: AvisoCancelamentoVenda) => a.codigo),
-      // F3-Q45: o dinheiro só fica registrado até o financeiro (a saída do cofre na conta corrente é da Fase 4), e o
-      // abatido do crediário também (as contas a receber da venda são da Fase 4, que as reduz por ele).
-      ...(comValor && resolucao === 'dinheiro'
+      // F4-B17: com a integração ligada, o que foi lançado (a saída e as parcelas abatidas, que o cancelamento da
+      // devolução desfaz por aqui). Desligada (F3-Q45), o dinheiro e o abatido do crediário ficam registrados para o
+      // retroativo (F4-B19).
+      ...(lancado
         ? {
-            pendente_fase_4: {
-              forma: 'dinheiro',
-              valor: volta,
-              ...(abateu ? { a_prazo_abatido: abateAPrazo } : {}),
+            financeiro: {
+              ...(saida?.situacao === 'lancado' ? { movimento: saida.movimentoId } : {}),
+              ...(contaDevolucaoId ? { conta_corrente_devolucao_id: contaDevolucaoId } : {}),
+              ...(abatimento
+                ? {
+                    abatimentos: abatimento.abatimentos,
+                    ...(dec(abatimento.restante).gt(0) ? { a_prazo_nao_abatido: abatimento.restante } : {}),
+                  }
+                : {}),
             },
           }
-        : abateu
-          ? { pendente_fase_4: { forma: null, valor: null, a_prazo_abatido: abateAPrazo } }
-          : {}),
+        : comValor && resolucao === 'dinheiro'
+          ? {
+              pendente_fase_4: {
+                forma: 'dinheiro',
+                valor: volta,
+                ...(contaDevolucaoId ? { conta_corrente_devolucao_id: contaDevolucaoId } : {}),
+                ...(abateu ? { a_prazo_abatido: abateAPrazo } : {}),
+              },
+            }
+          : abateu
+            ? { pendente_fase_4: { forma: null, valor: null, a_prazo_abatido: abateAPrazo } }
+            : {}),
     },
   });
   return {
@@ -878,6 +950,14 @@ export async function cancelarDevolucaoPeloErp(
   // Decisão 287: o abatimento do a prazo sai da conta com a troca cancelada (a próxima devolução volta a vê-lo).
   const [gravada] = await devolucoesErpDaVenda(tx, v.id, trocaId);
   const desfeito = gravada && dec(gravada.aPrazoAbatido).gt(0) ? gravada.aPrazoAbatido : null;
+  // F4-B17: o financeiro da devolução desfeito (a saída do dinheiro estornada, as parcelas abatidas de volta).
+  const financeiro = await desfazerFinanceiroDaDevolucao(
+    tx,
+    trocaId,
+    v.lojaId,
+    cortar(`Estorno da devolução ${t!.codigo ?? ''} da venda ${v.numeroExibicao} (cancelada no ERP)`, 150),
+    deps.origem,
+  );
   await deps.auditoria.registrar(tx, deps.origem, {
     acao: 'cancelar',
     entidade: 'trocas',
@@ -902,7 +982,57 @@ export async function cancelarDevolucaoPeloErp(
         ? { vale_cancelado: { vale_id: valeCancelado.id, codigo: valeCancelado.codigo } }
         : {}),
       ...(desfeito ? { valor_a_prazo_abatido_desfeito: desfeito } : {}),
+      ...(financeiro ? { financeiro } : {}),
     },
   });
   return { trocaId, movimentos: doc.movimentos.length };
+}
+
+/**
+ * Desfaz o financeiro da devolução cancelada (F4-B17): o movimento de saída do dinheiro estornado (o inverso, de origem
+ * `estorno`) e as parcelas que o abatimento mudou de volta (pelos registros `financeiro.abatimentos` da auditoria da
+ * devolução: o do online e os do retroativo que abateu o que faltava, F4-B19, todos juntos), e o `FINANCEIRO_PENDENTE`
+ * da saída que o retroativo não lançou fecha. Nada com a chave desligada e na devolução de antes da integração ainda
+ * não reprocessada; `null` quando não houve nada. A parcela
+ * abatida que mudou depois (recebida, renegociada, cancelada ou excluída) não volta sozinha: 409 `a_prazo_alterado` (a
+ * transação volta inteira), como o vale já usado, para o cliente não ficar sem o crédito de volta.
+ */
+async function desfazerFinanceiroDaDevolucao(
+  tx: DbEmpresa,
+  trocaId: string,
+  lojaId: string,
+  descricao: string,
+  origem: OrigemAcao,
+): Promise<Record<string, unknown> | null> {
+  const estorno = await estornarSaidaDeDevolucao(tx, trocaId, lojaId, descricao, { origem });
+  // Todos os registros com parcelas abatidas (o `criar` do online e cada marcador do retroativo, que abate só o que o
+  // online não achou em aberto), do mais novo para o mais antigo.
+  const { rows } = await tx.execute<{ abatimentos: AbatimentoParcela[] | null }>(sql`
+    select a.depois -> 'financeiro' -> 'abatimentos' as abatimentos from auditoria a
+     where a.entidade = 'trocas' and a.registro_id = ${trocaId} and a.acao in ('criar', 'editar')
+       and jsonb_typeof(a.depois -> 'financeiro' -> 'abatimentos') = 'array'
+     order by a.ocorrido_em desc, a.id desc`);
+  const abatimentos = rows.flatMap((r) => r.abatimentos ?? []);
+  const desfeito = abatimentos.length ? await desfazerAbatimentoAPrazo(tx, abatimentos) : null;
+  if (desfeito?.naoDesfeitos.length)
+    throw new ErroApi(
+      'CONFLITO',
+      `${desfeito.naoDesfeitos.length} parcela(s) a prazo que a devolução abateu mudaram depois (receberam pagamento, ` +
+        'foram renegociadas, canceladas ou excluídas): a devolução não se cancela. Desfaça a mudança no financeiro ' +
+        '(estorne o recebimento, por exemplo) e cancele de novo.',
+      { detalhes: { codigo: 'a_prazo_alterado', parcelas: desfeito.naoDesfeitos.map((a) => a.parcela_id) } },
+    );
+  // O `FINANCEIRO_PENDENTE` da saída que o retroativo não lançou (F4-B19): a devolução cancelada não tem mais o que
+  // lançar, e o retroativo não a lê de novo.
+  const pendenteFechado = await fecharPendente(
+    tx,
+    chaveFinanceiroPendenteDevolucao(trocaId),
+    'A devolução foi cancelada.',
+  );
+  if (!estorno && !desfeito && !pendenteFechado) return null;
+  return {
+    ...(estorno ? { movimento_estorno: estorno.movimentoId } : {}),
+    ...(desfeito ? { parcelas_desfeitas: desfeito.desfeitos } : {}),
+    ...(pendenteFechado ? { pendente_fechado: true } : {}),
+  };
 }

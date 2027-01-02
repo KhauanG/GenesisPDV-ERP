@@ -83,6 +83,17 @@ import {
 const verLucro = (s: SessaoErp) => s.permissoes.has('vendas.ver_lucro');
 
 /**
+ * As contas do financeiro que o detalhe da venda mostra (F4-B15b): a receber (a do pagamento e a da gorjeta) com
+ * `contas_receber.ver`, a pagar (a despesa da baixa interna) com `contas_pagar.ver` e também `vendas.ver_lucro`,
+ * porque o valor dela é o custo da venda (o mesmo que o `lucro` esconde).
+ */
+const contaVisivel =
+  (s: SessaoErp) =>
+  (c: Record<string, unknown>): boolean =>
+    s.permissoes.has(c.tipo === 'receber' ? 'contas_receber.ver' : 'contas_pagar.ver') &&
+    (c.origem !== 'baixa_interna' || verLucro(s));
+
+/**
  * Vendas (ERP 15.4), as vendas do PDV (Fase 1C, bloco C12): listagem com os filtros pelo dia operacional (D7), loja
  * (sem a loja de treino por padrão, O10), caixa, tipo, situação, devolução, operador, vendedor (F3-B28), forma de
  * pagamento e sessão de caixa, e os totalizadores; detalhe com Dados gerais, itens, pagamentos e o lucro
@@ -254,9 +265,17 @@ export class VendasController {
       if (!v) throw ErroApi.naoEncontrado('Venda não encontrada.');
       const visivelTroca = lojaVisivel(sessao, sql`t.loja_id`);
       const rascunhoErp = v.status === 'rascunho' && v.canal === 'erp';
-      const [{ rows: itens }, { rows: pagamentos }, formaDevolucao, trocas, alertas, formulario, orcamento] =
-        await Promise.all([
-          db.execute<Record<string, unknown>>(sql`
+      const [
+        { rows: itens },
+        { rows: pagamentos },
+        formaDevolucao,
+        trocas,
+        alertas,
+        formulario,
+        orcamento,
+        { rows: contas },
+      ] = await Promise.all([
+        db.execute<Record<string, unknown>>(sql`
           select i.id, i.sequencia, i.produto_id, pr.codigo as produto_codigo, i.descricao, i.codigo_lido, i.unidade,
                  i.quantidade::text as quantidade, i.preco_tabela::text as preco_tabela,
                  i.preco_unitario::text as preco_unitario, i.origem_preco, i.valor_bruto::text as valor_bruto,
@@ -279,7 +298,7 @@ export class VendasController {
             left join usuarios uc on uc.id = i.cancelado_por_id
            -- O rascunho do ERP (F3-B56) reaproveita a posição e deixa excluídas as linhas que sobraram.
            where i.venda_id = ${vendaId} and i.excluido_em is null order by i.sequencia`),
-          db.execute<Record<string, unknown>>(sql`
+        db.execute<Record<string, unknown>>(sql`
           select pg.id, pg.sequencia, pg.forma_pagamento_id, pg.descricao_forma, pg.tipo_forma, pg.valor::text as valor,
                  pg.valor_recebido::text as valor_recebido, pg.troco::text as troco, pg.parcelas, pg.status,
                  pg.bandeira_nome, pg.nsu, pg.autorizacao, ua.nome as autorizado_por_nome,
@@ -289,13 +308,30 @@ export class VendasController {
                           '[]'::json) as vencimentos
             from pagamentos_venda pg left join usuarios ua on ua.id = pg.autorizado_por_id
            where pg.venda_id = ${vendaId} and pg.excluido_em is null order by pg.sequencia`),
-          v.cancelamento_origem === 'erp' ? formaDevolucaoGravada(db, vendaId) : Promise.resolve(null),
-          lerTrocas(db, { vendaId }, visivelTroca),
-          lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
-          rascunhoErp ? formularioRascunhoGravado(db, vendaId) : Promise.resolve(null),
-          // A venda do ERP convertida de um orçamento (F3-B62): a escolha de preços e o desconto do item dele.
-          v.canal === 'erp' && v.orcamento_id ? lerOrcamentoDaVenda(db, vendaId) : Promise.resolve(null),
-        ]);
+        v.cancelamento_origem === 'erp' ? formaDevolucaoGravada(db, vendaId) : Promise.resolve(null),
+        lerTrocas(db, { vendaId }, visivelTroca),
+        lerAlertasVendas(db, alertasDaVendaSql(vendaId)),
+        rascunhoErp ? formularioRascunhoGravado(db, vendaId) : Promise.resolve(null),
+        // A venda do ERP convertida de um orçamento (F3-B62): a escolha de preços e o desconto do item dele.
+        v.canal === 'erp' && v.orcamento_id ? lerOrcamentoDaVenda(db, vendaId) : Promise.resolve(null),
+        // As contas do financeiro da venda (F4-B15b): as dela (`venda` e `baixa_interna`), os documentos do estorno do
+        // cancelamento (`estorno_venda` e a `devolucao` do cartão já pago, F4-B17) e a de outra venda religada a um
+        // pagamento desta (o transferido). O pagamento de cada uma: o vínculo, ou a chave `<pagamento>[:gorjeta]`.
+        db.execute<Record<string, unknown>>(sql`
+          select c.id, c.codigo, c.tipo, c.origem, c.descricao, c.valor_total::text as valor_total,
+                 coalesce((select pg.id from pagamentos_venda pg
+                            where pg.venda_id = ${vendaId} and pg.conta_financeira_id = c.id
+                              and pg.excluido_em is null limit 1),
+                          (select pg.id from pagamentos_venda pg
+                            where pg.venda_id = ${vendaId} and c.origem = 'venda' and c.origem_id = ${vendaId}
+                              and pg.id::text = split_part(c.origem_item, ':', 1))) as pagamento_venda_id
+            from contas_financeiras c
+           where c.excluido_em is null
+             and ((c.origem in ('venda', 'baixa_interna', 'estorno_venda', 'devolucao') and c.origem_id = ${vendaId})
+                  or c.id in (select pg.conta_financeira_id from pagamentos_venda pg
+                               where pg.venda_id = ${vendaId} and pg.excluido_em is null))
+           order by c.codigo`),
+      ]);
       // A parte do desconto do item que veio do orçamento (a mesma conta da gravação, com o teto do líquido mínimo).
       const descontoDoOrcamento = (i: Record<string, unknown>): string | null => {
         const io = i.item_orcamento_id ? orcamento?.itens.get(i.item_orcamento_id as string) : undefined;
@@ -453,6 +489,14 @@ export class VendasController {
         transportadoraNome: texto(v.transportadora_nome),
         trocas,
         alertas: alertas.map(alertaDaLinha),
+        contas: contas.filter(contaVisivel(sessao)).map((c) => ({
+          id: c.id as string,
+          codigo: Number(c.codigo),
+          tipo: c.tipo as 'receber' | 'pagar',
+          descricao: c.descricao as string,
+          valorTotal: c.valor_total as string,
+          pagamentoVendaId: texto(c.pagamento_venda_id),
+        })),
         // Custo gravado pela nuvem na aplicação (`custo_total`, C6b); sem ele (venda sem custo), sem lucro.
         lucro:
           lucro && v.custo_total !== null

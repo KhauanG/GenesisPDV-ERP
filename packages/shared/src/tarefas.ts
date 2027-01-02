@@ -50,6 +50,7 @@ export const ROTULOS_TIPO_TAREFA: Readonly<Record<string, string>> = {
   exportar_relatorio: 'Exportação de relatório',
   reprocessar_eventos: 'Reprocessamento de eventos do PDV',
   reprocessar_apos_lacuna: 'Reprocessamento depois da lacuna do PDV',
+  reprocessar_financeiro: 'Financeiro do passado (gerar ou conferir)',
 };
 
 export const ROTULOS_STATUS_TAREFA: Readonly<Record<StatusTarefa, string>> = {

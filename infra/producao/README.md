@@ -659,6 +659,14 @@ roda na rodada seguinte à que ela terminar; se ela implantou a mesma ponta da `
 implanta de novo e o `estado.json` fica `ok` (a ponta está no ar). Para tentar de novo um commit da `main` que falhou: o próximo merge, ou um
 pedido manual (acima).
 
+**O "Conferir" do financeiro perto de uma implantação** (Configurações › Financeiro do ERP; README da API › decisão
+328): a conferência lê a empresa inteira numa transação só leitura e segura as tabelas lidas até terminar, e a
+migração das empresas roda com a API anterior no ar e espera no máximo 10 s por uma trava. A conferência **cede**
+sozinha (para, sem gravar nada, quando vê a migração esperando), mas uma leitura única dela mais longa que os 10 s
+(numa empresa com muitos anos de financeiro) ainda pode fazer a migração falhar. Por isso, **não peça o Conferir
+logo depois de liberar um merge** que o vigia vai implantar; se a implantação falhar com `lock_not_available` na
+migração de uma empresa, o próximo merge (ou um pedido manual) a refaz.
+
 **Testado sem a VPS:** `infra/producao/teste/testar-vigia-implantacao.sh` (dublês de `id`, `systemctl` e `date`, o
 `git` de verdade sobre um repositório local com as tags e os merges, um `implantar-sem-actions.sh` falso; o
 `systemd-analyze verify` das unidades; a autoatualização completa do OP-B9 e a transição com o vigia do OP-B7 de
@@ -683,7 +691,7 @@ Decisões em [Decisões técnicas (vigia da implantação)](#decisões-técnicas
 | Reiniciar a API | `docker restart genesis-api` |
 | Migrar as empresas de novo (ex.: depois de uma falha) | `/opt/genesis/implantar.sh tarefa migrar-empresas` |
 | Diagnóstico da Fase 3 (migração 0029, F3-B1; README da API › decisão 220) | Sozinho, na implantação que aplica a 0029: o passo das migrações das empresas conta, só lendo, os pagamentos com vale, as vendas com orçamento e os itens com promoção já gravados (deve dar zero). Diferente de zero, sai uma linha `aviso: 0029_fase3_vales_trocas: diagnóstico da Fase 3: …` no log da implantação na VPS (não para nada; as contagens ficam também na auditoria da plataforma): mande ao suporte antes da R4 |
-| Comandos da API | `/opt/genesis/implantar.sh tarefa <comando> [--argumentos]` (`admin-criar`, `empresa-criar`, `empresa-provisionamento`, `migrar-controle`, `migrar-empresas`, `ncm-atualizar`, `particoes`, `recalcular-saldos`, `referencias`) |
+| Comandos da API | `/opt/genesis/implantar.sh tarefa <comando> [--argumentos]` (`admin-criar`, `empresa-criar`, `empresa-provisionamento`, `migrar-controle`, `migrar-empresas`, `ncm-atualizar`, `particoes`, `recalcular-saldos`, `referencias`, `reprocessar-financeiro`) |
 | Conferir o saldo de estoque pelo razão (sem `--corrigir` não altera saldo nem movimento, só resolve o alerta de saldo divergente quando dá "idêntico"; "idêntico" é o esperado) | `/opt/genesis/implantar.sh tarefa recalcular-saldos --empresa=<código>` (README da API › decisão 147; `docs/implantacao/checklist-fechamento-fase2.md`, passo 7) |
 | Atualizar a tabela NCM (simular antes) | `/opt/genesis/implantar.sh tarefa ncm-atualizar --simular` e, depois, sem o `--simular` ([Tabela NCM](#tabela-ncm-atualização-pela-plataforma-f2-b46)) |
 | Uso de memória (e a folga do sistema) | `docker stats --no-stream genesis-api genesis-web genesis-postgres genesis-armazenamento genesis-backup` / `free -h` |
