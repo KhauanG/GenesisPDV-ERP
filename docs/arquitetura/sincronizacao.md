@@ -132,8 +132,9 @@ conexão e sempre com fallback offline definido na especificação do PDV): `GET
 `POST /pix/cobrancas/{txid}/devolucao`, `GET /sync/consultas/vendas/busca` (por `codigo_ct`, por `loja`, `caixa` e `numero`, ou por `cpf`),
 `GET /sync/consultas/vendas/{id}/estado` (venda do próprio caixa, antes de cancelar ou trocar; F3-B45),
 `GET /sync/consultas/pessoas?q=` (prevista, **não implementada**, D208: pessoas fora da relevância da loja, por nome, CPF/CNPJ ou telefone, até 20 resultados, sem
-`senha_hash` — modelo 3.5.4 e 6.2, ERP 7.2), `GET /pessoas/{id}/credito`, `POST /pessoas/{id}/credito/reservar`,
-`DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (reserva de crédito, `reservas_credito`, 14.1),
+`senha_hash` — modelo 3.5.4 e 6.2, ERP 7.2), `GET /sync/consultas/pessoas/{id}/credito`,
+`POST /sync/consultas/pessoas/{id}/credito/reservar`, `PUT /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}/em-uso`,
+`DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (reserva de crédito, `reservas_credito`, 14.1; F4-B23),
 `POST /comandas`, `GET /comandas/{id}`, `POST /comandas/{id}/itens`,
 `POST /comandas/{id}/fechar` (comandas online, seção 9.20), `POST /operadores/autenticar` (senha do ERP validada
 online, 4.1), `GET /cep/{cep}`. Todo endpoint online que altera estado exige `X-Requisicao-Id` (20.4).
@@ -246,6 +247,8 @@ escala com `zod` (`/^-?\d{1,13}\.\d{2}$/` para dinheiro etc.) e recusa número J
 | 409 | `REQUISICAO_EM_ANDAMENTO` | Chamada online que altera estado repetida enquanto a original (mesmo terminal e `X-Requisicao-Id`) ainda está sendo atendida, além da espera de 10 s (20.4) | Repete com o mesmo id depois do `Retry-After` | sim |
 | 409 | `SALDO_INSUFICIENTE` | Reserva online do vale (14.4; F3-B45) que não cabe no disponível (o saldo menos as reservas ativas dos outros pagamentos), ou vale cancelado; `detalhes` com o saldo e o disponível | Mostra o disponível; com outra forma ou outro valor | não |
 | 409 | `RESERVA_DIVERGENTE` | O pagamento da reserva já é de outra reserva (outro terminal, vale ou venda), já foi baixado pela venda, ou a reserva foi liberada (`detalhes.motivo`; 14.4) | Bug do caixa: registra em `log_local`, não repete | não |
+| 409 | `LIMITE_CREDITO_INSUFICIENTE` | Reserva online do crédito (14.1; F4-B23) que não cabe no disponível (o limite efetivo menos o saldo aberto e as reservas vivas dos outros pagamentos); `detalhes` com o `limite`, o `saldo_aberto`, o `reservado` e o `disponivel` | Mostra o disponível; oferece a liberação `pdv.pagamento.exceder_limite_credito` (PDV 16.8) ou outra forma | não |
+| 409 | `CREDITO_BLOQUEADO` | Reserva online do crédito recusada pela pessoa: `detalhes.motivo` `inativa`, `manual` (`bloqueada_credito`), `atraso` (com o `atraso` e o `dias_bloqueio_atraso`) ou `nao_funcionario` (crédito de funcionário sem a categoria) (14.1; F4-B23). Na reserva, a forma é conferida antes do atraso (`nao_funcionario` antes de `atraso`) | Mostra o motivo. Só o `atraso` tem a liberação `pdv.pagamento.exceder_limite_credito` (14.1, falha em 3–5; PDV 16.8 item 4); `inativa`, `manual` e `nao_funcionario` não têm: outra forma | não |
 | 409 | `ORCAMENTO_INDISPONIVEL` | Reserva online do orçamento (9.19; F3-B60) recusada: `detalhes.motivo` `reservado` (a reserva vigente de outro terminal, com `numero_caixa` e `reservado_ate`), `convertido`, `cancelado`, `inativo` ou `excluido` | Mostra o motivo ("em uso no caixa 02 até 15:40"); o orçamento não é importado | não |
 | 413 | `LOTE_GRANDE_DEMAIS` | Lote acima dos limites (19.2) | Divide o lote ao meio e reenvia | sim |
 | 422 | `CODIGO_INVALIDO`, `CODIGO_EXPIRADO`, `CODIGO_USADO` (só a repetição da mesma requisição: tardia ou com o token já usado), `LIMITE_PLANO`, `CAIXA_OCUPADO` | Ativação (3.3); código usado/cancelado por outra ativação responde `CODIGO_INVALIDO` genérico | Mensagem específica no assistente | não |
@@ -4154,22 +4157,33 @@ garantiria unicidade em 11 dígitos.
 | 7 | `pdv.crediario_exige_online = true` e offline → recusa | `estado_conexao.online` |
 
 Falha em 3–5 → liberação com `pdv.pagamento.exceder_limite_credito` (PDV 16.8). **Online**, o PDV consulta também
-`GET /pessoas/{id}/credito` (tempo limite 2 s), que devolve o saldo aberto da nuvem (inclui vendas já enviadas por
-outros caixas); sem resposta, vale a regra local.
+`GET /sync/consultas/pessoas/{id}/credito[?pagamento_venda_id=]` (tempo limite 2 s), que devolve o crédito da nuvem
+(inclui vendas já enviadas por outros caixas); sem resposta, ou 404 sem `detalhes` (a API antiga), vale a regra local.
+A resposta (F4-B23; README da API › decisão 333): o `pessoa_id` canônico (o id que virou alias devolve a pessoa
+mesclada), o `limite` efetivo e o `limite_proprio`, o `saldo_aberto`, o `saldo_vencido`, o `maior_atraso_dias`, o
+`calculado_em` e a `versao` da linha de `saldos_credito_pessoas` (sem linha: zeros e nulos), o `reservado` (as reservas
+vivas dos outros pagamentos; a do `pagamento_venda_id` da query fica de fora), o `disponivel`
+(`limite − saldo_aberto − reservado`, nunca abaixo de zero), o `atraso` estimado hoje e o `dias_bloqueio_atraso`, e o
+bloqueio derivado (`bloqueada`, `motivo_bloqueio`: `inativa`, `manual` ou `atraso`, nessa ordem). O 404 da pessoa que
+a nuvem não tem (o cliente cadastrado no caixa que ainda não subiu) vem **sem `detalhes`**, como o da API antiga: vale a
+regra local. O 404 da reserva que não é deste terminal traz `detalhes.pagamento_venda_id`.
 
 **Reserva atômica de crédito (online).** Consultar não basta quando dois caixas online vendem a prazo ao mesmo cliente
 ao mesmo tempo. Antes de lançar o pagamento `a_prazo`/`credito_funcionario`/`e_boleto`, o PDV online chama
-`POST /pessoas/{id}/credito/reservar {valor, venda_id, pagamento_venda_id, requisicao_id}` (tempo limite 2 s,
-`X-Requisicao-Id`, 20.4). Mesmo desenho da reserva de vale (14.4, modelo 3.13.2), na tabela `reservas_credito`
-(modelo 3.9.9):
+`POST /sync/consultas/pessoas/{id}/credito/reservar {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}` (tempo
+limite 2 s, `X-Requisicao-Id`, 20.4; o mesmo id devolve a mesma resposta). Mesmo desenho da reserva de vale (14.4,
+modelo 3.13.2), na tabela `reservas_credito` (modelo 3.9.9); F4-Q12 = D305:
 
 | Item | Regra |
 |---|---|
-| Disponível na nuvem | `limite efetivo − saldos_credito_pessoas.saldo_aberto − Σ reservas_credito ativas de outros pagamentos`, calculado com `select … for update` na linha de `saldos_credito_pessoas` da pessoa (criada com zero se não existe) |
-| Resposta | `200 {reserva_id, expira_em}` ou `409 LIMITE_CREDITO_INSUFICIENTE {disponivel}` → o PDV oferece a liberação `pdv.pagamento.exceder_limite_credito` (PDV 16.8); a venda liberada segue sem reserva e cai na reconciliação (14.3) |
-| Consumo | Só pela aplicação do `venda.finalizada` que traz o mesmo `pagamento_venda_id`, na mesma transação que soma `saldos_credito_pessoas.saldo_aberto` (10.2) |
-| Liberação | `venda.cancelada` da venda em andamento ou `DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa) |
-| TTL | Longo: `now() + pdv.dias_max_offline dias` desde a criação (o pagamento a prazo é gravado logo em seguida e o caixa pode cair offline antes do push); tarefa a cada minuto marca `expirada` as vencidas |
+| Disponível na nuvem | `limite efetivo − saldos_credito_pessoas.saldo_aberto − Σ reservas_credito ativas e não vencidas de outros pagamentos`, calculado com a linha da **pessoa** `for no key update` (a mesma trava do recálculo do crédito que o push e a baixa tomam depois da 7300001; a rota não toma a 7300001); a linha do saldo só é lida, nunca criada (sem linha, saldo zero) |
+| Recusas | `409 CREDITO_BLOQUEADO {motivo}` (pessoa inativa ou excluída, `bloqueada_credito`, atraso acima de `financeiro.dias_bloqueio_atraso`, crédito de funcionário sem a categoria; só o `atraso` tem a liberação `pdv.pagamento.exceder_limite_credito`, os outros pedem outra forma); `409 LIMITE_CREDITO_INSUFICIENTE {limite, saldo_aberto, reservado, disponivel}` → o PDV oferece a liberação `pdv.pagamento.exceder_limite_credito` (PDV 16.8); a venda liberada segue sem reserva e cai na reconciliação (14.3); `409 RESERVA_DIVERGENTE {motivo}` (o pagamento já é de outra reserva, `outra_reserva`, ou já chegou na venda, `consumida`); `400 REQUISICAO_INVALIDA` (a `forma_pagamento_id` não é forma ativa de crédito) |
+| Resposta | `201 {reserva_id, pessoa_id, venda_id, pagamento_venda_id, valor, status, expira_em, em_uso_desde, limite, saldo_aberto, reservado, disponivel}` (o crédito depois da reserva, esta inclusive). O mesmo pagamento do mesmo terminal refaz a reserva com o valor novo |
+| Em uso | `PUT /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}/em-uso` quando o pagamento entra na venda gravada: a reserva passa a valer `pdv.dias_max_offline` dias (7 com a chave nula), sem encurtar; a vencida volta com as mesmas recusas da reserva nova; a liberada é `RESERVA_DIVERGENTE` |
+| Consumo | Só pela aplicação do `venda.finalizada` que traz o mesmo `pagamento_venda_id`, na mesma transação que soma `saldos_credito_pessoas.saldo_aberto` (10.2; F4-B23b) |
+| Liberação | `venda.cancelada` da venda em andamento (F4-B23b) ou `DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa) |
+| TTL | **10 min** desde a reserva (`RESERVA_CREDITO_TTL_MINUTOS`) e, depois do em-uso, `pdv.dias_max_offline` dias (F4-Q12 = D305). A vencida sai do disponível pela própria soma (`expira_em > now()`); a tarefa a cada minuto que a marca `expirada` e o `reservas_credito_em_uso` do heartbeat chegam no F4-B23b |
+| Concorrência com o push | A reserva e o push de uma venda a prazo da mesma pessoa se serializam na linha da pessoa: quem chega depois lê o que o outro gravou (a reserva vê o saldo somado pelo push; o push aceita a venda sempre, e o disponível seguinte conta as duas). Sem deadlock: a rota não toma a 7300001 |
 | Sem resposta em 2 s | Vale a regra local (risco aceito, 14.2) |
 
 O que o PDV **não** sabe offline: vendas a prazo de outros caixas ainda não sincronizadas, parcelas que venceram
@@ -4185,7 +4199,7 @@ escritório refazem o crédito na transação deles, com a base dos juros e da m
 | Risco | Exposição máxima | Mitigação |
 |---|---|---|
 | Mesmo cliente compra a prazo em N caixas offline | Até N × limite disponível | `pdv.crediario_exige_online` (por loja); `pdv.limite_valor_venda`; `pdv.dias_max_offline` |
-| Mesmo cliente compra a prazo em N caixas **online** ao mesmo tempo | Nenhuma com a reserva respondida; até N × limite quando a reserva não responde em 2 s | Reserva atômica `POST /pessoas/{id}/credito/reservar` (`reservas_credito`, 14.1) |
+| Mesmo cliente compra a prazo em N caixas **online** ao mesmo tempo | Nenhuma com a reserva respondida; até N × limite quando a reserva não responde em 2 s | Reserva atômica `POST /sync/consultas/pessoas/{id}/credito/reservar` (`reservas_credito`, 14.1) |
 | Cliente pagou parcelas no ERP mas o PDV não sabe | Recusa indevida (cliente pede liberação) | aviso SSE do fluxo `pessoas` (pull imediato, prioridade normal, 18.1); consulta online |
 | Cliente entrou em atraso enquanto o PDV estava offline | Venda a prazo concedida a inadimplente | Atraso estimado (regra 5) |
 | Funcionário usa crédito para si | — | Bloqueio por CPF (PDV 16.9) |
@@ -4869,7 +4883,7 @@ asserção auditada).
 | `POST /sync/push` por terminal | 60 / min | |
 | `POST /sync/heartbeat` por terminal | 6 / min | |
 | `GET /sync/arquivos/*` por terminal | 300 / min | |
-| Endpoints online por terminal | 120 / min | Desde o F3-B45: a consulta e as reservas de vale e as consultas de venda (`SYNC_ONLINE_POR_MINUTO`); o F4 "Outras lojas" tem o próprio (30 / min) |
+| Endpoints online por terminal | 120 / min | Desde o F3-B45: a consulta e as reservas de vale e as consultas de venda (`SYNC_ONLINE_POR_MINUTO`); a consulta e a reserva do orçamento (F3-B60) e, desde o F4-B23, a consulta e as reservas de crédito entram na mesma conta; o F4 "Outras lojas" tem o próprio (30 / min) |
 | Busca de vendas por CPF/CNPJ por terminal | 10 / min | F3-B45 (`SYNC_CONSULTA_CLIENTE_POR_MINUTO`), além do limite dos endpoints online; limites de privacidade (20.7) |
 | Conferência de 4 dígitos do vale na reserva online | 5 erros por vale e 10 por terminal em 15 min | D214 (F3-B45): conferido antes do resumo; só o dígito errado conta; `Retry-After` até o erro mais antigo sair da janela |
 | Por empresa (soma dos terminais) | 3.000 / min | Protege o banco da empresa |

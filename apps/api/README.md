@@ -13803,6 +13803,80 @@ pela recomendação, aval do dono de 24/12/2026).
        "idêntico" de novo, e 1 nos argumentos inválidos e na empresa que não existe; a trava consultiva presa por
        outra conexão, que faz a tarefa voltar com `executada: false`; o `calculado_em` igual ao `now()` da transação
        que recalculou, mesmo com a gravação bem depois do começo dela) e o `servicos-fundo.test.ts` (o agendamento).
+333. **Consulta e reserva de crédito online** (Fase 4, F4-B23; SYNC 2.5, 14.1, 20.3, 20.4; MD 3.9.9; F4-Q12 = D305;
+     sem migração; `sync/online/credito-online.ts` (novo), `sync/sync.controller.ts`, `servicos.ts`, `sync/erros.ts`;
+     os contratos em `packages/shared/src/sync/consultas-online.ts`, com os do vale e do orçamento; o plano dizia
+     `sync/contratos`). O desenho é o do vale (decisão 271): rotas
+     **fora do T13** no `/sync/consultas/*` (nenhum tipo nem versão em `versoes_schema`; a API antiga responde 404 sem
+     `detalhes` e o caixa segue pelo espelho), a mesma admissão (`admitirOnline`: o hardware, o terminal em desativação
+     recusado com 403 `ESCOPO_INVALIDO`, as 120 chamadas por minuto do terminal somadas às do vale e do orçamento) e as
+     que gravam pela idempotência do F3-B6 (`atenderOnline`, o mesmo `X-Requisicao-Id` devolve a mesma resposta com
+     `X-Genesis-Resposta-Repetida: 1`; o mesmo id com outro corpo é 422 `REQUISICAO_DIVERGENTE`), **sem `travaVersao`**:
+     só gravam `reservas_credito`, que não desce (`fn_versao_local`). Nada muda no caixa instalado: nenhum PDV publicado
+     chama as rotas; o cliente delas chega com o crediário no caixa (F4-B26), junto das fixtures compartilhadas (o
+     `ContratosTests` do PDV exige um record para cada fixture da pasta, então elas não entram antes do cliente, como as
+     do orçamento no F3-B60 → F3-B63; os contratos ficam conferidos por testes no `contratos.spec.ts`).
+     - **`GET /sync/consultas/pessoas/:id/credito[?pagamento_venda_id=]`**: a pessoa do id ou, se ele virou alias
+       (`pessoas_aliases` viva), a **canônica**, que volta no `pessoa_id`; o id de pessoa nenhuma é 404 **sem
+       `detalhes`** (o cliente que o caixa cadastrou e ainda não subiu: o caixa o trata como a API antiga, "sem
+       resposta", e segue pela regra local; plano › Padrões; os outros 404 das rotas trazem `detalhes`). O `limite` efetivo (`pessoas.limite_compras`, senão `financeiro.limite_credito_padrao`, lido
+       na hora como no resumo da pessoa; `limite_proprio` diz qual), o `saldo_aberto`, o `saldo_vencido`, o
+       `maior_atraso_dias`, o `calculado_em` e a `versao` da linha de `saldos_credito_pessoas` (**sem linha: zeros e
+       nulos**; a rota nunca a cria), o `reservado` (as reservas `ativa` com `expira_em > now()` dos **outros**
+       pagamentos: com o `pagamento_venda_id` da query, a deste fica de fora, para o caixa que vai refazer a própria
+       reserva), o `disponivel` (`limite − saldo_aberto − reservado`, nunca abaixo de zero), o `atraso` estimado hoje
+       (`atrasoCredito` do shared, no fuso da empresa, o mesmo da projeção, decisão 332), o `dias_bloqueio_atraso` e o
+       bloqueio **derivado**, sem coluna nova: o primeiro motivo de `MOTIVOS_CREDITO_BLOQUEADO` (`inativa`: a pessoa
+       inativa ou excluída; `manual`: `pessoas.bloqueada_credito`; `atraso`: `bloqueadoPorAtraso`, atraso >
+       `financeiro.dias_bloqueio_atraso`) em `bloqueada` e `motivo_bloqueio`.
+     - **`POST /sync/consultas/pessoas/:id/credito/reservar {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}`**
+       (201): primeiro o que não trava (a pessoa, a inativa e a bloqueada à mão recusadas com 409 `CREDITO_BLOQUEADO`;
+       a `forma_pagamento_id` opcional, que tem de ser uma forma ativa de crédito, a prazo, crédito de funcionário ou
+       boleto, senão 400 `REQUISICAO_INVALIDA`, e a de crédito de funcionário só para a pessoa com a categoria
+       `funcionario`, senão `CREDITO_BLOQUEADO` motivo `nao_funcionario`); depois a linha da pessoa `for no key update`,
+       a **mesma trava** do `recalcularCreditoPessoa` (que o push e a baixa tomam depois da 7300001): a linha do saldo só
+       é lida, sem trava e sem criar; a reserva do mesmo pagamento `for update` (de outro terminal, pessoa ou venda, 409
+       `RESERVA_DIVERGENTE` motivo `outra_reserva`; a `consumida`, ou o pagamento que já existe em `pagamentos_venda`,
+       isto é, a venda que chegou sem reserva do caixa offline, motivo `consumida`); o bloqueio por atraso (com o
+       `atraso` e o `dias_bloqueio_atraso` nos `detalhes`); e o disponível: acima dele, 409
+       `LIMITE_CREDITO_INSUFICIENTE` com o `limite`, o `saldo_aberto`, o `reservado` e o `disponivel`. A gravação é a
+       reserva `ativa` por **10 min** (`RESERVA_CREDITO_TTL_MINUTOS`, D305), com a loja do terminal e o `requisicao_id`
+       do `X-Requisicao-Id`; o mesmo pagamento do mesmo terminal refaz a reserva com o valor novo (o disponível conta só
+       os outros pagamentos), e a liberada volta a `ativa` pelo reservar. A resposta é a reserva e o crédito depois dela
+       (o `reservado` de todas as vivas, esta inclusive).
+     - **`PUT …/credito/reservas/:pagamento_venda_id/em-uso`** (200): a reserva **deste terminal** (a de outro é 404
+       com `detalhes.pagamento_venda_id`, como a que não existe), com a pessoa travada antes dela. A viva passa a valer
+       `pdv.dias_max_offline` dias da loja do terminal (7 com a chave nula, D35), sem encurtar e com o `em_uso_desde` da
+       primeira vez; a vencida (ou já `expirada`) volta com as mesmas recusas da reserva nova (o bloqueio e o
+       disponível, 409); a `consumida` volta como está; a `liberada` é 409 `RESERVA_DIVERGENTE` motivo `liberada`.
+       **`DELETE …/credito/reservas/:pagamento_venda_id`** (200): a `ativa` passa a `liberada` (`liberada_em`); as
+       outras voltam como estão.
+     - **As travas e o push**: a rota toma só a linha da pessoa (e a da reserva depois dela), nunca a 7300001. O push que
+       grava uma venda a prazo da mesma pessoa toma a 7300001 e depois a mesma linha (no recálculo do crédito): quem
+       chega depois espera o outro e lê o que ele gravou (a reserva vê o saldo que o push somou; o push não olha a
+       reserva, a venda do caixa é aceita sempre). O push já tem a linha da pessoa em `for key share` (a FK da venda e da
+       conta) quando pede a `for no key update`, e o Postgres não guarda a vez na fila para quem já tem uma trava na
+       linha: com as duas esperando a mesma transação, qualquer uma pode ir primeiro, e as duas ordens estão certas. O
+       teste fixa cada ordem por uma trava **depois** da linha da pessoa (a linha do saldo, que o push regrava; a da
+       reserva refeita), não pela própria linha.
+     - **Os erros novos** (`CODIGOS_SYNC`, SYNC 2.5): `LIMITE_CREDITO_INSUFICIENTE` e `CREDITO_BLOQUEADO` (409, o caixa
+       não repete igual). O limite e o `CREDITO_BLOQUEADO` de motivo `atraso` oferecem a liberação
+       `pdv.pagamento.exceder_limite_credito` ou outra forma (SYNC 14.1, falha em 3–5; PDV 16.8 itens 3 e 4); os
+       motivos `inativa`, `manual` e `nao_funcionario` não têm liberação: outra forma. Ficam no catálogo
+       do sync, não no `CODIGOS_ERRO` do shared (o contrato do ERP), como o `SALDO_INSUFICIENTE` e o
+       `RESERVA_DIVERGENTE` do vale; o plano os punha em `packages/shared/src/erros.ts`.
+     - **Fica para o F4-B23b**: o consumo da reserva pelo `venda.finalizada` (a `consumida`), a expiração na tarefa
+       por minuto (`manutencao-online.ts`) e o `reservas_credito_em_uso` do heartbeat. Até lá a reserva vencida sai do
+       reservado pela soma (`expira_em > now()`), com o `status` ainda `ativa`, e a reserva do pagamento que chegou na
+       venda conta no reservado até vencer (10 min, ou os dias do em-uso): o disponível fica menor que o real nesse
+       intervalo, nunca maior. Nenhuma pergunta nova ao dono (a F4-Q12 já decidida, D305).
+     - **Os testes**: `consultas-online-credito.test.ts` (a pessoa sem a linha do saldo, nada criado, e o limite
+       padrão; a projeção com o atraso estimado e o bloqueio por atraso; o alias e o id desconhecido (404 sem
+       `detalhes`); duas reservas ao
+       mesmo tempo com limite para uma; a reserva × o push de uma venda a prazo da mesma pessoa nas duas ordens; a
+       vencida fora do reservado e de volta pelo em-uso, ou recusada; o DELETE; o refazer e o `RESERVA_DIVERGENTE`; os
+       bloqueios e a forma que não é de crédito; a mesma requisição em sequência e ao mesmo tempo; o limite por minuto,
+       o terminal em desativação e o de outra empresa) e o `contratos.spec.ts` (os zod novos).
 
 ## O que ainda não foi feito (Fase 0)
 

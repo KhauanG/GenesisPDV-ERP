@@ -45,6 +45,7 @@ import { ConsultasSync } from './sync/consultas.js';
 import { IdempotenciaOnline } from './sync/online/idempotencia.js';
 import { CRON_MANUTENCAO_ONLINE, ManutencaoOnline } from './sync/online/manutencao-online.js';
 import { OrcamentosOnline } from './sync/online/orcamentos-online.js';
+import { CreditoOnline } from './sync/online/credito-online.js';
 import { ValesOnline } from './sync/online/vales-online.js';
 import { VendasOnline } from './sync/online/vendas-online.js';
 import { RecuperarSync } from './sync/recuperar.js';
@@ -132,6 +133,8 @@ export interface Servicos {
   manutencaoOnline: ManutencaoOnline;
   /** Consulta e reservas online do vale (F3-B45, decisão 271; SYNC 14.4). */
   valesOnline: ValesOnline;
+  /** Consulta e reserva online do crédito do cliente (F4-B23; SYNC 14.1). */
+  creditoOnline: CreditoOnline;
   /** Consulta e reserva online do orçamento (F3-B60, decisão 289; PDV 24.1). */
   orcamentosOnline: OrcamentosOnline;
   /** O estado da venda do caixa e a busca da venda para a troca (F3-B45, decisão 271). */
@@ -374,6 +377,7 @@ export function criarServicos(
     idempotencia: new IdempotenciaOnline(tenancy),
     manutencaoOnline,
     valesOnline: new ValesOnline(tenancy, auditoria),
+    creditoOnline: new CreditoOnline(tenancy),
     orcamentosOnline: new OrcamentosOnline(tenancy),
     vendasOnline: new VendasOnline(tenancy, auditoria),
     arquivosSync: new ArquivosSync({ tenancy, armazenamento }),

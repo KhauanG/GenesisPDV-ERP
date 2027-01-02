@@ -3270,25 +3270,31 @@ pessoa (pagamentos em caixas diferentes).
 | `status` | `varchar(10)` | não | `'ativa'` | `ativa`, `consumida`, `liberada`, `expirada` |
 | `em_uso_desde` | `timestamptz` | sim | — | A reserva que o caixa marcou em uso (o pagamento gravado, ainda sem push) |
 | `requisicao_id` | `uuid` | não | — | O `X-Requisicao-Id` da reserva (idempotente, SYNC 14.1) |
-| `expira_em` | `timestamptz` | não | — | `now() + pdv.dias_max_offline dias` (7 dias com a chave nula, roadmap D35) na criação (TTL longo: o pagamento a prazo é gravado logo em seguida e o caixa pode cair offline antes do push) |
+| `expira_em` | `timestamptz` | não | — | `now() + 10 min` na reserva (`RESERVA_CREDITO_TTL_MINUTOS`) e, no em-uso, `now() + pdv.dias_max_offline dias` (7 dias com a chave nula, roadmap D35), sem encurtar (F4-Q12 = D305; F4-B23) |
 | `consumida_em`, `liberada_em` | `timestamptz` | sim | — | |
 
 - `uq_reservas_credito_pagamento (pagamento_venda_id)`; `ix_reservas_credito_pessoa_id_status (pessoa_id, status)`;
   `ix_reservas_credito_terminal_id`, `ix_reservas_credito_loja_id`; `ck_reservas_credito_status`,
   `ck_reservas_credito_valor (valor > 0)`. Versão local (`fn_versao_local`): só da nuvem, não desce nem sobe. Criada na
-  0038 (F4-B21; README da API › decisão 331); as rotas vêm no F4-B23.
+  0038 (F4-B21; README da API › decisão 331); as rotas chegaram no F4-B23 (decisão 333), o consumo e a expiração no
+  F4-B23b.
 - **Disponível na nuvem** = limite efetivo (`pessoas.limite_compras ?? financeiro.limite_credito_padrao`) −
   `saldos_credito_pessoas.saldo_aberto` − Σ `valor` das reservas ativas (`status = 'ativa' and expira_em > now()`) de
-  outros pagamentos. `POST /pessoas/{id}/credito/reservar {valor, venda_id, pagamento_venda_id, requisicao_id}` grava a
-  reserva com `select … for update` na linha de `saldos_credito_pessoas` da pessoa (criada com zero se não existe) e
-  responde `200 {reserva_id, expira_em}` ou `409 LIMITE_CREDITO_INSUFICIENTE {disponivel}`; `GET /pessoas/{id}/credito`
-  também desconta as reservas ativas de outros pagamentos.
+  outros pagamentos (F4-B23; README da API › decisão 333). `POST /sync/consultas/pessoas/{id}/credito/reservar
+  {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}` grava a reserva com a linha da **pessoa** `for no key
+  update` (a mesma trava do recálculo do crédito; a linha de `saldos_credito_pessoas` só é lida, nunca criada: sem ela,
+  saldo zero) e responde `201` com a reserva e o crédito depois dela, ou `409 LIMITE_CREDITO_INSUFICIENTE {limite,
+  saldo_aberto, reservado, disponivel}` ou `409 CREDITO_BLOQUEADO {motivo}` (pessoa inativa, `bloqueada_credito`,
+  atraso, crédito de funcionário sem a categoria); `GET /sync/consultas/pessoas/{id}/credito` também desconta as
+  reservas ativas de outros pagamentos. O mesmo pagamento do mesmo terminal refaz a reserva (`requisicao_id` novo);
+  `PUT …/reservas/{pagamento_venda_id}/em-uso` grava o `em_uso_desde` e estende o `expira_em`.
 - **Consumo**: só pela aplicação do `venda.finalizada` que traz o mesmo `pagamento_venda_id`, na mesma transação que
   soma o pagamento a `saldos_credito_pessoas.saldo_aberto` (`status = 'consumida'`, `consumida_em`).
 - **Liberação**: `venda.cancelada` da venda em andamento (B) ou
-  `DELETE /pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa) → `status = 'liberada'`,
-  `liberada_em`.
-- **Expiração**: tarefa a cada minuto marca `expirada` as reservas `ativa` com `expira_em <= now()`. Venda a prazo
+  `DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa; F4-B23) →
+  `status = 'liberada'`, `liberada_em`.
+- **Expiração**: tarefa a cada minuto marca `expirada` as reservas `ativa` com `expira_em <= now()` (F4-B23b; até lá a
+  vencida sai do disponível pela soma). Venda a prazo
   liberada com `pdv.pagamento.exceder_limite_credito` depois de um `409` segue sem reserva e cai na reconciliação
   (sincronizacao.md 14.3).
 

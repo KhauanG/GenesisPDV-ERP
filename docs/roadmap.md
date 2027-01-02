@@ -681,7 +681,7 @@ crédito funcionário e boleto com limite de crédito.
 - [ ] Integração financeira das vendas e do caixa: consolidação `por_sessao`/`por_venda`, formas não quitadas por venda com taxa da adquirente, cancelamentos com estorno, sangria/reforço para conta de destino, e a **despesa quitada pelo custo das baixas internas**, inclusive as gravadas antes desta fase, a partir do `custo_total` da venda e do `plano_contas_id` da forma, sem as canceladas (a mesma condição `baixaInterna` dos relatórios, F3-B52b) (PDV 16.14; D236) (ERP 14.10; decisão D8)
 - [ ] **Reprocessamento retroativo**: tarefa idempotente que gera o financeiro de todas as vendas e sessões de caixa recebidas desde a Fase 1
 - [ ] Projeção `saldos_credito_pessoas` e tarefa diária de atraso (MD 3.5.3)
-- [ ] Consulta online `GET /pessoas/{id}/credito` e **reserva atômica de crédito** `POST /pessoas/{id}/credito/reservar {valor, venda_id, pagamento_venda_id, requisicao_id}` com a tabela `reservas_credito` (mesmo desenho da reserva de vale): `select … for update` em `saldos_credito_pessoas`, reserva consumida pela aplicação do `venda.finalizada`, TTL longo, liberação quando o pagamento é removido (SYNC 14.1, 14.2)
+- [ ] Consulta online `GET /sync/consultas/pessoas/{id}/credito` e **reserva atômica de crédito** `POST /sync/consultas/pessoas/{id}/credito/reservar {venda_id, pagamento_venda_id, valor, forma_pagamento_id?}` com a tabela `reservas_credito` (mesmo desenho da reserva de vale): a linha da pessoa `for no key update` (a mesma trava do recálculo do crédito), reserva consumida pela aplicação do `venda.finalizada`, TTL de 10 min e, no em-uso, os dias máximos offline (F4-Q12 = D305), liberação quando o pagamento é removido (SYNC 14.1, 14.2). **As rotas (consulta, reservar, em-uso, liberar) feitas no F4-B23** (README da API › decisão 333); o consumo, a expiração por minuto e o heartbeat no F4-B23b
 - [ ] Reconciliação na nuvem com alerta `LIMITE_CREDITO_EXCEDIDO` (SYNC 14.3)
 
 **PDV**
@@ -700,7 +700,7 @@ MD 3.5.3, 3.9, 3.12.4 · SYNC 14.1–14.3 · ERP 7.2, 9.7, 13.3, 13.4, 14 · PDV
 - [ ] Fechamento de um mês da loja piloto: total de vendas por forma de pagamento = contas a receber geradas; saldo do "Caixa – loja" = abertura + vendas em dinheiro + reforços − sangrias.
 - [ ] O reprocessamento retroativo gera exatamente o mesmo financeiro que a integração online geraria (comparação automática).
 - [ ] Venda cancelada estorna baixas e cancela parcelas em aberto.
-- [ ] Crediário respeita o limite com dois caixas online **por meio da reserva** `POST /pessoas/{id}/credito/reservar`: dois caixas tentam vender a prazo ao mesmo cliente ao mesmo tempo e, quando o limite não cobre as duas vendas, só uma reserva é aceita; a reserva é consumida pelo `venda.finalizada` e a de venda abandonada expira. Sem resposta em 2 s vale a regra local (risco aceito, SYNC 14.2); o comportamento offline segue a decisão D9 e está documentado.
+- [ ] Crediário respeita o limite com dois caixas online **por meio da reserva** `POST /sync/consultas/pessoas/{id}/credito/reservar`: dois caixas tentam vender a prazo ao mesmo cliente ao mesmo tempo e, quando o limite não cobre as duas vendas, só uma reserva é aceita; a reserva é consumida pelo `venda.finalizada` e a de venda abandonada expira. Sem resposta em 2 s vale a regra local (risco aceito, SYNC 14.2); o comportamento offline segue a decisão D9 e está documentado.
 - [ ] NF-e de fornecedor com duplicatas gera contas a pagar com os vencimentos do XML.
 
 ### Riscos

@@ -24,7 +24,9 @@ import {
   buscaVendasQuerySchema,
   codigoOrcamentoParamSchema,
   codigoValeParamSchema,
+  creditoPessoaQuerySchema,
   idParamSchema,
+  reservarCreditoSchema,
   reservarValeSchema,
 } from '@genesis/shared';
 import { z } from 'zod';
@@ -42,6 +44,7 @@ import {
 } from './contratos.js';
 import { ErroSync } from './erros.js';
 import { atenderOnline, corpoDoTerminal, noTerminal } from './atendimento.js';
+import { OPERACOES_RESERVA_CREDITO } from './online/credito-online.js';
 import { admitirOnline } from './online/limites-online.js';
 import { OPERACOES_RESERVA_ORCAMENTO } from './online/orcamentos-online.js';
 import { corpoReservaNoResumo, ErroConferenciaVale, OPERACOES_RESERVA_VALE } from './online/vales-online.js';
@@ -290,6 +293,109 @@ export class SyncController {
       (ctx) => {
         admitirOnline(ctx.terminal);
         return this.s.valesOnline.liberar(ctx, ctx.corpo.valeId, ctx.corpo.pagamentoId);
+      },
+    );
+  }
+
+  // -------------------------------------------------------------------------------------------------------------
+  // Consulta e reserva online do crédito do cliente (Fase 4, F4-B23; SYNC 14.1, 20.4; MD 3.9.9; decisão 333). O
+  // desenho do vale: fora do T13, o hardware exigido, o terminal em desativação recusado e o limite por minuto
+  // (`admitirOnline`); as que gravam sem `travaVersao` (`reservas_credito` não desce).
+
+  /** O crédito do cliente na nuvem (o id que virou alias responde pela pessoa canônica). */
+  @Get('consultas/pessoas/:id/credito')
+  consultarCredito(
+    @Param('id') id: string,
+    @Query() query: unknown,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.noTerminal(req, res, 'consulta-online', (t) => {
+      admitirOnline(t);
+      const q = validarSync(creditoPessoaQuerySchema, query);
+      return this.s.creditoOnline.consultar(validarSync(idParamSchema, id), q.pagamento_venda_id ?? null);
+    });
+  }
+
+  /** Reserva o valor no limite do cliente por 10 min (D305); `201` com a reserva. */
+  @Post('consultas/pessoas/:id/credito/reservar')
+  @CorpoJson(CORPO_RESERVA_VALE)
+  reservarCredito(
+    @Param('id') id: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_CREDITO.reservar,
+        parametros: { id },
+        corpo: CORPO_RESERVA_VALE,
+        status: 201,
+        validar: (c) => ({
+          pessoaId: validarSync(idParamSchema, id),
+          ...validarSync(reservarCreditoSchema, c),
+        }),
+      },
+      (ctx) => {
+        admitirOnline(ctx.terminal);
+        return this.s.creditoOnline.reservar(ctx, ctx.corpo.pessoaId);
+      },
+    );
+  }
+
+  /** O pagamento a prazo foi gravado no caixa: a reserva vale até `pdv.dias_max_offline` dias. */
+  @Put('consultas/pessoas/:id/credito/reservas/:pagamento/em-uso')
+  reservaCreditoEmUso(
+    @Param('id') id: string,
+    @Param('pagamento') pagamento: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_CREDITO.emUso,
+        parametros: { id, pagamento_venda_id: pagamento },
+        validar: () => ({
+          pessoaId: validarSync(idParamSchema, id),
+          pagamentoId: validarSync(idParamSchema, pagamento),
+        }),
+      },
+      (ctx) => {
+        admitirOnline(ctx.terminal);
+        return this.s.creditoOnline.emUso(ctx, ctx.corpo.pessoaId, ctx.corpo.pagamentoId);
+      },
+    );
+  }
+
+  /** O pagamento a prazo removido no caixa: a reserva ativa passa a `liberada`. */
+  @Delete('consultas/pessoas/:id/credito/reservas/:pagamento')
+  liberarReservaCredito(
+    @Param('id') id: string,
+    @Param('pagamento') pagamento: string,
+    @Req() req: RequisicaoGenesis,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return atenderOnline(
+      this.s,
+      req,
+      res,
+      {
+        operacao: OPERACOES_RESERVA_CREDITO.liberar,
+        parametros: { id, pagamento_venda_id: pagamento },
+        validar: () => ({
+          pessoaId: validarSync(idParamSchema, id),
+          pagamentoId: validarSync(idParamSchema, pagamento),
+        }),
+      },
+      (ctx) => {
+        admitirOnline(ctx.terminal);
+        return this.s.creditoOnline.liberar(ctx, ctx.corpo.pessoaId, ctx.corpo.pagamentoId);
       },
     );
   }

@@ -30,6 +30,18 @@ export const CODIGOS_SYNC = {
    */
   RESERVA_DIVERGENTE: 409,
   /**
+   * A reserva online de crédito não cabe no disponível do cliente (o limite menos o saldo em aberto e as reservas ativas
+   * dos outros pagamentos; SYNC 14.1; F4-B23): `detalhes` com o limite, o saldo, o reservado e o disponível. O caixa
+   * oferece a liberação `pdv.pagamento.exceder_limite_credito` ou outra forma; não repete igual.
+   */
+  LIMITE_CREDITO_INSUFICIENTE: 409,
+  /**
+   * O crédito da pessoa está bloqueado (SYNC 14.1; F4-B23): `detalhes.motivo` é `inativa`, `manual`, `atraso` (com o
+   * `atraso` e o `dias_bloqueio_atraso`) ou `nao_funcionario`. O caixa não repete igual; só o `atraso` tem a liberação
+   * `pdv.pagamento.exceder_limite_credito` (PDV 16.8 item 4), os outros pedem outra forma.
+   */
+  CREDITO_BLOQUEADO: 409,
+  /**
    * O orçamento não pode ser reservado (PDV 24.1; F3-B60): outro caixa com a reserva vigente (`detalhes.numero_caixa` e
    * `reservado_ate`), ou já convertido, cancelado, inativo ou excluído (`detalhes.motivo`). O caixa não repete: avisa e
    * não importa.

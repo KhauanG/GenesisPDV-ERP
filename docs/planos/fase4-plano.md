@@ -1662,6 +1662,22 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   pessoa sem linha de saldo (nada criado); alias e id desconhecido.
 - **Pronto:** a consulta e a reserva respondem como as do vale.
 - **Depende de:** F4-B21, F4-B22.
+- **Feito (02/01/2027, PR-36; README da API › decisão 333; sem migração, sem mudança no PDV nem no ERP).** As quatro rotas em
+  `credito-online.ts`, no desenho do vale (a admissão, o limite por minuto, o `atenderOnline` sem `travaVersao`), registradas no
+  `sync.controller.ts` e no `servicos.ts`; os zod em `packages/shared/src/sync/consultas-online.ts`. A consulta devolve, além do
+  pedido, o `pessoa_id` canônico, o `limite_proprio`, o `dias_bloqueio_atraso`, o `motivo_bloqueio` e a `versao`; a resposta da
+  reserva traz a reserva e o crédito depois dela. O bloqueio é a pessoa inativa ou excluída (`inativa`), o `bloqueada_credito`
+  (`manual`), o atraso (`atraso`) e o crédito de funcionário sem a categoria (`nao_funcionario`), pela `forma_pagamento_id`
+  **opcional** no corpo (a forma que não é de crédito é 400). A trava é a linha da pessoa `for no key update` e depois a da reserva;
+  a linha do saldo só é lida. O em-uso também revive a já `expirada` e, ao reviver, repete as recusas da reserva nova (o bloqueio e
+  o disponível); a `liberada` é `RESERVA_DIVERGENTE`. Desvios: os dois erros novos (`LIMITE_CREDITO_INSUFICIENTE` e
+  `CREDITO_BLOQUEADO`, 409) ficam no `CODIGOS_SYNC` da API e na SYNC 2.5, como os do vale, e não no `CODIGOS_ERRO` do shared (o
+  contrato do ERP); os contratos ficam com os do vale em `consultas-online.ts`, não em `sync/contratos`; as fixtures
+  compartilhadas chegam com o cliente do PDV (F4-B26), porque o `ContratosTests` do PDV exige um record para cada fixture. O teste
+  do push nas duas ordens fixa a vez por uma trava **depois** da linha da pessoa (a do saldo ou a da reserva): o push já tem a
+  pessoa em `for key share` (as FKs da venda e da conta) quando pede a `for no key update`, e o Postgres não guarda a fila para quem
+  já tem trava na linha, então prender a própria linha no teste não decide quem vai primeiro (as duas ordens estão certas).
+  O consumo, a expiração por minuto e o heartbeat ficam no F4-B23b (até lá a vencida sai do reservado pela soma).
 
 #### F4-B23b – Reserva de crédito: consumo, heartbeat e expiração
 - **Tamanho:** M · **Rigor:** completo (sincronização, concorrência)
