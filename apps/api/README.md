@@ -13865,8 +13865,8 @@ pela recomendação, aval do dono de 24/12/2026).
        motivos `inativa`, `manual` e `nao_funcionario` não têm liberação: outra forma. Ficam no catálogo
        do sync, não no `CODIGOS_ERRO` do shared (o contrato do ERP), como o `SALDO_INSUFICIENTE` e o
        `RESERVA_DIVERGENTE` do vale; o plano os punha em `packages/shared/src/erros.ts`.
-     - **Fica para o F4-B23b**: o consumo da reserva pelo `venda.finalizada` (a `consumida`), a expiração na tarefa
-       por minuto (`manutencao-online.ts`) e o `reservas_credito_em_uso` do heartbeat. Até lá a reserva vencida sai do
+     - **Fica para o F4-B23b** (feito, decisão 334): o consumo da reserva pelo `venda.finalizada` (a `consumida`), a
+       expiração na tarefa por minuto (`manutencao-online.ts`) e o `reservas_credito_em_uso` do heartbeat. Até lá a reserva vencida sai do
        reservado pela soma (`expira_em > now()`), com o `status` ainda `ativa`, e a reserva do pagamento que chegou na
        venda conta no reservado até vencer (10 min, ou os dias do em-uso): o disponível fica menor que o real nesse
        intervalo, nunca maior. Nenhuma pergunta nova ao dono (a F4-Q12 já decidida, D305).
@@ -13877,6 +13877,71 @@ pela recomendação, aval do dono de 24/12/2026).
        vencida fora do reservado e de volta pelo em-uso, ou recusada; o DELETE; o refazer e o `RESERVA_DIVERGENTE`; os
        bloqueios e a forma que não é de crédito; a mesma requisição em sequência e ao mesmo tempo; o limite por minuto,
        o terminal em desativação e o de outra empresa) e o `contratos.spec.ts` (os zod novos).
+334. **O ciclo da reserva de crédito fora das rotas: consumo, liberação, expiração e heartbeat** (Fase 4, F4-B23b;
+     SYNC 10.1, 14.1, 20.4, 21.1; MD 3.9.9; F4-Q12 = D305; sem migração; `sync/online/credito-online.ts`,
+     `sync/online/manutencao-online.ts`, `sync/heartbeat.ts`, `sync/handlers/{vendas,cancelamento}.ts` e o
+     `heartbeatSchema` em `packages/shared/src/sync/contratos.ts`). Completa a decisão 333 no desenho do vale (decisão
+     271), com a **mesma ordem de travas das rotas**: a linha da pessoa (`for no key update`, a do recálculo do
+     crédito) antes da reserva, as pessoas em ordem de id quando são várias (`travarPessoasDasReservas`: lê as pessoas
+     das reservas do filtro sem trava, trava as linhas delas e só então faz o `update` com o mesmo filtro; a
+     `pessoa_id` de uma reserva nunca muda).
+     - **Consumo no `venda.finalizada`** (`consumirReservasCredito`; qualquer versão, pelo `id` de cada pagamento do
+       payload): a reserva `ativa`, **e também a vencida e a `expirada`** (deixaram de segurar o limite, e a venda que
+       chegou é a delas, como no vale), passa a `consumida` com o `consumida_em`; a `liberada` fica (o caixa removeu o
+       pagamento; o que chegou com o mesmo id foi gravado sem reserva). Vai **no fim** da transação do evento, depois do
+       financeiro (o `recalcularCreditoPessoa`, que soma a conta no `saldo_aberto` e trava a pessoa) e da relevância
+       `compra` (que toca a pessoa): a 7300001, a pessoa e então a reserva, e depois dela a transação não pede mais a
+       linha de pessoa nenhuma, então a reserva que uma rota acabou de gravar para o pagamento entra no `update` sem
+       ciclo. Consome com a integração do financeiro desligada também (o caixa online reservou; a venda chegou; o
+       crédito online não acompanha a venda por conta nenhuma). O resultado e a auditoria da venda levam o
+       `reservas_credito_consumidas`; o reenvio (`ja_existia`) não repete. O plano dizia "depois da trava da pessoa":
+       a do financeiro já vale quando ele roda, e a do consumo garante a ordem quando ele não roda (a chave desligada
+       ou a venda sem forma a prazo com a reserva de outro pagamento).
+     - **Com o financeiro da venda `pendente` não consome** (da revisão do bloco): o gerador que pede um cadastro
+       (`plano_ausente`, `conta_corrente_ausente`, `parcelas_divergentes`…) ou a recusa do núcleo (`nucleo_recusou`,
+       desfeita no savepoint) não gravam conta nenhuma, e o `saldo_aberto` da pessoa fica sem a venda; consumir ali
+       deixaria o disponível maior que o real na hora, e outro caixa online reservaria o mesmo limite. A reserva segue
+       `ativa` (no em-uso, pelos dias do `pdv.dias_max_offline`) e conta no reservado até vencer. O **retroativo**
+       (F4-B19, decisão 327) que gera a conta da venda consome as reservas dos pagamentos gravados dela
+       (`consumirReservasCreditoDaVenda`, na fase das vendas, com a 7300001 do lote e a pessoa travada antes da
+       reserva; o crédito da pessoa refeito no fim do lote, como sempre). A pendência que dura mais que a reserva deixa
+       o disponível maior que o real até o reprocessamento: é o mesmo de qualquer venda a prazo com o financeiro
+       pendente (ela fica fora do saldo aberto com ou sem reserva), e o `FINANCEIRO_PENDENTE` crítico é o aviso; o
+       "nunca maior" abaixo vale para a janela da rota, não para a pendência.
+     - **Liberação na forma B do `venda.cancelada`** (`liberarReservasCreditoDaVenda`): as `ativa` com o `venda_id`
+       dela (também a do pagamento removido antes do cancelamento, que não vem no payload) ou com um
+       `pagamento_venda_id` do payload passam a `liberada`, logo depois das do vale (o vale, depois a pessoa: nenhuma
+       rota toma as duas); `reservas_credito_liberadas` no resultado e na auditoria.
+     - **Expiração na tarefa por minuto** (`expirarReservasCreditoVencidas`, no mesmo `ManutencaoOnline` e na mesma
+       trava consultiva do vale; `reservasCreditoExpiradas` no resumo): as `ativa` com `expira_em` vencido, em lotes de
+       5.000 com `for update skip locked` e sem travar a pessoa. Não espera a reserva que a rota, o push ou o heartbeat
+       travou e nunca entra em ciclo com eles nem com outra instância (a pulada vence no minuto seguinte); marcar a
+       vencida não muda disponível nenhum, porque a soma do reservado já a ignorava (`expira_em > now()`).
+     - **`reservas_credito_em_uso` no heartbeat** (`estenderReservasCreditoEmUso`; até 50, o mesmo
+       `MAX_RESERVAS_EM_USO_HEARTBEAT` do vale; opcional, o padrão é a lista vazia: o caixa instalado não manda e o
+       heartbeat sem o campo fica como estava, o que a matriz de compatibilidade cobre com as tags): só as reservas
+       **vivas** (`ativa` e não vencidas) **deste terminal** com esses pagamentos passam a valer
+       `pdv.dias_max_offline` dias da loja (7 com a chave nula), sem encurtar e com o `em_uso_desde` da primeira vez,
+       numa transação à parte depois da do vale (que vem depois da do heartbeat, a da linha do terminal); só com o
+       hardware registrado e o terminal `ativo`, como o do vale. A vencida e a `expirada` não voltam por aqui: quem as
+       traz de volta é o `PUT …/em-uso`, com o disponível e o bloqueio conferidos na hora (decisão 333). A fixture
+       `heartbeat.requisicao.json` não muda: o PDV passa a mandar o campo com o crediário no caixa (F4-B26 a F4-B28),
+       junto do record dele.
+     - **A janela que fica**: a reserva que a rota grava para um pagamento enquanto o push da venda dele ainda não fez
+       commit (a rota não vê o `pagamentos_venda` e o push não vê a reserva nova) fica `ativa` até vencer; o
+       disponível fica menor que o real nesse intervalo (os 10 min), nunca maior. O caixa só reserva antes de gravar o
+       pagamento, então isso só acontece com o caixa repetindo a reserva depois de já ter enviado a venda.
+     - **Nada muda no caixa instalado** nem no ERP; sem migração (as colunas e os índices são os da 0038; a expiração
+       usa o `status` e o `expira_em`, como a do vale, sem índice próprio). Nenhuma pergunta nova ao dono.
+     - **Os testes**: `consultas-online-credito.test.ts` (o consumo pela venda, também da vencida e da `expirada`, a
+       `liberada` e a de outro pagamento ficando, o disponível pela conta, a auditoria e o reenvio; o consumo ao mesmo
+       tempo que a reserva refeita do mesmo pagamento, sem deadlock, a refeita consumida; a abandonada na tarefa com o
+       relógio injetado, aos 9 min não e aos 11 sim, e a em uso ficando; duas expirações ao mesmo tempo com a linha
+       presa por outra conexão, `[2, 0]`, e a presa vencendo depois de solta; o heartbeat sem o campo e com ele, só a
+       viva deste terminal estendida; a forma B liberando pela venda e pelo pagamento do payload com outro `venda_id`,
+       com a auditoria da cancelada; a venda com o financeiro pendente sem consumir, a reserva no reservado e a recusa
+       do outro caixa, e o retroativo consumindo; a chave desligada com a v1 e a v2 consumindo) e o `contratos.spec.ts`
+       (o campo opcional, o máximo e o uuid).
 
 ## O que ainda não foi feito (Fase 0)
 

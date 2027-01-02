@@ -25,9 +25,20 @@
  * que grava a venda a prazo da mesma pessoa (a 7300001, depois a pessoa) espera a reserva ou é esperado por ela, sem
  * ciclo, e o disponível que cada lado lê depois da trava já conta o outro.
  *
- * Fica para o F4-B23b: o consumo da reserva pelo `venda.finalizada`, a expiração na tarefa por minuto e o
- * `reservas_credito_em_uso` do heartbeat. Até lá a reserva vencida (`expira_em <= now()`) sai do reservado pela soma,
- * que só conta as vivas, mesmo com o `status` ainda `ativa`.
+ * O ciclo da reserva fora das rotas (F4-B23b; README da API › decisão 334), sempre com a pessoa travada antes da
+ * reserva, como as rotas (a expiração não espera ninguém):
+ *
+ * - `consumirReservasCredito`: o `venda.finalizada` (qualquer versão) passa a `consumida` a reserva `ativa` ou
+ *   `expirada` de cada pagamento da venda, na transação do evento, depois da 7300001 (7300001 → pessoa → reserva),
+ *   salvo com o financeiro da venda `pendente` (sem conta, a reserva segue segurando o limite);
+ *   `consumirReservasCreditoDaVenda`, a mesma coisa no retroativo que gera a conta da venda que ficou pendente;
+ * - `liberarReservasCreditoDaVenda`: o `venda.cancelada` forma B (a venda que não existiu) libera as `ativa` da venda
+ *   e dos pagamentos dela;
+ * - `expirarReservasCreditoVencidas`: a tarefa por minuto (`manutencao-online.ts`) passa a `expirada` as `ativa`
+ *   vencidas, com `for update skip locked`, como a do vale; a soma do reservado já ignora a vencida, então o atraso da
+ *   tarefa não muda nenhum disponível;
+ * - `estenderReservasCreditoEmUso`: o `reservas_credito_em_uso` do heartbeat estende as vivas deste terminal, como o
+ *   `em-uso` que falhou, numa transação à parte.
  */
 import {
   atrasoCredito,
@@ -41,7 +52,7 @@ import {
   type RespostaConsultaCredito,
   type RespostaReservaCredito,
 } from '@genesis/shared';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { fusoDaEmpresa, hojeNaEmpresa } from '../../comum/fuso.js';
 import { lerConfiguracao, lerConfiguracoes } from '../../configuracoes/valores.js';
@@ -228,6 +239,26 @@ const cabe = (c: Credito, valor: string) => dec(valor).lte(dec(c.livre));
 async function travarPessoa(tx: DbEmpresa, pessoaId: string): Promise<void> {
   await tx.execute(sql`select 1 from pessoas where id = ${pessoaId} for no key update`);
 }
+
+/**
+ * Trava as linhas das pessoas das reservas que casam com `filtro` (em ordem de id, a mesma do recálculo de várias
+ * pessoas) e devolve quantas pessoas há. A leitura é sem trava, e a `pessoa_id` de uma reserva nunca muda (a rota
+ * recusa o refazer para outra pessoa): a reserva que saiu do filtro nesse meio fica de fora do `update` (o filtro se
+ * repete nele), e a que a rota acabou de gravar para uma pessoa não lida entra nele sem a trava dela, sem ciclo, porque
+ * quem chama não pede a `for no key update` de pessoa nenhuma depois.
+ */
+async function travarPessoasDasReservas(tx: DbEmpresa, filtro: SQL): Promise<number> {
+  const { rows } = await tx.execute<{ pessoa_id: string }>(
+    sql`select distinct pessoa_id from reservas_credito where ${filtro} order by pessoa_id`,
+  );
+  if (!rows.length) return 0;
+  const lista = `{${rows.map((r) => r.pessoa_id).join(',')}}`;
+  await tx.execute(sql`
+    select 1 from pessoas where id = any(${lista}::uuid[]) order by id for no key update`);
+  return rows.length;
+}
+
+const listaUuid = (ids: readonly string[]) => `{${[...new Set(ids.map((i) => i.toLowerCase()))].join(',')}}`;
 
 /** Os dias da reserva em uso na loja do terminal (D35; a mesma chave do vale). */
 async function diasEmUso(tx: DbEmpresa, lojaId: string): Promise<number> {
@@ -455,4 +486,118 @@ export class CreditoOnline {
     }
     return { pessoa, reserva: rows[0] };
   }
+}
+
+/** Linhas passadas a `expirada` por transação na tarefa por minuto (as vencidas mais antigas primeiro). */
+export const LOTE_EXPIRACAO_RESERVAS_CREDITO = 5_000;
+
+/**
+ * O consumo no `venda.finalizada` (SYNC 10.1, 14.1): a reserva de cada pagamento da venda (também a vencida e a já
+ * `expirada`, que deixaram de segurar o limite) passa a `consumida`, porque a venda a prazo já entrou no saldo aberto
+ * da pessoa pela conta (o financeiro gerado, antes desta chamada), ou não é acompanhada por conta nenhuma (a integração
+ * do financeiro desligada). **Quem chama não consome com o financeiro `pendente`**: sem conta, o `saldo_aberto` não tem
+ * a venda, e a reserva `ativa` segue segurando o limite até vencer; o retroativo que gera a conta a consome depois
+ * (`consumirReservasCreditoDaVenda`). Na transação do evento, com a 7300001 já presa; a pessoa antes da reserva (a
+ * ordem das rotas). A `liberada` fica: o caixa removeu o pagamento, e o pagamento com o mesmo id que chegou na venda foi
+ * gravado sem a reserva. Devolve quantas consumiu.
+ */
+export async function consumirReservasCredito(
+  tx: DbEmpresa,
+  pagamentoIds: readonly string[],
+): Promise<number> {
+  if (!pagamentoIds.length) return 0;
+  return consumir(tx, sql`pagamento_venda_id = any(${listaUuid(pagamentoIds)}::uuid[])`);
+}
+
+/**
+ * O consumo pelo retroativo (F4-B19; README da API › decisão 334): a venda do push que ficou com o financeiro
+ * `pendente` manteve a reserva dos pagamentos; quando o reprocessamento gera a conta dela, as reservas dos pagamentos
+ * gravados da venda (`pagamentos_venda`) passam a `consumida`, como no push. Na transação do lote, com a 7300001 presa;
+ * a pessoa antes da reserva. Devolve quantas consumiu (zero na venda sem reserva, a do ERP e a já consumida).
+ */
+export async function consumirReservasCreditoDaVenda(tx: DbEmpresa, vendaId: string): Promise<number> {
+  return consumir(
+    tx,
+    sql`pagamento_venda_id in (select id from pagamentos_venda where venda_id = ${vendaId.toLowerCase()})`,
+  );
+}
+
+/** A `ativa` ou `expirada` do filtro passa a `consumida`, com as pessoas travadas antes (em ordem de id). */
+async function consumir(tx: DbEmpresa, pagamentos: SQL): Promise<number> {
+  const filtro = sql`${pagamentos} and status in ('ativa', 'expirada')`;
+  if (!(await travarPessoasDasReservas(tx, filtro))) return 0;
+  const r = await tx.execute(sql`
+    update reservas_credito set status = 'consumida', consumida_em = now(), atualizado_em = now()
+     where ${filtro}`);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * O `venda.cancelada` forma B (SYNC 10.1, 14.1): a venda em andamento cancelada não existiu, então as reservas
+ * `ativa` dela (pelo `venda_id`, também a do pagamento removido antes do cancelamento, e pelos pagamentos do payload)
+ * passam a `liberada`, com as pessoas travadas antes. Devolve quantas liberou.
+ */
+export async function liberarReservasCreditoDaVenda(
+  tx: DbEmpresa,
+  vendaId: string,
+  pagamentoIds: readonly string[],
+): Promise<number> {
+  const filtro = sql`status = 'ativa' and (venda_id = ${vendaId.toLowerCase()}
+    or pagamento_venda_id = any(${listaUuid(pagamentoIds)}::uuid[]))`;
+  if (!(await travarPessoasDasReservas(tx, filtro))) return 0;
+  const r = await tx.execute(sql`
+    update reservas_credito set status = 'liberada', liberada_em = now(), atualizado_em = now()
+     where ${filtro}`);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * A tarefa por minuto (SYNC 14.1, 20.4): as reservas `ativa` vencidas passam a `expirada`, em lotes. Pega só as linhas
+ * livres (`skip locked`), como a `expirarReservasVencidas` do vale: não espera a reserva que uma rota, um push ou o
+ * heartbeat travou (a pessoa antes da reserva) e nunca entra num ciclo de travas com eles, nem com outra instância da
+ * tarefa; a pulada vence no minuto seguinte. Não trava a pessoa: a vencida já não conta no reservado
+ * (`expira_em > now()`), e marcá-la não muda disponível nenhum. `agora` só nos testes (o relógio injetado).
+ */
+export async function expirarReservasCreditoVencidas(
+  db: DbEmpresa,
+  agora?: Date,
+  lote = LOTE_EXPIRACAO_RESERVAS_CREDITO,
+): Promise<number> {
+  const limite = agora ? sql`${agora.toISOString()}::timestamptz` : sql`now()`;
+  const r = await db.execute(sql`
+    update reservas_credito r set status = 'expirada', atualizado_em = now()
+      from (select id from reservas_credito
+             where status = 'ativa' and expira_em <= ${limite}
+             order by expira_em
+             limit ${lote}
+             for update skip locked) v
+     where r.id = v.id`);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * `reservas_credito_em_uso` do heartbeat (SYNC 21.1): as reservas **vivas** deste terminal com esses pagamentos passam a
+ * valer `pdv.dias_max_offline` dias, como o `em-uso` que falhou. A vencida não volta por aqui (sem o disponível e o
+ * bloqueio conferidos na hora, quem decide é o `PUT …/em-uso`). Numa transação à parte, depois da do heartbeat (que
+ * trava a linha do terminal); as pessoas travadas antes das reservas, em ordem de id.
+ */
+export async function estenderReservasCreditoEmUso(
+  tenancy: Tenancy,
+  terminal: TerminalAutenticado,
+  pagamentoIds: readonly string[],
+): Promise<number> {
+  if (!pagamentoIds.length) return 0;
+  return tenancy.cx().transacao(async (tx) => {
+    const filtro = sql`terminal_id = ${terminal.terminalId}
+      and pagamento_venda_id = any(${listaUuid(pagamentoIds)}::uuid[])
+      and status = 'ativa' and expira_em > now()`;
+    if (!(await travarPessoasDasReservas(tx, filtro))) return 0;
+    const dias = await diasEmUso(tx, terminal.lojaId);
+    const r = await tx.execute(sql`
+      update reservas_credito
+         set em_uso_desde = coalesce(em_uso_desde, now()),
+             expira_em = greatest(expira_em, now() + make_interval(days => ${dias})), atualizado_em = now()
+       where ${filtro}`);
+    return r.rowCount ?? 0;
+  });
 }

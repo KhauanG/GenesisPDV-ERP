@@ -27,6 +27,7 @@ import {
   LIMITE_RECUPERAR_MAXIMO,
   MAXIMO_IDS_EVENTOS_STATUS,
   MAXIMO_SEQUENCIAS_LACUNA,
+  MAX_RESERVAS_EM_USO_HEARTBEAT,
   payloadAuditoriaRegistrosSchema,
   PROFUNDIDADE_MAXIMA_PAYLOAD,
   profundidadeAte,
@@ -208,6 +209,24 @@ describe('fixtures do protocolo de sincronização', () => {
     expect(`L99-C99-${NUMERO_VENDA_MAXIMO}`).toHaveLength(20);
     // `VC` + loja 2 + caixa 2 + sequencial 7 + DV (SYNC 13.4; `ck_vales_codigo ^VC[0-9]{12}$`).
     expect(`VC9999${VALE_NUMERO_MAXIMO}0`).toMatch(/^VC[0-9]{12}$/);
+  });
+
+  it('heartbeat: reservas_credito_em_uso (F4-B23b) é opcional como a do vale, com o mesmo máximo', () => {
+    const hb = ler('heartbeat.requisicao.json') as Record<string, unknown>;
+    // O caixa instalado não manda o campo: a lista vazia.
+    const { reservas_credito_em_uso: _ausente, ...semCampo } = hb;
+    expect(heartbeatSchema.parse(semCampo).reservas_credito_em_uso).toEqual([]);
+    const ids = (n: number) =>
+      Array.from({ length: n }, (_, i) => `0190a5b2-0000-7000-8000-${String(i).padStart(12, '0')}`);
+    expect(
+      heartbeatSchema.parse({ ...hb, reservas_credito_em_uso: ids(MAX_RESERVAS_EM_USO_HEARTBEAT) })
+        .reservas_credito_em_uso,
+    ).toHaveLength(MAX_RESERVAS_EM_USO_HEARTBEAT);
+    expect(
+      heartbeatSchema.safeParse({ ...hb, reservas_credito_em_uso: ids(MAX_RESERVAS_EM_USO_HEARTBEAT + 1) })
+        .success,
+    ).toBe(false);
+    expect(heartbeatSchema.safeParse({ ...hb, reservas_credito_em_uso: ['nao-e-uuid'] }).success).toBe(false);
   });
 
   it('chave com nome errado numa requisição é apontada (o zod só a descartaria)', () => {

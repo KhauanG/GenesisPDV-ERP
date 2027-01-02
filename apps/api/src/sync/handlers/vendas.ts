@@ -11,7 +11,9 @@
  * escrita; o vale que a nuvem não tem abre o `VALE_DESCONHECIDO` e é lançado quando chegar (D212; `handlers/vales.ts`).
  * A v3 recusa o pagamento em vale sem o `vale_id`, o `vale_id` em outra forma e o `transferido_de_id` que não é de uma
  * venda cancelada do caixa (`conferirPagamentosV3`). A v1 e a v2 com pagamento em vale gravam o pagamento sem baixar
- * vale nenhum.
+ * vale nenhum. A reserva de crédito do caixa online (F4-B23b; SYNC 14.1) de cada pagamento, em qualquer versão, passa a
+ * `consumida` no fim, com a pessoa travada antes (`consumirReservasCredito`), salvo com o financeiro `pendente` (a
+ * reserva fica `ativa`; o retroativo que gera a conta a consome).
  *
  * Regras do estoque (SYNC 10.2, com as decisões da 1C, README da API › decisão 133):
  * - estoque = `contexto.estoque_id` do envelope se ainda for válido e da loja do terminal (o atual ou um que ela já
@@ -142,6 +144,7 @@ import {
 import { tocarPessoas } from '../toque.js';
 import { ErroRegraEvento } from '../erros.js';
 import { dentroDaMargem, margemNumeracaoCaixa, ultimoNumeroConhecido } from '../numeracao.js';
+import { consumirReservasCredito } from '../online/credito-online.js';
 import { ALERTA_CADASTRO_PRODUTO, abrirAlertaCadastro } from './alertas.js';
 import {
   agregadoDivergente,
@@ -1798,6 +1801,18 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     prep.clienteId && prep.clienteVivo
       ? await relevanciaCompra(ctx, prep.clienteId, v.finalizada_em ?? null)
       : null;
+  // F4-B23b (SYNC 10.1, 14.1): a reserva de crédito do caixa online para cada pagamento da venda é consumida, com a
+  // pessoa travada antes (7300001 → pessoa → reserva). Depois do financeiro e da relevância, as outras escritas que
+  // tomam a linha da pessoa: daqui em diante a transação não pede mais nenhuma. Com o financeiro `pendente` não: sem
+  // conta, o `saldo_aberto` não tem a venda, e a reserva segue segurando o limite até o retroativo gerar a conta (e
+  // consumi-la) ou até vencer (README da API › decisão 334).
+  const reservasCreditoConsumidas =
+    financeiro.situacao === 'pendente'
+      ? 0
+      : await consumirReservasCredito(
+          tx,
+          p.pagamentos_venda.map((pg) => pg.id),
+        );
   await registrarAuditoriaPdv(ctx, {
     entidade: 'vendas',
     registroId: v.id,
@@ -1816,6 +1831,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
       compensacoes: compensacoes.length,
       ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
       ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
+      ...(reservasCreditoConsumidas ? { reservas_credito_consumidas: reservasCreditoConsumidas } : {}),
       ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
       ...(acerto ? { trocas_acertadas: resumoAcerto(acerto) } : {}),
       estoque_id: prep.estoqueId,
@@ -1833,6 +1849,7 @@ async function aplicarVenda(ctx: ContextoHandler, original: PayloadVendaFinaliza
     ...(compensacoes.length ? { compensacoes: compensacoes.length } : {}),
     ...(comodato.lancados ? { comodato: comodato.lancados } : {}),
     ...(valesDaVenda ? { vales: resumoValesDaVenda(valesDaVenda) } : {}),
+    ...(reservasCreditoConsumidas ? { reservas_credito_consumidas: reservasCreditoConsumidas } : {}),
     ...(trocasLigadas ? { trocas_imediatas: trocasLigadas } : {}),
     ...(acerto ? { trocas_acertadas: resumoAcerto(acerto) } : {}),
     ...(relevancia ? { relevancia_compra: relevancia } : {}),

@@ -33,7 +33,7 @@ export type Fluxo = (typeof FLUXOS)[number];
  */
 export const MAX_COMANDOS_HEARTBEAT = 100;
 
-/** Máximo de `reservas_vale_em_uso` num heartbeat (SYNC 21.1; F3-B45). */
+/** Máximo de `reservas_vale_em_uso` (F3-B45) e de `reservas_credito_em_uso` (F4-B23b) num heartbeat (SYNC 21.1). */
 export const MAX_RESERVAS_EM_USO_HEARTBEAT = 50;
 
 /** Alfabeto do código de ativação, sem caracteres ambíguos (0/O, 1/I/L) (SYNC 3.1). */
@@ -351,6 +351,12 @@ export const heartbeatSchema = z.object({
    * instalado não manda (o padrão é a lista vazia).
    */
   reservas_vale_em_uso: z.array(uuid).max(MAX_RESERVAS_EM_USO_HEARTBEAT).default([]),
+  /**
+   * Os pagamentos a prazo gravados no caixa cujo `venda.finalizada` ainda não foi confirmado (SYNC 14.1, 21.1; F4-B23b):
+   * a nuvem marca `em_uso_desde` e estende as reservas de crédito vivas deles, como o `PUT …/credito/reservas/…/em-uso`
+   * que falhou. O caixa instalado não manda (o padrão é a lista vazia); o PDV passa a mandar com o crediário no caixa.
+   */
+  reservas_credito_em_uso: z.array(uuid).max(MAX_RESERVAS_EM_USO_HEARTBEAT).default([]),
   eventos_resolvidos_ack: z.array(uuid).max(500).default([]),
   comandos_resultado: z
     .array(

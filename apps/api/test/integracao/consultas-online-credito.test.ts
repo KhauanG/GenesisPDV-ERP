@@ -19,7 +19,13 @@
  * - os bloqueios (manual, por atraso, a pessoa inativa, o crédito de funcionário sem a categoria) e a forma que não é de
  *   crédito (400);
  * - a mesma requisição (mesmo `X-Requisicao-Id`) em sequência e ao mesmo tempo; o limite por minuto; o terminal em
- *   desativação; o terminal de outra empresa.
+ *   desativação; o terminal de outra empresa;
+ * - o ciclo fora das rotas (F4-B23b; README da API › decisão 334): a venda consome a reserva do pagamento (também a
+ *   vencida e a `expirada`; a `liberada` fica), e o consumo ao mesmo tempo que a reserva refeita do mesmo pagamento
+ *   (sem deadlock, a refeita consumida); a abandonada vence na tarefa por minuto (relógio injetado: aos 9 min
+ *   não, aos 11 sim); duas expirações ao mesmo tempo e a reserva travada por outra conexão (o `skip locked`); o
+ *   `reservas_credito_em_uso` do heartbeat estende só as vivas deste terminal (o heartbeat sem o campo, do caixa
+ *   instalado, não mexe em nada); a forma B do `venda.cancelada` libera as reservas pela venda e pelos pagamentos.
  */
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -31,9 +37,14 @@ import {
   respostaReservaCreditoSchema,
   type Ativar,
 } from '@genesis/shared';
+import { drizzle, type NodePgClient } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
 import { uuidv7 } from 'uuidv7';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { executorLoteDoCliente, reprocessarFinanceiro } from '../../src/financeiro/integracao/retroativo.js';
+import { expirarReservasCreditoVencidas } from '../../src/sync/online/credito-online.js';
+import { ManutencaoOnline } from '../../src/sync/online/manutencao-online.js';
+import type { DbEmpresa } from '../../src/tenancy/tenancy.js';
 import {
   conectar,
   consultar,
@@ -1002,5 +1013,450 @@ describe('reservas online do crédito (F4-B23; SYNC 14.1, 20.4)', () => {
     expect((await reservar(estranho, pessoa, { valor: '1.00' })).status).toBe(404);
     expect((await liberar(estranho, pessoa, pg)).status).toBe(404);
     expect(await reservas(pessoa)).toHaveLength(2);
+  });
+});
+
+describe('consumo, expiração e heartbeat da reserva de crédito (F4-B23b; SYNC 10.1, 14.1, 21.1)', () => {
+  /** A tarefa por minuto com o relógio `minutos` à frente (0 = agora). */
+  const tarefa = (minutos = 0) =>
+    new ManutencaoOnline(
+      amb.servicos.controle,
+      amb.servicos.resolvedor,
+      amb.servicos.tenancy,
+      undefined,
+      () => new Date(Date.now() + minutos * 60_000),
+    );
+
+  const linhaReserva = async (pagamentoId: string) =>
+    (
+      await consultar<{ status: string; consumida_em: Date | null; liberada_em: Date | null }>(
+        emp.nomeBanco,
+        'select status, consumida_em, liberada_em from reservas_credito where pagamento_venda_id = $1',
+        [pagamentoId],
+      )
+    )[0];
+
+  it('a venda consome a reserva do pagamento (também a vencida e a expirada); a liberada e a de outro pagamento ficam', async () => {
+    const p = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const v = venda(p, '30.00', { pessoaId: pessoa });
+    const pg = v.pagamentos_venda[0]!.id;
+    expect(
+      (await reservar(p, pessoa, { valor: '30.00', vendaId: v.vendas.id, pagamentoId: pg })).status,
+    ).toBe(201);
+    const outroPg = uuidv7();
+    expect((await reservar(p, pessoa, { valor: '20.00', pagamentoId: outroPg })).status).toBe(201);
+    expect((await consultarCredito(p, pessoa)).body).toMatchObject({
+      reservado: '50.00',
+      disponivel: '50.00',
+    });
+
+    const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, 3)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { reservas_credito_consumidas: 1 },
+    });
+    expect(await linhaReserva(pg)).toMatchObject({ status: 'consumida', consumida_em: expect.any(Date) });
+    expect(await linhaReserva(outroPg)).toMatchObject({ status: 'ativa', consumida_em: null });
+    // A venda entrou no saldo aberto pela conta e saiu do reservado: o disponível não a conta duas vezes.
+    expect((await consultarCredito(p, pessoa)).body).toMatchObject({
+      saldo_aberto: '30.00',
+      reservado: '20.00',
+      disponivel: '50.00',
+    });
+    // A auditoria da venda registra o consumo; o reenvio é `ja_existia` e não mexe em nada.
+    const [aud] = await consultar<{ depois: Record<string, unknown> }>(
+      emp.nomeBanco,
+      "select depois from auditoria where entidade = 'vendas' and registro_id = $1 and acao = 'criar'",
+      [v.vendas.id],
+    );
+    expect(aud!.depois).toMatchObject({ reservas_credito_consumidas: 1 });
+    const [de] = await pushOk(p, [evento(p, 'venda.finalizada', v, 3)]);
+    expect(de, JSON.stringify(de)).toMatchObject({ status: 'aplicado', resultado: { ja_existia: true } });
+    expect(await linhaReserva(pg)).toMatchObject({ status: 'consumida' });
+
+    // A vencida que a tarefa ainda não marcou e a já `expirada` também são consumidas (deixaram de segurar o limite, e a
+    // venda que chegou é a delas).
+    const vencida = venda(p, '10.00', { pessoaId: pessoa });
+    const expirada = venda(p, '10.00', { pessoaId: pessoa });
+    const pgVencida = vencida.pagamentos_venda[0]!.id;
+    const pgExpirada = expirada.pagamentos_venda[0]!.id;
+    for (const [x, pgx] of [
+      [vencida, pgVencida],
+      [expirada, pgExpirada],
+    ] as const) {
+      expect(
+        (await reservar(p, pessoa, { valor: '10.00', vendaId: x.vendas.id, pagamentoId: pgx })).status,
+      ).toBe(201);
+      await vencer(pgx);
+    }
+    await consultar(
+      emp.nomeBanco,
+      "update reservas_credito set status = 'expirada' where pagamento_venda_id = $1",
+      [pgExpirada],
+    );
+    // A liberada (o caixa removeu o pagamento e o refez com o mesmo id, sem reserva) fica como está.
+    const semReserva = venda(p, '5.00', { pessoaId: pessoa });
+    const pgLiberada = semReserva.pagamentos_venda[0]!.id;
+    expect(
+      (await reservar(p, pessoa, { valor: '5.00', vendaId: semReserva.vendas.id, pagamentoId: pgLiberada }))
+        .status,
+    ).toBe(201);
+    expect((await liberar(p, pessoa, pgLiberada)).status).toBe(200);
+    const res = await pushOk(p, [
+      evento(p, 'venda.finalizada', vencida, 3),
+      evento(p, 'venda.finalizada', expirada, 3),
+      evento(p, 'venda.finalizada', semReserva, 3),
+    ]);
+    expect(res.map((x) => [x.status, x.resultado?.reservas_credito_consumidas])).toEqual([
+      ['aplicado', 1],
+      ['aplicado', 1],
+      ['aplicado', undefined],
+    ]);
+    expect((await linhaReserva(pgVencida))!.status).toBe('consumida');
+    expect((await linhaReserva(pgExpirada))!.status).toBe('consumida');
+    expect(await linhaReserva(pgLiberada)).toMatchObject({ status: 'liberada', consumida_em: null });
+    expect((await consultarCredito(p, pessoa)).body).toMatchObject({
+      saldo_aberto: '55.00',
+      reservado: '20.00',
+      disponivel: '25.00',
+    });
+  });
+
+  it('o consumo × a reserva refeita do mesmo pagamento ao mesmo tempo: o push espera a pessoa e consome a refeita, sem deadlock', async () => {
+    const vendedor = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const v = venda(vendedor, '40.00', { pessoaId: pessoa });
+    const pg = v.pagamentos_venda[0]!.id;
+    expect(
+      (await reservar(vendedor, pessoa, { valor: '30.00', vendaId: v.vendas.id, pagamentoId: pg })).status,
+    ).toBe(201);
+    const c = await conectar(emp.nomeBanco);
+    let push: Promise<Resultado[]>;
+    let reserva: Promise<{ status: number; body: Payload }>;
+    try {
+      await c.query('begin');
+      await c.query('select id from reservas_credito where pagamento_venda_id = $1 for update', [pg]);
+      // A ordem fixada: o caixa refaz a reserva com o valor final (trava a pessoa e para na própria linha)...
+      reserva = reservar(vendedor, pessoa, { valor: '40.00', vendaId: v.vendas.id, pagamentoId: pg }).then(
+        (r) => ({ status: r.status, body: r.body as Payload }),
+      );
+      await esperarPresos(c, 1, '%from reservas_credito%for update%');
+      // ...e a venda chega por outra conexão: a 7300001, o financeiro e a espera na linha da pessoa, antes da reserva.
+      push = pushOk(vendedor, [evento(vendedor, 'venda.finalizada', v, 3)]);
+      await esperarPresos(c, 1, TRAVA_PESSOA);
+      await c.query('commit');
+    } finally {
+      await c.end();
+    }
+    const [r, [p]] = await Promise.all([reserva!, push!]);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(p, JSON.stringify(p)).toMatchObject({
+      status: 'aplicado',
+      resultado: { reservas_credito_consumidas: 1 },
+    });
+    expect(await linhaReserva(pg)).toMatchObject({ status: 'consumida' });
+    expect((await consultarCredito(vendedor, pessoa)).body).toMatchObject({
+      saldo_aberto: '40.00',
+      reservado: '0.00',
+      disponivel: '60.00',
+    });
+  });
+
+  it('o financeiro pendente não consome: a reserva segue segurando o limite, e o retroativo que gera a conta a consome', async () => {
+    const p = await novoPonto();
+    const outro = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const v = venda(p, '30.00', { pessoaId: pessoa });
+    const pg = v.pagamentos_venda[0]!.id;
+    expect(
+      (await reservar(p, pessoa, { valor: '30.00', vendaId: v.vendas.id, pagamentoId: pg })).status,
+    ).toBe(201);
+    expect((await emUso(p, pessoa, pg)).status).toBe(200);
+    const planoVendas = await idDe("select id from planos_contas where chave_sistema = 'vendas_pdv'");
+    // A Caderneta sem o plano de contas: o gerador não lança nada (`plano_ausente`) e abre o FINANCEIRO_PENDENTE.
+    await consultar(emp.nomeBanco, 'update formas_pagamento set plano_contas_id = null where id = $1', [
+      caderneta,
+    ]);
+    try {
+      const [r] = await pushOk(p, [evento(p, 'venda.finalizada', v, 3)]);
+      expect(r, JSON.stringify(r)).toMatchObject({
+        status: 'aplicado',
+        resultado: { financeiro: { pendente: true, motivos: ['plano_ausente'] } },
+      });
+      expect(r!.resultado).not.toHaveProperty('reservas_credito_consumidas');
+      // Sem conta, o saldo aberto não tem a venda: a reserva fica `ativa` e segue contando no reservado, e o outro
+      // caixa online não reserva o limite inteiro.
+      expect(await linhaReserva(pg)).toMatchObject({ status: 'ativa', consumida_em: null });
+      expect((await consultarCredito(outro, pessoa)).body).toMatchObject({
+        saldo_aberto: '0.00',
+        reservado: '30.00',
+        disponivel: '70.00',
+      });
+      const recusa = await reservar(outro, pessoa, { valor: '100.00' });
+      expect(recusa.status, JSON.stringify(recusa.body)).toBe(409);
+      expect(recusa.body).toMatchObject({ erro: { codigo: 'LIMITE_CREDITO_INSUFICIENTE' } });
+    } finally {
+      await consultar(emp.nomeBanco, 'update formas_pagamento set plano_contas_id = $1 where id = $2', [
+        planoVendas,
+        caderneta,
+      ]);
+    }
+
+    // O cadastro corrigido e o retroativo (o comando): a conta da venda nasce, a pendência fecha e a reserva é
+    // consumida na mesma transação do lote; o disponível continua o mesmo, agora pela conta.
+    const c = await conectar(emp.nomeBanco);
+    try {
+      const db = drizzle(c as unknown as NodePgClient) as unknown as DbEmpresa;
+      await reprocessarFinanceiro({
+        origem: { origem: 'sistema', usuarioId: null, usuarioNome: 'db:reprocessar-financeiro' },
+        executarLote: executorLoteDoCliente(c),
+        ler: (fn) => fn(db),
+      });
+    } finally {
+      await c.end();
+    }
+    expect(await linhaReserva(pg)).toMatchObject({ status: 'consumida', consumida_em: expect.any(Date) });
+    expect((await consultarCredito(outro, pessoa)).body).toMatchObject({
+      saldo_aberto: '30.00',
+      reservado: '0.00',
+      disponivel: '70.00',
+    });
+    const [alerta] = await consultar<{ resolvido_em: Date | null }>(
+      emp.nomeBanco,
+      "select resolvido_em from alertas where tipo = 'FINANCEIRO_PENDENTE' and registro_id = $1",
+      [v.vendas.id],
+    );
+    expect(alerta!.resolvido_em).toEqual(expect.any(Date));
+  });
+
+  it('com a integração do financeiro desligada e na venda v1 e v2, a venda consome a reserva do pagamento', async () => {
+    const p = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const v1 = venda(p, '10.00', { pessoaId: pessoa });
+    const v2 = venda(p, '20.00', { pessoaId: pessoa });
+    for (const x of [v1, v2])
+      expect(
+        (
+          await reservar(p, pessoa, {
+            valor: x.vendas.total,
+            vendaId: x.vendas.id,
+            pagamentoId: x.pagamentos_venda[0]!.id,
+          })
+        ).status,
+      ).toBe(201);
+    // A chave não desliga pela rota depois de ligada (F4-B15b): só pelo banco, e volta no fim.
+    await consultar(
+      emp.nomeBanco,
+      "update configuracoes set valor = 'false'::jsonb where escopo = 'empresa' and chave = 'financeiro.integracao_ligada'",
+    );
+    try {
+      const res = await pushOk(p, [
+        evento(p, 'venda.finalizada', v1, 1),
+        evento(p, 'venda.finalizada', v2, 2),
+      ]);
+      expect(res.map((x) => [x.status, x.resultado?.reservas_credito_consumidas])).toEqual([
+        ['aplicado', 1],
+        ['aplicado', 1],
+      ]);
+      for (const x of [v1, v2])
+        expect(await linhaReserva(x.pagamentos_venda[0]!.id)).toMatchObject({ status: 'consumida' });
+      // Sem o financeiro, o crédito online não acompanha a venda por conta nenhuma: nada reservado, nada em aberto.
+      expect((await consultarCredito(p, pessoa)).body).toMatchObject({
+        saldo_aberto: '0.00',
+        reservado: '0.00',
+        disponivel: '100.00',
+      });
+    } finally {
+      await consultar(
+        emp.nomeBanco,
+        "update configuracoes set valor = 'true'::jsonb where escopo = 'empresa' and chave = 'financeiro.integracao_ligada'",
+      );
+    }
+  });
+
+  it('a abandonada vence na tarefa por minuto (relógio injetado: aos 9 min não, aos 11 sim); a em uso fica', async () => {
+    const p = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const [abandonada, emUsoPg] = [uuidv7(), uuidv7()];
+    expect((await reservar(p, pessoa, { valor: '40.00', pagamentoId: abandonada })).status).toBe(201);
+    expect((await reservar(p, pessoa, { valor: '30.00', pagamentoId: emUsoPg })).status).toBe(201);
+    expect((await emUso(p, pessoa, emUsoPg)).status).toBe(200);
+
+    const cedo = await tarefa(9).executar();
+    expect(cedo).toMatchObject({ executada: true, falhas: [] });
+    expect((await linhaReserva(abandonada))!.status).toBe('ativa');
+
+    const tarde = await tarefa(11).executar();
+    expect(tarde.falhas).toEqual([]);
+    expect(tarde.reservasCreditoExpiradas).toBeGreaterThanOrEqual(1);
+    expect((await reservas(pessoa)).map((r) => [r.pagamento_venda_id, r.status])).toEqual([
+      [abandonada, 'expirada'],
+      [emUsoPg, 'ativa'],
+    ]);
+    // O relógio de verdade ainda não chegou aos 10 min: a soma (`expira_em > now()`) ainda a contaria; a marca da
+    // tarefa é que a tira do reservado. Quem volta é só o em-uso (o caixa gravou o pagamento), com as recusas da nova.
+    expect((await consultarCredito(p, pessoa)).body).toMatchObject({
+      reservado: '30.00',
+      disponivel: '70.00',
+    });
+    expect((await emUso(p, pessoa, abandonada)).body).toMatchObject({ status: 'ativa', reservado: '70.00' });
+  });
+
+  it('duas expirações ao mesmo tempo e a reserva travada por outra conexão: o skip locked não espera nem repete', async () => {
+    const p = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const pgs = [uuidv7(), uuidv7(), uuidv7()];
+    for (const pg of pgs)
+      expect((await reservar(p, pessoa, { valor: '10.00', pagamentoId: pg })).status).toBe(201);
+    for (const pg of pgs) await vencer(pg);
+    // As vencidas de outros testes saem antes: daqui em diante as contas são só destas.
+    await tarefa().executar();
+    for (const pg of pgs)
+      await consultar(
+        emp.nomeBanco,
+        "update reservas_credito set status = 'ativa', expira_em = now() - interval '1 second' where pagamento_venda_id = $1",
+        [pg],
+      );
+
+    const [dona, a, b] = [
+      await conectar(emp.nomeBanco),
+      await conectar(emp.nomeBanco),
+      await conectar(emp.nomeBanco),
+    ];
+    try {
+      // A reserva do 1º pagamento presa por outra transação (a rota, o push ou o heartbeat no meio).
+      await dona.query('begin');
+      await dona.query('select id from reservas_credito where pagamento_venda_id = $1 for update', [pgs[0]]);
+      await a.query('begin');
+      await b.query('begin');
+      const db = (c: pg.Client) => drizzle(c as unknown as NodePgClient) as unknown as DbEmpresa;
+      // A primeira pega as duas livres e segura até o commit; a segunda, ao mesmo tempo, pula as três (duas presas pela
+      // primeira, uma pela dona) e volta com zero, sem esperar ninguém.
+      const n1 = await expirarReservasCreditoVencidas(db(a));
+      const n2 = await expirarReservasCreditoVencidas(db(b));
+      expect([n1, n2]).toEqual([2, 0]);
+      await a.query('commit');
+      await b.query('commit');
+      expect((await reservas(pessoa)).map((r) => r.status)).toEqual(['ativa', 'expirada', 'expirada']);
+      // A tarefa inteira também não para na presa; ela vence no minuto seguinte, depois de solta.
+      expect(await tarefa().executar()).toMatchObject({ executada: true, falhas: [] });
+      expect((await linhaReserva(pgs[0]!))!.status).toBe('ativa');
+      await dona.query('commit');
+      expect((await tarefa().executar()).reservasCreditoExpiradas).toBeGreaterThanOrEqual(1);
+      expect((await linhaReserva(pgs[0]!))!.status).toBe('expirada');
+      // Duas instâncias da tarefa ao mesmo tempo (a trava consultiva do controle deixa uma rodar por vez): sem falha.
+      const [t1, t2] = await Promise.all([tarefa().executar(), tarefa().executar()]);
+      expect([t1.falhas, t2.falhas]).toEqual([[], []]);
+    } finally {
+      await Promise.all([dona.end(), a.end(), b.end()]);
+    }
+  });
+
+  it('o reservas_credito_em_uso do heartbeat estende só as vivas deste terminal; o heartbeat sem o campo não mexe em nada', async () => {
+    const p = await novoPonto();
+    const outro = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const [viva, intocada, vencida, expirada, alheia] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+    for (const pg of [viva, intocada, vencida, expirada])
+      expect((await reservar(p, pessoa, { valor: '10.00', pagamentoId: pg })).status).toBe(201);
+    expect((await reservar(outro, pessoa, { valor: '10.00', pagamentoId: alheia })).status).toBe(201);
+    await vencer(vencida);
+    await consultar(
+      emp.nomeBanco,
+      "update reservas_credito set status = 'expirada', expira_em = now() - interval '1 second' where pagamento_venda_id = $1",
+      [expirada],
+    );
+    const antes = new Map((await reservas(pessoa)).map((r) => [r.pagamento_venda_id, r]));
+
+    // O caixa instalado não manda o campo (nem o do vale): nada muda.
+    const semCampo = await amb.http().post('/sync/heartbeat').set(cabecalhos(p.token)).send({});
+    expect(semCampo.status, JSON.stringify(semCampo.body)).toBe(200);
+    expect(new Map((await reservas(pessoa)).map((r) => [r.pagamento_venda_id, r]))).toEqual(antes);
+
+    const hb = await amb
+      .http()
+      .post('/sync/heartbeat')
+      .set(cabecalhos(p.token))
+      .send({ reservas_credito_em_uso: [viva.toUpperCase(), vencida, expirada, alheia] });
+    expect(hb.status, JSON.stringify(hb.body)).toBe(200);
+    const depois = new Map((await reservas(pessoa)).map((r) => [r.pagamento_venda_id, r]));
+    expect(depois.get(viva)!.em_uso_desde).toEqual(expect.any(Date));
+    const dias = minutosAte(depois.get(viva)!.expira_em) / 1440;
+    expect(dias).toBeGreaterThan(6.9);
+    expect(dias).toBeLessThanOrEqual(7);
+    // A vencida e a expirada não voltam por aqui (quem decide é o em-uso, com o disponível e o bloqueio); a de outro
+    // terminal e a que o caixa não citou ficam como estavam.
+    for (const pg of [intocada, vencida, expirada, alheia]) expect(depois.get(pg)).toEqual(antes.get(pg));
+
+    // A tarefa 11 min à frente vence as que não estão em uso.
+    await tarefa(11).executar();
+    const fim = new Map((await reservas(pessoa)).map((r) => [r.pagamento_venda_id, r.status]));
+    expect([viva, intocada, vencida, expirada, alheia].map((pg) => fim.get(pg))).toEqual([
+      'ativa',
+      'expirada',
+      'expirada',
+      'expirada',
+      'expirada',
+    ]);
+  });
+
+  it('forma B: a venda em andamento cancelada libera as reservas de crédito dela (pela venda e pelos pagamentos)', async () => {
+    const p = await novoPonto();
+    const pessoa = await novaPessoa('100.00');
+    const b = venda(p, '30.00', { pessoaId: pessoa });
+    const pg = b.pagamentos_venda[0]!.id;
+    // Um segundo pagamento a prazo no payload, cuja reserva foi gravada com outro `venda_id` (o caixa refez a venda e
+    // manteve o pagamento): só o filtro pelos pagamentos do payload a pega.
+    const pgOutroVendaId = uuidv7();
+    b.pagamentos_venda[0]!.valor = '20.00';
+    b.pagamentos_venda.push({ ...b.pagamentos_venda[0]!, id: pgOutroVendaId, sequencia: 2, valor: '10.00' });
+    const [removido, deOutraVenda] = [uuidv7(), uuidv7()];
+    expect(
+      (await reservar(p, pessoa, { valor: '20.00', vendaId: b.vendas.id, pagamentoId: pg })).status,
+    ).toBe(201);
+    expect(
+      (await reservar(p, pessoa, { valor: '10.00', vendaId: uuidv7(), pagamentoId: pgOutroVendaId })).status,
+    ).toBe(201);
+    // O pagamento removido antes do cancelamento (não vem no payload) e a reserva de outra venda.
+    expect(
+      (await reservar(p, pessoa, { valor: '15.00', vendaId: b.vendas.id, pagamentoId: removido })).status,
+    ).toBe(201);
+    expect((await reservar(p, pessoa, { valor: '5.00', pagamentoId: deOutraVenda })).status).toBe(201);
+    const emAndamento = {
+      ...b,
+      vendas: {
+        ...b.vendas,
+        status: 'cancelada',
+        finalizada_em: null,
+        cancelada_em: agora(),
+        cancelada_por_id: operador,
+        cancelamento_autorizado_por_id: operador,
+        motivo_cancelamento: 'Cliente desistiu antes de pagar a compra',
+        cancelamento_origem: 'pdv',
+      },
+    };
+    const [r] = await pushOk(p, [evento(p, 'venda.cancelada', emAndamento)]);
+    expect(r, JSON.stringify(r)).toMatchObject({
+      status: 'aplicado',
+      resultado: { em_andamento: true, reservas_credito_liberadas: 3 },
+    });
+    expect(await linhaReserva(pg)).toMatchObject({ status: 'liberada', liberada_em: expect.any(Date) });
+    expect((await linhaReserva(pgOutroVendaId))!.status).toBe('liberada');
+    expect((await linhaReserva(removido))!.status).toBe('liberada');
+    expect((await linhaReserva(deOutraVenda))!.status).toBe('ativa');
+    // A auditoria da venda cancelada registra a liberação.
+    const [aud] = await consultar<{ depois: Record<string, unknown> }>(
+      emp.nomeBanco,
+      "select depois from auditoria where entidade = 'vendas' and registro_id = $1 and acao = 'cancelar'",
+      [b.vendas.id],
+    );
+    expect(aud!.depois).toMatchObject({ reservas_credito_liberadas: 3 });
+    // Sem conta nem saldo (a venda não existiu): só a reserva da outra venda segura o limite.
+    expect((await consultarCredito(p, pessoa)).body).toMatchObject({
+      saldo_aberto: '0.00',
+      reservado: '5.00',
+      disponivel: '95.00',
+    });
   });
 });

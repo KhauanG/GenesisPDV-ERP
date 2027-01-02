@@ -3288,13 +3288,18 @@ pessoa (pagamentos em caixas diferentes).
   atraso, crédito de funcionário sem a categoria); `GET /sync/consultas/pessoas/{id}/credito` também desconta as
   reservas ativas de outros pagamentos. O mesmo pagamento do mesmo terminal refaz a reserva (`requisicao_id` novo);
   `PUT …/reservas/{pagamento_venda_id}/em-uso` grava o `em_uso_desde` e estende o `expira_em`.
-- **Consumo**: só pela aplicação do `venda.finalizada` que traz o mesmo `pagamento_venda_id`, na mesma transação que
-  soma o pagamento a `saldos_credito_pessoas.saldo_aberto` (`status = 'consumida'`, `consumida_em`).
-- **Liberação**: `venda.cancelada` da venda em andamento (B) ou
+- **Consumo**: só pela aplicação do `venda.finalizada` (qualquer versão) que traz o mesmo `pagamento_venda_id`, na
+  mesma transação que soma o pagamento a `saldos_credito_pessoas.saldo_aberto` (`status = 'consumida'`,
+  `consumida_em`; a `ativa` e também a vencida ou `expirada`; a `liberada` fica), no fim dela, com a pessoa travada
+  antes da reserva (F4-B23b; README da API › decisão 334). Com o financeiro da venda pendente (sem conta, o saldo
+  aberto sem a venda) a reserva fica `ativa`, e o reprocessamento retroativo que gera a conta a consome.
+- **Liberação**: `venda.cancelada` da venda em andamento (B: as `ativa` da venda e dos pagamentos dela; F4-B23b) ou
   `DELETE /sync/consultas/pessoas/{id}/credito/reservas/{pagamento_venda_id}` (pagamento removido no caixa; F4-B23) →
   `status = 'liberada'`, `liberada_em`.
-- **Expiração**: tarefa a cada minuto marca `expirada` as reservas `ativa` com `expira_em <= now()` (F4-B23b; até lá a
-  vencida sai do disponível pela soma). Venda a prazo
+- **Expiração**: a tarefa a cada minuto (`genesis-manutencao-online`, a mesma do vale) marca `expirada` as reservas
+  `ativa` com `expira_em <= now()`, em lotes com `for update skip locked` e sem travar a pessoa (a vencida já saía do
+  disponível pela soma); o `reservas_credito_em_uso` do heartbeat estende as vivas do terminal, como o em-uso
+  (F4-B23b). Venda a prazo
   liberada com `pdv.pagamento.exceder_limite_credito` depois de um `409` segue sem reserva e cai na reconciliação
   (sincronizacao.md 14.3).
 

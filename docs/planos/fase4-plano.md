@@ -1677,7 +1677,8 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   do push nas duas ordens fixa a vez por uma trava **depois** da linha da pessoa (a do saldo ou a da reserva): o push já tem a
   pessoa em `for key share` (as FKs da venda e da conta) quando pede a `for no key update`, e o Postgres não guarda a fila para quem
   já tem trava na linha, então prender a própria linha no teste não decide quem vai primeiro (as duas ordens estão certas).
-  O consumo, a expiração por minuto e o heartbeat ficam no F4-B23b (até lá a vencida sai do reservado pela soma).
+  O consumo, a expiração por minuto e o heartbeat ficam no F4-B23b (até lá a vencida sai do reservado pela soma; feitos
+  no F4-B23b, decisão 334).
 
 #### F4-B23b – Reserva de crédito: consumo, heartbeat e expiração
 - **Tamanho:** M · **Rigor:** completo (sincronização, concorrência)
@@ -1697,6 +1698,22 @@ F4-B21 → F4-B22 → F4-B23 → F4-B23b → F4-B24 → F4-B25 → F4-B25b.
   matriz (o heartbeat das tags sem o campo novo).
 - **Pronto:** a metade "nuvem" do critério dos dois caixas da Definição de pronto demonstrada na integração.
 - **Depende de:** F4-B23, F4-B15b.
+- **Feito (02/01/2027, PR-36; README da API › decisão 334; sem migração, sem mudança no PDV nem no ERP).** O consumo
+  (`consumirReservasCredito`) vai **no fim** do `venda.finalizada` (qualquer versão), depois do financeiro e da
+  relevância `compra`, as escritas que tomam a linha da pessoa: as pessoas das reservas travadas em ordem de id, depois
+  as reservas; consome a `ativa` e também a vencida ou `expirada` (como o vale), a `liberada` fica, e vale com a
+  integração do financeiro desligada. A forma B libera pela venda e pelos pagamentos (`liberarReservasCreditoDaVenda`),
+  depois das do vale. A expiração entra no mesmo `ManutencaoOnline` (lotes de 5.000, `skip locked`, sem travar a
+  pessoa). O `reservas_credito_em_uso` do heartbeat estende só as vivas do terminal, numa transação à parte depois da do
+  vale; a fixture `heartbeat.requisicao.json` não muda (o campo entra no record do PDV com o cliente, F4-B26). Acréscimo:
+  o teste do consumo ao mesmo tempo que a reserva refeita do mesmo pagamento (sem deadlock, a refeita consumida).
+  Fica registrada a janela da reserva gravada pela rota enquanto o push do mesmo pagamento não fez commit: ela fica
+  `ativa` até vencer (o disponível menor que o real por até 10 min, nunca maior). Da revisão: com o financeiro da venda
+  `pendente` (o `FINANCEIRO_PENDENTE`, sem conta) o push **não consome** (a reserva segue segurando o limite até vencer)
+  e o retroativo que gera a conta consome (`consumirReservasCreditoDaVenda`); a pendência que dura mais que a reserva
+  deixa o disponível maior que o real até o reprocessamento (a venda pendente já ficava fora do saldo aberto). Testes
+  acrescentados: a venda com o financeiro pendente e o retroativo, a chave desligada com a v1 e a v2, e a forma B pelo
+  pagamento do payload com outro `venda_id` e a auditoria da cancelada.
 
 #### F4-B24 – Reconciliação `LIMITE_CREDITO_EXCEDIDO` e o limite na venda do ERP (SYNC 14.3; ERP 7.2; F4-Q11)
 - **Tamanho:** M · **Rigor:** completo (sincronização, permissões)

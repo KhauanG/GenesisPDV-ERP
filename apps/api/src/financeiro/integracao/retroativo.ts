@@ -26,6 +26,9 @@
  *   que chega no meio espera o lote e nunca duplica. O crédito das pessoas é refeito uma vez no fim de cada lote
  *   (`creditoAdiado`, como a importação das contas em aberto). O tempo de cada lote com a trava fica no resultado
  *   (`MedidorTravaVersao`).
+ * - **A reserva de crédito** do caixa online (F4-B23b; README da API › decisão 334): a venda com o financeiro gerado
+ *   consome a reserva `ativa` ou `expirada` dos pagamentos dela (a que o push manteve com o financeiro pendente), com a
+ *   pessoa travada antes da reserva; a venda sem reserva não grava nada.
  * - **A chave** `financeiro.integracao_ligada` tem de estar ligada (e não desliga mais, F4-B15b): desligada, nada.
  *
  * O modo **conferir** (F4-B19b, `conferirFinanceiro`; README da API › decisão 328) reusa as mesmas listas de documentos
@@ -54,6 +57,7 @@ import { diaNaLoja } from '../../comum/fuso.js';
 import { lerConfiguracao } from '../../configuracoes/valores.js';
 import { erroDoDriver } from '../../database/erro-postgres.js';
 import { MedidorTravaVersao } from '../../sync/aplicacao.js';
+import { consumirReservasCreditoDaVenda } from '../../sync/online/credito-online.js';
 import type { DbEmpresa } from '../../tenancy/tenancy.js';
 import { cortar } from '../comum.js';
 import { recalcularCreditoPessoas } from '../credito-pessoas.js';
@@ -283,14 +287,16 @@ async function aplicarDocumento(
   const { origem, creditoAdiado } = ctx;
   switch (fase) {
     case 'vendas': {
-      const venda = daVenda(
-        await aplicarFinanceiroDaVenda(tx, d.id, {
-          canal: 'retroativo',
-          origem,
-          alertar: true,
-          creditoAdiado,
-        }),
-      );
+      const gerado = await aplicarFinanceiroDaVenda(tx, d.id, {
+        canal: 'retroativo',
+        origem,
+        alertar: true,
+        creditoAdiado,
+      });
+      // F4-B23b (decisão 334): a venda do caixa que chegou com o financeiro pendente manteve a reserva de crédito dos
+      // pagamentos (sem conta, o saldo aberto não a tinha); com a conta gerada, a reserva é consumida, como no push.
+      if (gerado.situacao === 'gerado') await consumirReservasCreditoDaVenda(tx, d.id);
+      const venda = daVenda(gerado);
       // A venda de antes da integração cancelada depois: o original e o estorno juntos, nesta ordem.
       if (d.status !== 'cancelada') return venda;
       return juntar(
