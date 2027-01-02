@@ -63,6 +63,17 @@ public class CatalogoRotulosConfiguracaoTests
         Assert.Equal("null", CatalogoRotulosConfiguracao.De(ChavesConfiguracao.ValorLimiteSangria)!.PadraoJson);
     }
 
+    [Fact]
+    public void As_chaves_do_financeiro_sao_so_da_empresa()
+    {
+        Assert.Equal("ERP › Cadastros › Configurações › Crédito do cliente",
+            CatalogoRotulosConfiguracao.OndeMudar(CatalogoRotulosConfiguracao.De(ChavesConfiguracao.DiasBloqueioAtraso)!));
+        Assert.Equal("ERP › Cadastros › Configurações › Contas a receber",
+            CatalogoRotulosConfiguracao.OndeMudar(CatalogoRotulosConfiguracao.De(ChavesConfiguracao.JurosMesPct)!));
+        Assert.EndsWith("(por loja: Lojas › Parâmetros)",
+            CatalogoRotulosConfiguracao.OndeMudar(CatalogoRotulosConfiguracao.De(ChavesConfiguracao.CrediarioExigeOnline)!), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(ChavesConfiguracao.FechamentoCego, "false", OrigemConfiguracao.Loja, "Não", "para esta loja", false)]
     [InlineData(ChavesConfiguracao.FechamentoCego, null, OrigemConfiguracao.Padrao, "Sim", "padrão do sistema", false)]
@@ -81,6 +92,14 @@ public class CatalogoRotulosConfiguracaoTests
     [InlineData(ChavesConfiguracao.HorasAlertaSessao, "null", OrigemConfiguracao.Empresa, "24 (o valor do ERP não é válido: vale o padrão)", "empresa", true)]
     [InlineData(ChavesConfiguracao.ToleranciaDiferencaCaixa, "null", OrigemConfiguracao.Loja, "R$ 0,00 (o valor do ERP não é válido: vale o padrão)", "loja", true)]
     [InlineData(ChavesConfiguracao.HoraCorteDiaOperacional, "null", OrigemConfiguracao.Loja, "05:00 (o valor do ERP não é válido: vale o padrão)", "loja", true)]
+    // F4-B26: os percentuais do crédito e o limite padrão zero.
+    [InlineData(ChavesConfiguracao.JurosMesPct, "\"2.5\"", OrigemConfiguracao.Empresa, "2,5%", "empresa", false)]
+    [InlineData(ChavesConfiguracao.MultaPct, null, OrigemConfiguracao.Padrao, "0%", "padrão", false)]
+    // O número legado vale como o texto, igual ao que o caixa usa (ConsultasCreditoLocal.ConfiguracaoAsync) e a nuvem.
+    [InlineData(ChavesConfiguracao.MultaPct, "2", OrigemConfiguracao.Empresa, "2%", "empresa", false)]
+    [InlineData(ChavesConfiguracao.MultaPct, "\"dois\"", OrigemConfiguracao.Empresa, "0% (o valor do ERP não é válido: vale o padrão)", "empresa", true)]
+    [InlineData(ChavesConfiguracao.JurosMesPct, "-1", OrigemConfiguracao.Empresa, "0% (o valor do ERP não é válido: vale o padrão)", "empresa", true)]
+    [InlineData(ChavesConfiguracao.LimiteCreditoPadrao, "\"0.00\"", OrigemConfiguracao.Empresa, "R$ 0,00 (não compra a prazo)", "empresa", false)]
     public void Valor_aparece_em_portugues_com_a_origem(string chave, string? json, OrigemConfiguracao origem, string valor, string trechoOrigem, bool invalido)
     {
         var linha = CatalogoRotulosConfiguracao.Exibir(CatalogoRotulosConfiguracao.De(chave)!, new ValorConfiguracao(chave, json, origem, null));

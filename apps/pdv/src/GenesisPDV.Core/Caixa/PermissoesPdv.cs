@@ -76,6 +76,15 @@ public static class PermissoesPdv
     /// </summary>
     public const string ConsumoInterno = "pdv.pagamento.consumo_interno";
 
+    /// <summary>
+    /// Vender a prazo além das verificações locais do crédito (PDV 16.8 a 16.10; SYNC 14.1; Fase 4, F4-B26): o cliente acima
+    /// do limite ou sem limite, em atraso além de <c>financeiro.dias_bloqueio_atraso</c>, com a senha exigida e o hash ainda
+    /// não descido, ou o crédito de funcionário para o próprio operador. Sem ela, o PIN de quem tem <c>pdv.supervisor</c> e
+    /// ela (a liberação <c>limite_credito</c> da venda, F4-B27). No crédito próprio, sempre o PIN de outra pessoa, mesmo com
+    /// o operador tendo a permissão (<c>ResultadoVerificacaoCredito.PrecisaSupervisor</c>; PDV 16.9).
+    /// </summary>
+    public const string ExcederLimiteCredito = "pdv.pagamento.exceder_limite_credito";
+
     /// <summary>Vender sem estoque com o bloqueio ligado (29.1).</summary>
     public const string VenderSemEstoque = "pdv.venda.vender_sem_estoque";
 

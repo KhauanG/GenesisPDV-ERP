@@ -31,6 +31,11 @@
     <None Include="..\..\..\..\packages\shared\testes\sync\cracha.vetores.json" Link="fixtures\sync\cracha.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- O template de orçamento na térmica (templates-termico.spec.ts do shared; F3-B76). -->
     <None Include="..\..\..\..\packages\shared\testes\sync\orcamento.termico.vetores.json" Link="fixtures\sync\orcamento.termico.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- O financeiro do caixa (F4-B26): juros e multa, parcelas, recebimento e atraso (os *.spec.ts do shared/financeiro). -->
+    <None Include="..\..\..\..\packages\shared\testes\financeiro\juros-multa.vetores.json" Link="fixtures\financeiro\juros-multa.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\financeiro\parcelas.vetores.json" Link="fixtures\financeiro\parcelas.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\financeiro\recebimento.vetores.json" Link="fixtures\financeiro\recebimento.vetores.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\packages\shared\testes\financeiro\credito.vetores.json" Link="fixtures\financeiro\credito.vetores.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\..\apps\api\src\database\seed\dados\tabelas-md.ts" Link="fixtures\api\tabelas-md.ts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

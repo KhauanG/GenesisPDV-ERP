@@ -270,6 +270,35 @@ public static class ChavesConfiguracao
 
     public const string ValeRodape = "vendas.vale_rodape";
 
+    // Crédito no caixa (PDV 16.8 a 16.10; SYNC 14.1; Fase 4, F4-B26): as chaves que a verificação local e a estimativa leem.
+
+    /// <summary>"Crediário só com conexão" (padrão desligada): ligada, o caixa sem resposta da nuvem recusa a venda a prazo.</summary>
+    public const string CrediarioExigeOnline = "pdv.crediario_exige_online";
+
+    /// <summary>"Crediário exige a senha do cliente" (padrão desligada; o <c>pessoas.senha_hash</c> conferido no caixa).</summary>
+    public const string CrediarioExigeSenhaCliente = "pdv.crediario_exige_senha_cliente";
+
+    /// <summary>Dias do dia da venda até a primeira parcela da caderneta (1 a 365; padrão 30; PDV 16.8 item 6).</summary>
+    public const string PrimeiroVencimentoDias = "pdv.primeiro_vencimento_dias";
+
+    /// <summary>
+    /// O limite do cliente cadastrado no caixa e ainda não confirmado pela nuvem (D206; padrão 0,00 = sem venda a prazo até
+    /// a nuvem devolver a pessoa).
+    /// </summary>
+    public const string LimitePadraoClientePdv = "pdv.limite_padrao_cliente_pdv";
+
+    /// <summary>O limite da pessoa sem <c>limite_compras</c> (ERP 9.7; padrão 0,00 = não compra a prazo).</summary>
+    public const string LimiteCreditoPadrao = "financeiro.limite_credito_padrao";
+
+    /// <summary>"Bloqueia a venda a prazo com parcela vencida há mais de N dias" (0 a 3650; padrão 30; PDV 16.8 item 4).</summary>
+    public const string DiasBloqueioAtraso = "financeiro.dias_bloqueio_atraso";
+
+    /// <summary>Juros ao mês, em % (padrão 0; ERP 14.4): o recebimento no caixa sugere os do dia.</summary>
+    public const string JurosMesPct = "financeiro.juros_mes_pct";
+
+    /// <summary>Multa por atraso, em % (até 2 %, CDC; padrão 0; ERP 14.4).</summary>
+    public const string MultaPct = "financeiro.multa_pct";
+
     /// <summary>Padrões booleanos do catálogo das chaves de caixa.</summary>
     public static readonly IReadOnlyDictionary<string, bool> PadroesBool = new Dictionary<string, bool>(StringComparer.Ordinal)
     {
@@ -303,6 +332,8 @@ public static class ChavesConfiguracao
         [ValeExigeOnline] = false,
         [ValeExigeConferencia] = true,
         [TrocaKitParcial] = false,
+        [CrediarioExigeOnline] = false,
+        [CrediarioExigeSenhaCliente] = false,
     };
 
     public const decimal ToleranciaPadrao = 0m;

@@ -16,6 +16,12 @@ public enum TipoRegraLoja
 
     /// <summary>Texto livre (as frases do vale, F3-B47): aparece como está, sem as quebras de linha.</summary>
     Texto,
+
+    /// <summary>
+    /// Percentual decimal (os juros e a multa do crédito, F4-B26): "2,5%". Em texto ou o número legado (a 0036 só
+    /// reescreve a multa acima de 2), como o caixa (<c>ObterDinheiroAsync</c>) e a nuvem (<c>baixas.ts</c>) o leem.
+    /// </summary>
+    Percentual,
 }
 
 /// <summary>
@@ -47,6 +53,11 @@ public static class CatalogoRotulosConfiguracao
     public const string AbaVendas = "Vendas";
     public const string AbaAvancado = "Avançado";
     public const string AbaValeCompra = "Vale compra";
+
+    /// <summary>As abas do financeiro (F4-B26): as chaves delas são só da empresa (sem Lojas › Parâmetros).</summary>
+    public const string AbaContasReceber = "Contas a receber";
+
+    public const string AbaCreditoCliente = "Crédito do cliente";
 
     private static readonly Dictionary<string, string> ModosResumo = new(StringComparer.Ordinal)
     {
@@ -133,6 +144,15 @@ public static class CatalogoRotulosConfiguracao
         new(ChavesConfiguracao.BalancaTamanhoValor, "Dígitos do valor", TipoRegraLoja.Inteiro, "6", AbaGeral),
         new(ChavesConfiguracao.PixManualExigeSupervisor, "PIX manual exige supervisor", TipoRegraLoja.Booleano, "true", AbaPdv),
         new(ChavesConfiguracao.DiasMaxOffline, "Dias máximos offline", TipoRegraLoja.Inteiro, "null", AbaPdv, "sem limite"),
+        // F4-B26 (PDV 16.8 e 16.9; SYNC 14.1): o crédito no caixa (a base local; o pagamento a prazo vem no F4-B27).
+        new(ChavesConfiguracao.CrediarioExigeOnline, "Crediário exige internet", TipoRegraLoja.Booleano, "false", AbaAvancado),
+        new(ChavesConfiguracao.CrediarioExigeSenhaCliente, "Crediário exige senha do cliente", TipoRegraLoja.Booleano, "false", AbaAvancado),
+        new(ChavesConfiguracao.PrimeiroVencimentoDias, "1º vencimento do crediário (dias)", TipoRegraLoja.Inteiro, "30", AbaAvancado),
+        new(ChavesConfiguracao.LimitePadraoClientePdv, "Limite de crediário do cliente criado no caixa", TipoRegraLoja.Dinheiro, "\"0.00\"", AbaAvancado, "não compra a prazo"),
+        new(ChavesConfiguracao.JurosMesPct, "Juros ao mês (%)", TipoRegraLoja.Percentual, "\"0\"", AbaContasReceber),
+        new(ChavesConfiguracao.MultaPct, "Multa por atraso (%)", TipoRegraLoja.Percentual, "\"0\"", AbaContasReceber),
+        new(ChavesConfiguracao.LimiteCreditoPadrao, "Limite de crédito padrão", TipoRegraLoja.Dinheiro, "\"0.00\"", AbaCreditoCliente, "não compra a prazo"),
+        new(ChavesConfiguracao.DiasBloqueioAtraso, "Dias de atraso para bloquear o crédito", TipoRegraLoja.Inteiro, "30", AbaCreditoCliente),
     ];
 
     private static readonly Dictionary<string, RotuloRegraLoja> PorChave = Todos.ToDictionary(r => r.Chave, StringComparer.Ordinal);
@@ -145,7 +165,8 @@ public static class CatalogoRotulosConfiguracao
         ArgumentNullException.ThrowIfNull(rotulo);
         return rotulo.AbaErp == AbaVendas
             ? "ERP › Configurações › Vendas (a aba chega numa próxima versão do ERP)"
-            : $"ERP › Cadastros › Configurações › {rotulo.AbaErp}" + (rotulo.AbaErp == AbaGeral && rotulo.Chave == ChavesConfiguracao.EmpresaAtiva
+            : $"ERP › Cadastros › Configurações › {rotulo.AbaErp}" + ((rotulo.AbaErp == AbaGeral && rotulo.Chave == ChavesConfiguracao.EmpresaAtiva)
+                || rotulo.AbaErp is AbaContasReceber or AbaCreditoCliente
                 ? string.Empty
                 : " (por loja: Lojas › Parâmetros)");
     }
@@ -200,6 +221,9 @@ public static class CatalogoRotulosConfiguracao
                     ? n.ToString(CultureInfo.InvariantCulture)
                     : null,
                 TipoRegraLoja.Dinheiro => Dinheiro(raiz) is { } d ? (d == 0m && rotulo.Vazio is { } vazio ? $"R$ 0,00 ({vazio})" : $"R$ {NumeroBr.Dinheiro(d)}") : null,
+                TipoRegraLoja.Percentual => Dinheiro(raiz) is { } pct
+                    ? pct.ToString("0.####", CultureInfo.InvariantCulture).Replace('.', ',') + "%"
+                    : null,
                 TipoRegraLoja.Hora => raiz.ValueKind == JsonValueKind.String
                     && TimeOnly.TryParseExact(raiz.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var h)
                         ? h.ToString("HH:mm", CultureInfo.InvariantCulture)

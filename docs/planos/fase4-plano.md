@@ -394,8 +394,8 @@ Em cada pergunta, "na loja" diz o que muda para quem está no balcão ou no escr
   `PUT …/credito/reservas/:pagamento_venda_id/em-uso` e `DELETE …/credito/reservas/:pagamento_venda_id`.
 - **2 segundos e uma tentativa** na consulta e na reserva de crédito (SYNC 14.1), com a reserva idempotente pelo `X-Requisicao-Id`;
   a liberação e o em-uso usam a política do balcão (5 s × 3). Sem resposta, vale a regra local (risco aceito, SYNC 14.2).
-- **Senha do cliente:** o caixa confere localmente (argon2, `VerificadorArgon2`); 5 erros seguidos bloqueiam a senha daquele cliente
-  por 30 min naquele caixa (`bloqueios_senha_local`, tipo cliente); com a exigência ligada e o hash ainda não descido, o caixa **não
+- **Senha do cliente:** o caixa confere localmente (argon2, `VerificadorArgon2`); 5 erros seguidos dentro de 30 min bloqueiam a senha
+  daquele cliente por 30 min naquele caixa (`bloqueios_senha_local`, tipo cliente); com a exigência ligada e o hash ainda não descido, o caixa **não
   manda a senha pela rede**: pede a liberação de quem tem `pdv.pagamento.exceder_limite_credito`.
 - **Liberação e auditoria são duas listas** (como na Fase 3):
   - a **liberação** nova `limite_credito` (limite, atraso e senha sem hash) entra em `ACOES_LIBERACAO_VENDA` (F4-B21); o campo é
@@ -1916,6 +1916,20 @@ continuam "Indisponível"), e a API nova continua aceitando as tags da matriz. *
 - **Pendência do F4-B2 (revisão):** os vetores `juros-multa` e `recebimento` têm o `inicioJuros`, os `jurosPagosPeriodo` e a
   `multaPaga` em cada parcela (obrigatórios); o Core do caixa os lê do espelho (F4-B21/B22), nunca nulo e zero no lugar.
 - **Depende de:** F4-B2, F4-B22.
+- **Feito (02/01/2027, PR-37; README do PDV › decisão 153; sem migração).** Desvios e acréscimos: as regras ficam em
+  `Core/Credito/{DatasCredito,JurosMulta,ParcelasCredito,RecebimentoCrediario,AtrasoCredito,EstimativaCredito,
+  ConfiguracaoCredito,VerificadorCredito}.cs`, conferidas pelos quatro vetores do shared (`VetoresFinanceiroTests`); a
+  senha do cliente é o `GenesisPDV.Sync/Acesso/SenhaClienteLocal.cs` (o `VerificadorArgon2` está no Sync), com o mesmo
+  mecanismo do PIN, com janela e bloqueio de 30 min (5 erros em 30 min → 30 min; o PIN usa 5 min e 5 min); a estimativa
+  lê os pagamentos a prazo das tabelas locais
+  (`pagamentos_venda.pessoa_id`), não do payload, que só leva a pessoa a partir do F4-B27, e a venda ainda aberta já ocupa
+  o limite, como o vale; o atraso conta os dias do calendário no fuso da **empresa** (`empresa.fuso_horario`, o mesmo da
+  nuvem no `maior_atraso_dias` e no `credito-online.ts`), não no da loja; a permissão
+  `PermissoesPdv.ExcederLimiteCredito` é a liberação do limite, do limite zero, do atraso, do crédito de funcionário para o
+  próprio operador e da senha sem hash; o crédito próprio pede a liberação de **outra pessoa** mesmo com o operador tendo a
+  permissão (`FalhaCredito.ExigeOutraPessoa`, `ResultadoVerificacaoCredito.PrecisaSupervisor`: o F4-B27b pede o PIN de um
+  supervisor que não é o operador nem a pessoa da venda); o `parcela_valor_minimo` só vale com mais de 1 parcela, como o
+  ERP; as outras recusas param sem liberação. O endereço do boleto fica no F4-B27b.
 
 #### F4-B27 – Pagamento a prazo no caixa: Core, Data e Sync (PDV 16.8 a 16.10; SYNC 14.1, 14.2; D9)
 - **Tamanho:** M/G · **Rigor:** completo (dinheiro, sincronização e protocolo com o PDV, offline)

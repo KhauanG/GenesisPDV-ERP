@@ -5048,6 +5048,14 @@ confere o resultado por casco e somado (o limite por cliente conta todos os casc
 Um `crediario.recebimento_cancelado` ainda não refletido devolve o valor ao saldo em aberto (o recebimento cancelado
 sai da subtração acima).
 
+No crédito (F4-B26; `ConsultasCreditoLocal.EstimativaAsync`; README do PDV › decisão 153): os pagamentos a prazo vêm das
+tabelas locais (`pagamentos_venda.pessoa_id`, aprovados, da forma de crédito), com a venda ainda aberta (em andamento, em
+pagamento ou suspensa) já ocupando o limite, como o vale; a venda cancelada conta como no comodato; os recebimentos são o
+`valor_principal` das parcelas do `crediario.recebido` (os juros e a multa não abatem o saldo). O grupo da pessoa é o do
+comodato, o fluxo do "refletido" é o `pessoas`, e o disponível = `max(0, limite − credito_em_aberto)`, com o limite de
+`pessoas.limite_compras`, senão `financeiro.limite_credito_padrao`, e o `pdv.limite_padrao_cliente_pdv` para a pessoa
+criada no caixa ainda não confirmada.
+
 Consultas indexadas por `eventos_saida.agregado_id` e `status`; o resultado é só exibição/bloqueio (a nuvem recalcula a
 verdade).
 

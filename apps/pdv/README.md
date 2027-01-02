@@ -7484,3 +7484,66 @@ reimpresso continua o original, com o número do caixa.
        `crediario.recebimento_cancelado` com o `payload_sha256` no `ContratosEventosTests` (a fábrica do evento vem no
        F4-B28) e, no `CicloOnlineTests`, as ações da Fase 4 (`ACOES_AUDITORIA_FASE4`) espalhadas no catálogo da nuvem e
        fora do `CatalogosNuvem.AcoesAuditoria` (o caixa só as grava com o recurso da R7, F4-B29).
+153. **A base local do crédito no caixa: as regras, a estimativa, as verificações e a senha do cliente** (Fase 4, F4-B26;
+     SYNC 14.1, 14.2; MD 4.5; PDV 16.8, 16.9; sem migração, sem pacote NuGet novo; só a base, sem fluxo no balcão
+     ainda: a forma a prazo continua `Indisponivel` até o F4-B27):
+     - **As regras puras em `GenesisPDV.Core/Credito/`**, portadas do `@genesis/shared` (F4-B2) e conferidas pelos
+       mesmos vetores (`packages/shared/testes/financeiro/{juros-multa,parcelas,recebimento,credito}.vetores.json`,
+       ligados ao `GenesisPDV.Core.Tests` no build como os de preço; `VetoresFinanceiroTests`): `RegrasJurosMulta`
+       (juros simples por dia e multa uma vez, com o `resumoBaixas` da D309 e o limite do que se paga), `ParcelasCredito`
+       (a divisão com os centavos na primeira, a taxa da adquirente, as parcelas da conta e as da caderneta do caixa, com
+       os erros `quantidade_invalida`/`data_invalida`/`intervalo_invalido`/`valor_insuficiente` do shared),
+       `RecebimentoCrediario.Alocar` (FIFO por vencimento, número e id, ou a seleção; juros e multa antes do principal) e
+       `AtrasoCredito` (o atraso estimado e o bloqueio **maior** que N). Tudo em `decimal` pelo `Arredondamento`; a data
+       do calendário (`DatasCredito`) é a do dia, sem hora. A base dos juros de cada parcela (`InicioJuros`,
+       `JurosPagosPeriodo`, `MultaPaga`) vem do espelho `parcelas_credito_pessoas` (decisão 152), nunca nulo e zero no
+       lugar (`ConsultasCreditoLocal.ParcelasEmAbertoAsync`).
+     - **A estimativa (`ConsultasCreditoLocal.EstimativaAsync`, MD 4.5, no molde do `ComodatoEstimadoAsync`):** o
+       `saldo_aberto` da linha de `saldos_credito_pessoas` + os pagamentos a prazo deste caixa não refletidos − o
+       principal dos `crediario.recebido` não refletidos; o disponível = `max(0, limite − em aberto)`. O "refletido" é o
+       de sempre (`ConsultasVendaLocal.RefletidoNaLinha` com a versão da linha, ou o cursor do `pessoas` ≥ o marcador de
+       fim), **nunca o `calculado_em`** (é do relógio da nuvem). Os pagamentos saem das tabelas locais
+       (`pagamentos_venda.pessoa_id`, aprovados, da forma a prazo pela marca ou pelo `tipo_forma` gravado), não do
+       payload (que só leva o `pessoa_id` a partir do F4-B27); a venda ainda aberta (em andamento, em pagamento ou
+       suspensa) já ocupa o limite, como o vale (decisão 132); a cancelada conta como no comodato (pendente com o
+       cancelamento: nada; refletida com o cancelamento pendente: sai do aberto; o evento descartado não conta). O
+       `crediario.recebimento_cancelado` não refletido devolve o valor ao aberto. O grupo da pessoa é o do comodato (o
+       id definitivo, a pessoa local incorporada e os aliases), e o limite é o da nuvem: `pessoas.limite_compras`, senão
+       `financeiro.limite_credito_padrao`; a pessoa local ainda não confirmada usa o `pdv.limite_padrao_cliente_pdv`
+       (D206). Padrão das três chaves sem valor: 0,00 (não compra a prazo).
+     - **As verificações (`VerificadorCredito.Verificar`)** na ordem do plano (1 a 9: a forma, a pessoa, o funcionário,
+       o bloqueio manual, o atraso, o limite, as parcelas, o online e a senha), cada falha com o código, a mensagem do
+       balcão e a liberação que a supera. São liberáveis com `pdv.pagamento.exceder_limite_credito`
+       (`PermissoesPdv.ExcederLimiteCredito`; a ação `limite_credito` do evento vem no F4-B27): o atraso, o limite
+       insuficiente, o limite zero (PDV 16.8 item 3; a nuvem responde o 409 da reserva do mesmo jeito), o crédito de
+       funcionário para o próprio operador (PDV 16.9, pelo `usuarios.pessoa_id`) e a senha exigida do cliente sem hash
+       (o cadastro rápido também). As outras (a forma, a pessoa inativa, excluída ou sem CPF/CNPJ, o funcionário sem a
+       categoria `funcionario`, o bloqueio manual, as parcelas fora da forma ou abaixo do mínimo, o "exige online" sem
+       conexão e a senha pendente, errada ou bloqueada) param sem liberação; uma liberação cobre todas as liberáveis
+       juntas. **O crédito próprio pede sempre outra pessoa** (`FalhaCredito.ExigeOutraPessoa`,
+       `ResultadoVerificacaoCredito.PrecisaSupervisor`; SYNC 14.2, "Funcionário usa crédito para si"): a permissão do
+       próprio operador não basta (o gerente que a tem no perfil não lança o fiado para si sozinho), e o F4-B27b pede o
+       PIN de um supervisor que não é o operador e cujo `usuarios.pessoa_id` não é a pessoa da venda, como as liberações
+       que o caixa sempre pede (o PIX manual com `pdv.pix_manual_exige_supervisor`); a mesma liberação cobre as outras.
+       O `parcela_valor_minimo` só vale com mais de 1 parcela (o R$ 5,00 em 1 parcela passa), como o ERP
+       (`rascunho-erp.ts`) e o cadastro, que só liga o mínimo com o parcelar. O atraso é o `maior_atraso_dias` + os dias
+       do calendário desde o `calculado_em` **no fuso da empresa** (`empresa.fuso_horario` do espelho, na
+       `EstimativaCredito.FusoEmpresa`; sem a linha, Brasília), o mesmo da nuvem (`credito-pessoas.ts` e
+       `credito-online.ts`): numa loja de outro fuso, contar no da loja erraria um dia na hora entre as duas
+       meias-noites. Só com `saldo_vencido > 0`.
+     - **A senha do cliente (`SenhaClienteLocal`, no `GenesisPDV.Sync` porque usa o `VerificadorArgon2`)** confere o
+       `pessoas.senha_hash` como o PIN do login: fora dos limites da SYNC 4.2 vale como sem hash (não verifica, não conta
+       erro, aviso no log só com o id da pessoa); 5 erros numa janela de 30 min bloqueiam por 30 min no
+       `bloqueios_senha_local` com o tipo cliente e o id definitivo; o acerto apaga a linha. Nada da senha nem do hash
+       no log ou no outbox.
+     - **As chaves do crédito** lidas pelo `ConsultasCreditoLocal.ConfiguracaoAsync` (loja, empresa, padrão):
+       `financeiro.dias_bloqueio_atraso` (30), `financeiro.juros_mes_pct` e `financeiro.multa_pct` (0),
+       `pdv.crediario_exige_online` e `pdv.crediario_exige_senha_cliente` (desligadas), `pdv.primeiro_vencimento_dias`
+       (30) e os dois limites padrão acima. Todas já descem ao caixa, e a aba 7 Parâmetros da Central as mostra
+       (`CatalogoRotulosConfiguracao`, com o tipo novo `Percentual`, "2,5%", que aceita o texto e o número legado como o
+       `ObterDinheiroAsync` do caixa e a nuvem: o `2` da multa que a 0036 não reescreveu aparece como "2%", o valor que
+       vale; as do financeiro são só da empresa, sem o "por loja"). O padrão das chaves fica só no
+       `ConfiguracaoCredito.Padrao`.
+     - **Fica para os blocos seguintes:** o `FluxoPagamento.APrazo`, a reserva online, o evento com a pessoa e as
+       parcelas e o cancelamento (F4-B27), o diálogo, o endereço do boleto e o comprovante (F4-B27b), o recebimento de
+       crediário (F4-B28) e o recurso `CrediarioR7` (F4-B29).

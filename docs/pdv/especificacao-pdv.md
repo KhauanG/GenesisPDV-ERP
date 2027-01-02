@@ -2694,7 +2694,7 @@ Forma com `tPag=05` e Lança Quitada desligada, com `formas_pagamento.tipo_forma
 4. Cliente com parcela vencida há mais de `financeiro.dias_bloqueio_atraso` (nuvem, padrão 30; informação baixada em
    `saldos_credito_pessoas.maior_atraso_dias`) → bloqueado; mesma liberação.
 5. Se `pdv.crediario_exige_senha_cliente` (nuvem): o cliente digita a **Senha** do seu cadastro de Pessoa para
-   confirmar (5 erros seguidos → bloqueio de 30 min, `bloqueios_senha_local`).
+   confirmar (5 erros seguidos dentro de 30 min → bloqueio de 30 min, `bloqueios_senha_local`).
 6. Parcelas (se **Permite Parcelar**): quantidade 1–`formas_pagamento.parcelas_maximo`; com **Gera datas de
    parcelamento** (aba Vendas) ligado, as datas são geradas automaticamente (`pdv.primeiro_vencimento_dias`, padrão 30;
    intervalo 30 dias; valores
@@ -2708,12 +2708,25 @@ Forma com `tPag=05` e Lança Quitada desligada, com `formas_pagamento.tipo_forma
 8. Impressão: **comprovante de crediário** em 2 vias (cliente e loja) com parcelas, vencimentos e linha de assinatura.
 9. Nuvem: gera contas a receber (uma por parcela) em aberto, forma "Caderneta".
 
+No caixa (F4-B26; README do PDV › decisão 153), as verificações acima são o `VerificadorCredito`, na ordem do plano da
+Fase 4 (F4-B26, itens 1 a 9; não a da tabela da SYNC 14.1, que põe o limite antes do atraso e a senha antes do "exige
+online": a mensagem do balcão é a da primeira falha): a forma, a pessoa (ativa, não excluída, com CPF/CNPJ), a categoria
+de funcionário (16.9), o bloqueio manual (`pessoas.bloqueada_credito`), o atraso (item 4, no fuso da empresa, o mesmo da
+nuvem), o disponível (item 2, pela estimativa do modelo 4.5, nunca pelo `calculado_em`), as parcelas da forma (o valor
+mínimo da parcela só com mais de 1 parcela, como o ERP), o "exige online" (item 7) e a senha (item 5). A liberação
+`pdv.pagamento.exceder_limite_credito` supera o limite insuficiente ou zero, o atraso, o crédito de funcionário para o
+próprio operador (esse, só de outra pessoa: 16.9) e a senha exigida do cliente que não tem senha no cadastro (o cadastro
+rápido também); as outras recusas não têm liberação. A senha do cliente é conferida no caixa com o hash baixado, como o PIN (fora dos limites da
+SYNC 4.2 vale como sem senha), e nada dela vai ao log nem ao outbox.
+
 ### 16.9 Crédito funcionário — Fase PDV-2
 
 - Forma com **Crédito Funcionário**: exige pessoa com categoria **Funcionário**; limite = Limite de Compras da pessoa
   (mesmas regras de 16.8, itens 2–4).
-- O operador não pode lançar crédito funcionário para si mesmo (pessoa vinculada ao seu usuário pelo CPF) sem
-  liberação de supervisor.
+- O operador não pode lançar crédito funcionário para si mesmo (a pessoa vinculada ao seu usuário, `usuarios.pessoa_id`)
+  sem liberação de supervisor (`pdv.pagamento.exceder_limite_credito`, F4-B26). A liberação é sempre de **outra pessoa**,
+  mesmo que o operador tenha a permissão no perfil: o PIN de um supervisor que não é o operador e cujo `usuarios.pessoa_id`
+  não é a pessoa da venda (`ResultadoVerificacaoCredito.PrecisaSupervisor`; SYNC 14.2, "Funcionário usa crédito para si").
 - Nuvem: conta a receber em nome do funcionário (para desconto em folha no ERP).
 
 ### 16.10 Boleto — Fase PDV-2

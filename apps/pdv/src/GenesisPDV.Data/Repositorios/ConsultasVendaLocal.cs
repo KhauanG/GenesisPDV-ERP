@@ -1012,7 +1012,7 @@ public sealed class ConsultasVendaLocal(IDbContextFactory<PdvDbContext> fabrica)
     /// O id definitivo da pessoa (MD 4.5): a <c>pessoa_id_final</c> do cadastro rápido deste caixa já incorporado, senão o
     /// destino do alias (a pessoa fundida na nuvem), senão o próprio id.
     /// </summary>
-    private static async Task<Guid> IdDefinitivoAsync(PdvDbContext db, Guid pessoaId, CancellationToken ct)
+    internal static async Task<Guid> IdDefinitivoAsync(PdvDbContext db, Guid pessoaId, CancellationToken ct)
     {
         var final = await db.PessoasLocais.AsNoTracking().Where(l => l.Id == pessoaId).Select(l => l.PessoaIdFinal).FirstOrDefaultAsync(ct);
         var id = final ?? pessoaId;
